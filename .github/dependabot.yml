@@ -17,3 +17,8 @@ updates:
     groups:
       cargo-patch:
         update-types: ["patch"]
+    ignore:
+      # Held on zbus 5 until zbus-secret-service-keyring-store supports 6
+      # (docs/development.md, version policy).
+      - dependency-name: zbus
+        update-types: ["version-update:semver-major"]

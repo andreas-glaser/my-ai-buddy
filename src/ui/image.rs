@@ -284,9 +284,9 @@ fn take_input(ctx: &egui::Context, state: &mut ImageState, input_focused: bool) 
         (pasted, text, dropped)
     });
     if let Some(image) = pasted {
-        let [width, height] = image.size;
+        let [width, height] = image.resolution();
         let rgba: Vec<u8> = image
-            .pixels
+            .pixels()
             .iter()
             .flat_map(|c| c.to_srgba_unmultiplied())
             .collect();
@@ -517,7 +517,7 @@ fn preview(ui: &mut Ui, state: &mut ImageState, session: &ImageSession) {
     let Some((_, texture)) = &state.preview else {
         return;
     };
-    let size = texture.size_vec2();
+    let size = texture.resolution_vec2();
     let max_width = ui.available_width();
     let max_height = if state.expanded {
         f32::INFINITY

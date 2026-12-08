@@ -1042,7 +1042,7 @@ fn expanded_row(
             if entry.image.is_some() {
                 if let Some(texture) = preview.texture {
                     ui.add_space(4.0);
-                    let size = texture.size_vec2();
+                    let size = texture.resolution_vec2();
                     let max_width = ui.available_width();
                     let max_height = if preview.expanded {
                         f32::INFINITY

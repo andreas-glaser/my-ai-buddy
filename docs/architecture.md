@@ -1,6 +1,6 @@
 # Architecture
 
-MyAIBuddy is one native Rust binary for Linux (X11), with macOS and Windows planned. No web view,
+MyAIBuddy is one native Rust binary for Linux (X11), with macOS next. No web view,
 no JavaScript, no Tauri.
 
 ## Features
@@ -181,13 +181,13 @@ the [version policy](development.md#version-policy)).
 
 | Concern | Crate | Why |
 |---|---|---|
-| Window and UI | `eframe`/`egui` 0.37, glow (OpenGL) backend, no wgpu (features `glow`, `default_fonts`, `clipboard`, `x11`) | Pure Rust, one code path on Linux and macOS, immediate mode keeps UI state trivially consistent with config; small compared with GTK4, iced, or Slint |
+| Window and UI | `eframe`/`egui` 0.38, glow (OpenGL) backend, no wgpu (features `glow`, `default_fonts`, `clipboard`, `x11`) | Pure Rust, one code path on Linux and macOS, immediate mode keeps UI state trivially consistent with config; small compared with GTK4, iced, or Slint |
 | Logo | `resvg` 0.50, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
-| Tray | `tray-icon` 0.27 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
-| Global hotkeys | Linux: in-house on `x11rb` 0.13 (XKB feature) + `xkeysym` 0.2. macOS: `global-hotkey` 0.10 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
+| Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
+| Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
 | Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crates) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crates) |
-| HTTP | `ureq` 3 (rustls) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
+| HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
 | Output | `arboard` 3 (feature `image-data`) + `enigo` 0.6 | Put text on the clipboard (`image-data` also reads a pasted image), send the paste shortcut, restore the previous clipboard |
 | API keys | `keyring-core` 1 with `zbus-secret-service-keyring-store` (Linux) and `apple-native-keyring-store` (macOS) | OS keychain. `keyring` 4 only re-exports `keyring-core` and bundles the stores behind features, so the app depends on the core and the two stores directly. The Linux store is pure Rust (zbus, no libdbus) |
 | Images | `image` 0.25, default features off, codecs `png` `jpeg` `webp` `gif` `bmp` | Decodes what people paste or open, downscales with a text-friendly filter, and encodes the PNG or JPEG sent to the vision model. No other codecs, so fewer parsers face untrusted files |
@@ -276,7 +276,7 @@ eframe's root window is a 1x1 transparent, mouse-transparent, override-redirect
 window at the top left of the screen. It exists only to run the event loop and
 host the real windows, which are immediate child viewports created on demand by
 the root's `ui()`. The root is never hidden, because while a root window is
-hidden eframe 0.37 runs only `App::logic` and creates no viewports. Because the
+hidden eframe 0.38 runs only `App::logic` and creates no viewports. Because the
 real windows are children of an always-running root, the Ask and image windows and the
 status pill appear whether or not Settings is open, and `--hidden` simply
 starts with no Settings viewport. Other threads wake the UI with

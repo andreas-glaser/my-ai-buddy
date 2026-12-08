@@ -81,7 +81,7 @@ Rules for tests:
   for the current user: `~/Applications/MyAIBuddy.AppImage`, a menu entry, and
   icons. Details: [architecture](architecture.md#packaging).
 
-No release has been published yet. To release version `X.Y.Z`:
+To release version `X.Y.Z`:
 
 1. Set `version = "X.Y.Z"` in `Cargo.toml` (and refresh `Cargo.lock`).
 2. Give `CHANGELOG.md` a `## [X.Y.Z] - YYYY-MM-DD` section; its text becomes
@@ -121,7 +121,7 @@ before a tag. Only tag a commit whose release run on `main` is green.
   image, base64. Why each:
   [architecture](architecture.md#stack-and-why).
 - Targets: Linux X11 (AppImage, x86_64 and arm64) today; macOS (`.dmg`, built
-  on a Mac) and Windows are planned.
+  on GitHub's hosted macOS runners) is next.
 - Toolchain: Rust pinned in `rust-toolchain.toml`; the optional container is
   `docker/toolchain/Dockerfile` plus `docker/toolchain/install.sh`, which CI
   uses too.
@@ -148,7 +148,11 @@ before a tag. Only tag a commit whose release run on `main` is green.
 - Upgrade in small, tested steps: read the changelog and migration notes, adapt
   the callers, and run the affected checks.
 - A version held back is recorded here with its blocker and reviewed at every
-  dependency upgrade. Nothing is held back today.
+  dependency upgrade.
+  - `zbus` stays on 5 (6 is released): `zbus-secret-service-keyring-store` 1.0.1
+    requires `zbus ^5` and `secret-service ^5`, so moving the app alone would
+    put two zbus majors in the tree. Revisit when the store supports `zbus 6`
+    (`secret-service` 6.0.0 is already out).
 
 ## Git Workflow
 

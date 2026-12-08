@@ -1,8 +1,8 @@
 # MyAIBuddy: Vision
 
-Status: Agreed 2026-11-28, updated 2026-12-08. Nothing is released yet. Linux
-(X11) comes first: GitHub Actions builds its AppImages when a version tag is
-pushed. macOS and Windows are planned (see "Plan"). How it is built:
+Status: Agreed 2026-11-28, updated 2026-12-08. Linux (X11) is released as
+AppImages for x86_64 and arm64, built by GitHub Actions; macOS is next (see
+"Plan"). How it is built:
 [architecture](architecture.md).
 
 ## What it is
@@ -51,9 +51,9 @@ binary with no account, no cloud service of its own, and no telemetry.
 7. **Minimal, native UI.** One Rust binary with a native UI: no web view, no
    JavaScript, no Tauri. Light, clean, and dependable, with no animations or
    decoration.
-8. **Three desktop platforms.** Linux (X11) first, as an AppImage for x86_64
-   and arm64. macOS (`.dmg`) and Windows (installer) are planned, each with a
-   native code path rather than a web wrapper.
+8. **Linux and macOS.** Linux (X11) as an AppImage for x86_64 and arm64, and
+   macOS as a `.dmg`, each with a native code path rather than a web wrapper.
+   Windows may follow once macOS ships.
 9. **Fully configurable, English UI.** Every server, model, prompt, hotkey, and
    output option is a setting. The UI is English only; the speech language is a
    setting, English by default.
@@ -115,8 +115,8 @@ app's default, and any OpenAI-compatible server works.
 - **Release builds use Ubuntu 24.04** (glibc 2.39) in a pinned container, the
   same one CI uses, so the AppImage runs on current desktop distributions.
   Locally, plain `cargo` works too.
-- **The macOS `.dmg` cannot be built on Linux.** It builds natively on a Mac.
-  The same holds for a Windows installer on Windows.
+- **The macOS `.dmg` cannot be built on Linux.** It builds natively on
+  GitHub's hosted macOS runners (free for public repositories), or on a Mac.
 - Dictated speech and transcripts are personal data, and the API key is a
   credential. Never log them, and never put them in fixtures or test data.
   A voice recording made for cloning is biometric data: nothing is recorded
@@ -134,15 +134,14 @@ app's default, and any OpenAI-compatible server works.
    with checksums on GitHub Releases; `.github/workflows/ci.yml` checks format,
    lint, and tests on every push to `main` and every pull request
    ([testing](development.md#testing)).
-3. **Next: first release.** Tag `v0.1.0` for Linux.
-4. **Next: macOS.** On-device Apple Speech as an alternative to the Whisper
-   server, Keychain storage, and a `.dmg`, built and tested on a Mac.
-5. **Next: Windows.** A Windows backend for hotkeys, typing, capture, tray,
+3. **Done: first release.** `v0.1.0` for Linux.
+4. **Next: macOS.** Keychain storage and a `.dmg` built on GitHub's hosted
+   macOS runners and tested on a Mac; on-device Apple Speech as an alternative
+   to the Whisper server may follow.
+5. **Later: Windows.** A Windows backend for hotkeys, typing, capture, tray,
    credential storage, and autostart, plus an installer.
 
 ## Open questions
 
 - Which everyday tools come next. Reading QR codes and barcodes locally,
   without the model, is the likely next step for images.
-- Windows: which speech and text-to-speech paths and which installer format
-  fit best, and whether Windows ships alongside macOS or after it.

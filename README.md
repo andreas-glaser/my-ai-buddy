@@ -35,17 +35,17 @@ Every hotkey can be changed or switched off in Settings.
 
 ## Install
 
-The first release is not out yet. Releases will be AppImages for x86_64 and
-arm64 (aarch64), built by GitHub Actions on release tags and published on
-[GitHub Releases](https://github.com/andreas-glaser/my-ai-buddy/releases).
-Linux comes first; macOS and Windows are planned. To run one:
+Download the AppImage for your machine from the
+[latest release](https://github.com/andreas-glaser/my-ai-buddy/releases/latest):
+`x86_64` for most PCs, `aarch64` for 64-bit ARM. Each release lists SHA-256
+checksums in `SHA256SUMS`. macOS is next. Then:
 
 ```sh
 chmod +x MyAIBuddy-*.AppImage
 ./MyAIBuddy-*.AppImage
 ```
 
-Until then, [build from source](#building-from-source). The app starts at
+Or [build from source](#building-from-source). The app starts at
 login by default; you can switch that off in Settings, under General.
 
 Requirements:

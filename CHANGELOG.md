@@ -6,9 +6,9 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-08
 
-First release, for Linux on X11. Not tagged yet.
+First release, for Linux on X11.
 
 - Voice typing: press a hotkey, speak, and polished text is pasted at the cursor.
 - Ask: speak a question and read the answer in a small window.
@@ -20,7 +20,7 @@ First release, for Linux on X11. Not tagged yet.
 - Global hotkeys for every feature, each configurable and switchable.
 - Works with the speech-to-text, chat, and text-to-speech servers you choose, local or hosted (OpenAI-compatible, or the Anthropic API for chat).
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
-- AppImages for x86_64 and arm64, built by GitHub Actions on release tags.
+- AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
 [Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/andreas-glaser/my-ai-buddy/releases/tag/v0.1.0
