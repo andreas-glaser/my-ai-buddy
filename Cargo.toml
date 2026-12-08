@@ -16,7 +16,7 @@ name = "my-ai-buddy"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11"] }
 tray-icon = "0.27"
 xkeysym = "0.2"
 cpal = "0.18"
