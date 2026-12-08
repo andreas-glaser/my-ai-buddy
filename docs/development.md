@@ -1,0 +1,193 @@
+# Development Guide
+
+Engineering rules and workflows for MyAIBuddy. Scope and direction live in
+the [vision](vision.md); contributor basics are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Process
+
+- Read [the docs index](README.md), the [vision](vision.md), the
+  [architecture](architecture.md), and the code you are about to change before
+  making changes.
+- Keep it lean: a feature earns its code and its dependencies. Remove what is
+  no longer used, with its tests, settings, and docs, instead of hiding it
+  behind a flag.
+- Update the docs in the same change when behavior or architecture changes.
+
+## Testing
+
+Use plain cargo (the Rust version is pinned in `rust-toolchain.toml`):
+
+| Command | What |
+|---|---|
+| `cargo check --all-targets --locked` | Type-check everything |
+| `cargo test --locked [FILTER]` | Run tests, optionally only matching ones |
+| `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` | Format and lint |
+| `python3 -m unittest discover -s packaging/linux -p 'test_*.py'` | Packaging script tests |
+| `cargo fmt` | Format in place |
+| `cargo run` | Build and run the app on this desktop |
+
+On Linux you need the GTK 3, AppIndicator, X11, xkbcommon, OpenGL, ALSA,
+and D-Bus development packages. `docker/toolchain/install.sh` installs
+the exact list on Ubuntu 24.04. It runs as root and also installs Rust and the
+AppImage runtime, so on your own desktop run only its `apt-get install` line.
+
+The optional Docker toolchain gives the same environment CI uses. Build it
+with the pins from `versions.env`, then run any command in it:
+
+```sh
+docker build -f docker/toolchain/Dockerfile -t my-ai-buddy-toolchain \
+  $(sed -n 's/^\([A-Z0-9_]*=.*\)/--build-arg \1/p' versions.env) .
+mkdir -p .cache/toolchain/home .cache/toolchain/cargo
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
+  -e HOME=/src/.cache/toolchain/home -e CARGO_HOME=/src/.cache/toolchain/cargo \
+  my-ai-buddy-toolchain cargo test --locked
+```
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, clippy, `cargo test`,
+and the packaging tests, in that pinned Ubuntu 24.04 image, on every push to
+`main` and every pull request. A red run is fixed, never skipped.
+
+Rules for tests:
+
+- Behavior changes get focused, deterministic tests next to the code
+  (`#[cfg(test)]`). Network tests use a local fake HTTP server; tests never
+  touch the real keychain, microphone, or clipboard, and never use real API
+  keys, recordings, or transcripts.
+- Hotkeys, the tray, paste, and focus behavior need a manual check on the
+  desktop. Stop any other dictation app first: global hotkeys can be held by
+  only one app.
+- For UI work, run a second, isolated instance with its own config, data, and
+  runtime folders and its own keychain service, so screenshots never show real
+  dictations and your real config and API keys stay untouched. Its hotkeys
+  cannot register while the main instance holds them; that is reported, not
+  fatal.
+
+  ```sh
+  mkdir -p -m 700 /tmp/mab-preview/run
+  XDG_CONFIG_HOME=/tmp/mab-preview/config XDG_DATA_HOME=/tmp/mab-preview/data \
+  XDG_RUNTIME_DIR=/tmp/mab-preview/run MAB_KEYCHAIN_SERVICE=my-ai-buddy-preview \
+    cargo run
+  ```
+
+## Packaging and releases
+
+- `python3 packaging/linux/appimage.py build [--target TRIPLE] [--runtime PATH]`
+  writes `dist/MyAIBuddy-<version>-<arch>.AppImage`, `<arch>` being `x86_64`
+  or `aarch64`. The target defaults to the host
+  (`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`); there is no
+  cross-compiling. It needs `rsvg-convert`, `mksquashfs`, and the pinned
+  AppImage runtime, all present in the toolchain image, so run it there.
+- `python3 packaging/linux/appimage.py install [APPIMAGE]` installs the build
+  for the current user: `~/Applications/MyAIBuddy.AppImage`, a menu entry, and
+  icons. Details: [architecture](architecture.md#packaging).
+
+No release has been published yet. To release version `X.Y.Z`:
+
+1. Set `version = "X.Y.Z"` in `Cargo.toml` (and refresh `Cargo.lock`).
+2. Give `CHANGELOG.md` a `## [X.Y.Z] - YYYY-MM-DD` section; its text becomes
+   the release notes.
+3. Merge to `main`, then push the tag `vX.Y.Z`.
+
+`.github/workflows/release.yml` checks that the tag equals `v` plus the
+`Cargo.toml` version, builds the AppImages natively on x86_64 and arm64
+runners, attests their build provenance, and publishes a GitHub release with
+the AppImages and `SHA256SUMS`. Running the workflow by hand is a dry run: it
+builds and uploads the AppImages as artifacts and publishes nothing.
+
+## Security
+
+- API keys, recorded audio, dictated transcripts, answers, and history are
+  sensitive data. Never log, print, or commit them. Apart from files the user
+  asks for (saved screenshots, Save audio…), only the opt-in history
+  (`history.jsonl` and its `history-images/` previews, mode 0600, cleared by
+  the user) stores text or pictures on disk; `stats.json`
+  holds counts, model names, and translation languages only.
+- API keys are stored in the OS keychain (the Secret Service on Linux,
+  Keychain on macOS), never in `config.json`.
+- The app talks only to the servers the user configures. No telemetry, update
+  checks, or third-party endpoints.
+- Every network call uses explicit connect and total timeouts.
+- Validate configured URLs and server responses at the boundary. Fail loudly
+  with a useful message.
+- Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+
+## Tech Stack
+
+- App: one native Rust binary; egui/eframe UI, tray-icon, x11rb and xkeysym
+  (Linux hotkeys and capture), global-hotkey (macOS), cpal, ureq, arboard,
+  enigo, keyring-core with the Secret Service and Apple stores, zbus, resvg,
+  image, base64. Why each:
+  [architecture](architecture.md#stack-and-why).
+- Targets: Linux X11 (AppImage, x86_64 and arm64) today; macOS (`.dmg`, built
+  on a Mac) and Windows are planned.
+- Toolchain: Rust pinned in `rust-toolchain.toml`; the optional container is
+  `docker/toolchain/Dockerfile` plus `docker/toolchain/install.sh`, which CI
+  uses too.
+- Pins: `versions.env` holds the other build and CI pins (the Ubuntu image by
+  digest, rustup and the AppImage runtime by version and SHA-256), each with
+  where its checksum came from. Bump a pin there, with its checksum from the
+  upstream release.
+- License: Apache-2.0 (`LICENSE`, with the credit in `NOTICE`). A new
+  dependency must carry a license compatible with it (MIT, Apache-2.0, BSD,
+  ISC, Zlib, Unicode, or similar; for a dual license, one of these). MPL-2.0
+  is allowed for crates used unmodified (today `option-ext`, under
+  `directories`); GPL, LGPL, and AGPL are not allowed in the shipped binary.
+  The AppImage (and later the `.dmg`) ships `LICENSE`, `NOTICE`, and every
+  linked crate's license texts (`THIRD-PARTY-LICENSES.txt`).
+
+### Version policy
+
+- Latest stable LTS where upstream offers one, otherwise latest stable. No
+  prereleases. Never downgrade.
+- Explicit versions, lockfiles, and image digests, and every download is
+  verified: `Cargo.lock` (committed; checks run `--locked`), the toolchain
+  base image by digest, rustup by SHA-256, and Rust by exact version in
+  `rust-toolchain.toml`.
+- Upgrade in small, tested steps: read the changelog and migration notes, adapt
+  the callers, and run the affected checks.
+- A version held back is recorded here with its blocker and reviewed at every
+  dependency upgrade. Nothing is held back today.
+
+## Git Workflow
+
+- The project lives on GitHub: <https://github.com/andreas-glaser/my-ai-buddy>.
+  `main` is the trunk and always builds.
+- Work on a branch and open a pull request against `main`; CI must pass.
+- Never commit secrets, temporary state (`.cache/`), build output (`target/`,
+  `dist/`), or `.env` files.
+
+### Dangerous operations
+
+Get explicit agreement from a maintainer before any destructive or
+history-rewriting git operation on shared branches: force pushes, hard resets,
+`git clean -fd`, rewriting pushed history, or deleting remote branches or tags.
+
+## Commit Guide
+
+Use conventional commit subjects, `<type>(<scope>): <summary>` or
+`<type>: <summary>`. Non-trivial changes add a blank line and a bulleted body.
+
+**Types:**
+- `feat`: New feature
+- `fix`: Bug fix
+- `improvement`: Enhancement to an existing feature or workflow
+- `perf`: Performance improvement
+- `docs`: Documentation only
+- `style`: Code formatting
+- `refactor`: Code restructuring
+- `test`: Test additions or changes
+- `chore`: Build, config, or dependencies
+- `build`: Build system and packaging
+- `ci`: CI/CD pipeline changes
+- `revert`: Revert a previous commit
+- `security`: Security fix or hardening
+
+## Docs Structure
+
+- `docs/README.md`: documentation index.
+- `docs/vision.md`: purpose, scope, and plan.
+- `docs/architecture.md`: how the app is built: stack, threads, windows, config,
+  packaging.
+- `docs/development.md`: engineering rules, testing, packaging and releases,
+  security, git, and commit conventions.
+- `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `CHANGELOG.md` at the root.

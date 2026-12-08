@@ -1,0 +1,19 @@
+# Build output and packaged apps
+/target/
+/dist/
+/.cache/
+
+# Python bytecode (packaging scripts)
+__pycache__/
+*.py[cod]
+
+# Secrets
+.env
+.env.*
+
+# Editor and OS files
+.idea/
+.vscode/
+*.sw?
+.DS_Store
+Thumbs.db

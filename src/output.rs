@@ -1,0 +1,591 @@
+//! Delivering text to the focused app: paste, type, or clipboard only.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
+
+use enigo::{Direction, Enigo, Key, Keyboard, Settings};
+
+use crate::config::{OutputConfig, OutputMethod, PasteShortcut};
+
+/// Time for the clipboard owner to be registered before the paste shortcut is sent.
+const SETTLE: Duration = Duration::from_millis(60);
+/// Time the target app gets to read the clipboard before the old content returns.
+const RESTORE_AFTER: Duration = Duration::from_millis(900);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Pasted,
+    Typed,
+    Copied,
+}
+
+/// One clipboard handle for the whole process: on X11 the app that last set the
+/// clipboard must stay alive to answer other apps' requests for it.
+static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// What each selection held before the first of a run of pastes, restored once
+/// the last of them settles. Kept here, not per paste, so a second paste within
+/// the restore delay never takes the first dictation for the user's clipboard.
+static BEFORE_PASTE: Mutex<Vec<(Selection, String)>> = Mutex::new(Vec::new());
+
+fn before_paste() -> std::sync::MutexGuard<'static, Vec<(Selection, String)>> {
+    BEFORE_PASTE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn with_clipboard<T>(
+    action: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+) -> Result<T, String> {
+    let mut guard = CLIPBOARD.lock().unwrap_or_else(|p| p.into_inner());
+    if guard.is_none() {
+        *guard = Some(
+            arboard::Clipboard::new().map_err(|e| format!("Could not open the clipboard: {e}"))?,
+        );
+    }
+    let clipboard = guard.as_mut().ok_or("Clipboard unavailable")?;
+    action(clipboard).map_err(|e| format!("Clipboard error: {e}"))
+}
+
+pub fn copy_text(text: &str) -> Result<(), String> {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    // The user asked for this text on the clipboard: nothing is put back.
+    before_paste().clear();
+    with_clipboard(|c| c.set_text(text.to_string()))
+}
+
+// Reuse(clipboard, image): copy an RGBA8 image onto the system clipboard
+pub fn copy_image(width: usize, height: usize, rgba: &[u8]) -> Result<(), String> {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    before_paste().clear();
+    let image = arboard::ImageData {
+        width,
+        height,
+        bytes: std::borrow::Cow::Borrowed(rgba),
+    };
+    with_clipboard(|c| c.set_image(image))
+}
+
+pub fn deliver(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
+    match config.method {
+        OutputMethod::Clipboard => {
+            copy_text(text)?;
+            Ok(Delivery::Copied)
+        }
+        OutputMethod::Type => {
+            let mut enigo = new_enigo()?;
+            type_text(&mut enigo, text)?;
+            Ok(Delivery::Typed)
+        }
+        OutputMethod::Paste => paste(text, config),
+    }
+}
+
+/// How long the window manager gets to move focus back to the user's app.
+const FOCUS_RETURN: Duration = Duration::from_millis(1500);
+
+/// Whether the window with focus is one of this app's (its WM_CLASS).
+fn focus_is_ours(names: &[String]) -> bool {
+    names.iter().any(|name| name == crate::config::APP_NAME)
+}
+
+/// Delivers text once one of this app's windows has closed and focus is back
+/// in the user's app, so the paste never lands in our own window. If focus
+/// does not come back in time the text is only copied.
+pub fn deliver_after_focus_leaves(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
+    let deadline = std::time::Instant::now() + FOCUS_RETURN;
+    while focused_window_class().is_some_and(|names| focus_is_ours(&names)) {
+        if std::time::Instant::now() >= deadline {
+            copy_text(text)?;
+            return Err("Focus did not return to an app, so the text was copied instead".into());
+        }
+        thread::sleep(Duration::from_millis(30));
+    }
+    // The app that just got focus back needs a moment before it takes keys.
+    thread::sleep(Duration::from_millis(120));
+    deliver(text, config)
+}
+
+/// The lines to type, with a soft line break between them. A plain Return could
+/// run a line in a terminal or send a chat message, so breaks are typed as
+/// Shift+Return instead.
+fn type_lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect()
+}
+
+fn type_text(enigo: &mut Enigo, text: &str) -> Result<(), String> {
+    let failed = |e: enigo::InputError| format!("Could not type the text: {e}");
+    for (index, line) in type_lines(text).into_iter().enumerate() {
+        if index > 0 {
+            enigo.key(Key::Shift, Direction::Press).map_err(failed)?;
+            let click = enigo.key(Key::Return, Direction::Click);
+            let release = enigo.key(Key::Shift, Direction::Release);
+            click.and(release).map_err(failed)?;
+        }
+        if !line.is_empty() {
+            enigo.text(line).map_err(failed)?;
+        }
+    }
+    Ok(())
+}
+
+/// The X11 selections a paste fills: the clipboard, and for Shift+Insert also
+/// PRIMARY, which xterm-style terminals paste from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Clipboard,
+    Primary,
+}
+
+fn read_selection(selection: Selection) -> Option<String> {
+    with_clipboard(|c| match selection {
+        Selection::Clipboard => Ok(c.get_text().ok()),
+        Selection::Primary => Ok(primary_text(c)),
+    })
+    .ok()
+    .flatten()
+}
+
+/// The clipboard's text, if it holds any.
+pub fn clipboard_text() -> Option<String> {
+    first_text([read_selection(Selection::Clipboard), None])
+}
+
+// Reuse(clipboard, selection): read the selected text, else the clipboard
+/// The text to read aloud: the current selection (X11 PRIMARY), else the
+/// clipboard. macOS has no PRIMARY, so there it is the clipboard. `None` when
+/// both hold no text. Talks to the X server, so it runs on a worker thread.
+pub fn selected_text() -> Option<String> {
+    first_text([Selection::Primary, Selection::Clipboard].map(read_selection))
+}
+
+/// Captures the currently highlighted text from the focused app.
+///
+/// In regular apps (browsers, WhatsApp, Telegram, editors), keyboard selections
+/// like `Ctrl+A` often do not populate X11 `PRIMARY`, and macOS has no `PRIMARY`
+/// at all. Here we save the clipboard, wait for hotkey modifiers to lift, send
+/// `Ctrl+C` / `Cmd+C`, read the newly copied text, and restore the previous
+/// clipboard. In terminals we never send `Ctrl+C` (SIGINT) and read `PRIMARY`
+/// / `Clipboard` directly instead.
+pub fn grab_selection() -> Option<String> {
+    let is_terminal =
+        focused_window_class().is_some_and(|n| keys_for_window(&n) != PasteKeys::CtrlV);
+    if is_terminal {
+        return selected_text();
+    }
+    wait_for_modifiers_release();
+    let before = read_selection(Selection::Clipboard);
+    let (modifiers, key) = copy_keys();
+    if send_chord(&modifiers, key, "copy").is_ok() {
+        for _ in 0..8 {
+            thread::sleep(Duration::from_millis(20));
+            let after = read_selection(Selection::Clipboard);
+            if after != before
+                && let Some(text) = after
+                && !text.trim().is_empty()
+            {
+                if let Some(old) = before {
+                    let _ = write_selection(Selection::Clipboard, &old);
+                }
+                return Some(text);
+            }
+        }
+    }
+    selected_text()
+}
+
+fn first_text(candidates: [Option<String>; 2]) -> Option<String> {
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|text| !text.trim().is_empty())
+}
+
+fn write_selection(selection: Selection, text: &str) -> Result<(), String> {
+    with_clipboard(|c| match selection {
+        Selection::Clipboard => c.set_text(text.to_string()),
+        Selection::Primary => set_primary(c, text),
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn primary_text(clipboard: &mut arboard::Clipboard) -> Option<String> {
+    use arboard::{GetExtLinux, LinuxClipboardKind};
+    clipboard
+        .get()
+        .clipboard(LinuxClipboardKind::Primary)
+        .text()
+        .ok()
+}
+
+#[cfg(target_os = "linux")]
+fn set_primary(clipboard: &mut arboard::Clipboard, text: &str) -> Result<(), arboard::Error> {
+    use arboard::{LinuxClipboardKind, SetExtLinux};
+    clipboard
+        .set()
+        .clipboard(LinuxClipboardKind::Primary)
+        .text(text.to_string())
+}
+
+// macOS has no PRIMARY selection and never pastes with Shift+Insert.
+#[cfg(target_os = "macos")]
+fn primary_text(_: &mut arboard::Clipboard) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn set_primary(_: &mut arboard::Clipboard, _: &str) -> Result<(), arboard::Error> {
+    Ok(())
+}
+
+fn paste(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
+    // Chosen before touching the clipboard, for the window that has focus now.
+    let keys = resolve_keys(config.paste_shortcut);
+    let selections: &[Selection] = if keys == PasteKeys::ShiftInsert {
+        &[Selection::Clipboard, Selection::Primary]
+    } else {
+        &[Selection::Clipboard]
+    };
+    if config.restore_clipboard {
+        let mut saved = before_paste();
+        for selection in selections {
+            if !saved.iter().any(|(s, _)| s == selection)
+                && let Some(text) = read_selection(*selection)
+            {
+                saved.push((*selection, text));
+            }
+        }
+    }
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    for selection in selections {
+        write_selection(*selection, text)?;
+    }
+    thread::sleep(SETTLE);
+    send_paste_keys(keys).map_err(|e| format!("{e}. The text is on the clipboard."))?;
+    if config.restore_clipboard {
+        let inserted = text.to_string();
+        thread::spawn(move || {
+            thread::sleep(RESTORE_AFTER);
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                return; // a newer paste or copy restores, or keeps, it
+            }
+            let previous = std::mem::take(&mut *before_paste());
+            // Only restore what still holds the text we put there.
+            for (selection, old) in previous {
+                if read_selection(selection).as_deref() == Some(inserted.as_str()) {
+                    let _ = write_selection(selection, &old);
+                }
+            }
+        });
+    }
+    Ok(Delivery::Pasted)
+}
+
+fn new_enigo() -> Result<Enigo, String> {
+    Enigo::new(&Settings::default()).map_err(|e| {
+        format!("Cannot send keystrokes ({e}). On macOS, allow Accessibility access for this app; on Linux an X11 session is required.")
+    })
+}
+
+/// Window classes of terminals that do not say "term" in their name; any class
+/// containing "term" (gnome-terminal, terminator, xterm, wezterm, ...) counts too.
+const TERMINAL_CLASSES: &[&str] = &[
+    "alacritty",
+    "blackbox",
+    "com.mitchellh.ghostty",
+    "com.raggesilver.blackbox",
+    "contour",
+    "dev.warp.warp",
+    "foot",
+    "ghostty",
+    "guake",
+    "hyper",
+    "kgx",
+    "kitty",
+    "konsole",
+    "org.gnome.console",
+    "org.gnome.ptyxis",
+    "ptyxis",
+    "rio",
+    "sakura",
+    "st",
+    "st-256color",
+    "tabby",
+    "tilda",
+    "tilix",
+    "urxvt",
+    "yakuake",
+];
+
+/// Terminals whose default bindings paste only with Shift+Insert, from the
+/// PRIMARY selection (no Ctrl+Shift+V).
+const SHIFT_INSERT_CLASSES: &[&str] = &["xterm", "uxterm", "rxvt", "urxvt", "urxvt-unicode"];
+
+/// The keys a paste sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PasteKeys {
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
+}
+
+/// The keys for a window with these WM_CLASS names (instance and class).
+fn keys_for_window(names: &[String]) -> PasteKeys {
+    let names: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    if names
+        .iter()
+        .any(|n| SHIFT_INSERT_CLASSES.contains(&n.as_str()))
+    {
+        PasteKeys::ShiftInsert
+    } else if names
+        .iter()
+        .any(|n| n.contains("term") || TERMINAL_CLASSES.contains(&n.as_str()))
+    {
+        PasteKeys::CtrlShiftV
+    } else {
+        PasteKeys::CtrlV
+    }
+}
+
+/// The keys to send now. Automatic follows the focused window: terminals take
+/// Ctrl+V as a key for the program inside them, so they get their own paste.
+fn resolve_keys(shortcut: PasteShortcut) -> PasteKeys {
+    match shortcut {
+        PasteShortcut::CtrlV => PasteKeys::CtrlV,
+        PasteShortcut::CtrlShiftV => PasteKeys::CtrlShiftV,
+        PasteShortcut::Auto => match focused_window_class() {
+            Some(names) => keys_for_window(&names),
+            None => {
+                log::warn!("could not read the focused window's class; pasting with Ctrl+V");
+                PasteKeys::CtrlV
+            }
+        },
+    }
+}
+
+/// WM_CLASS (instance and class) of the window that has focus, from
+/// `_NET_ACTIVE_WINDOW`; `None` when the window manager does not say.
+#[cfg(target_os = "linux")]
+fn focused_window_class() -> Option<Vec<String>> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _};
+
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?.root;
+    let active = conn
+        .intern_atom(true, b"_NET_ACTIVE_WINDOW")
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    let reply = conn
+        .get_property(false, root, active, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?;
+    let window = reply.value32()?.next().filter(|w| *w != 0)?;
+    let class = conn
+        .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+        .ok()?
+        .reply()
+        .ok()?;
+    Some(
+        class
+            .value
+            .split(|b| *b == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn focused_window_class() -> Option<Vec<String>> {
+    // macOS pastes with Cmd+V everywhere, terminals included.
+    Some(Vec::new())
+}
+
+/// Cmd+V on macOS, where modifier and key come from fixed key codes so the
+/// keyboard layout never has to be consulted off the main thread.
+fn paste_keys(keys: PasteKeys) -> (Vec<Key>, Key) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = keys;
+        (vec![Key::Meta], Key::Other(0x09))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        match keys {
+            PasteKeys::CtrlV => (vec![Key::Control], Key::Unicode('v')),
+            PasteKeys::CtrlShiftV => (vec![Key::Control, Key::Shift], Key::Unicode('v')),
+            PasteKeys::ShiftInsert => (vec![Key::Shift], Key::Insert),
+        }
+    }
+}
+
+/// Cmd+C on macOS (fixed key code `0x08`), Ctrl+C on Linux.
+fn copy_keys() -> (Vec<Key>, Key) {
+    #[cfg(target_os = "macos")]
+    {
+        (vec![Key::Meta], Key::Other(0x08))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (vec![Key::Control], Key::Unicode('c'))
+    }
+}
+
+/// Waits briefly for physical hotkey modifiers (Ctrl/Alt/Shift/Super) to lift
+/// before synthesizing `Ctrl+C`, so held modifiers never corrupt the chord.
+#[cfg(target_os = "linux")]
+fn wait_for_modifiers_release() {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+
+    // Shift (0x01) | Control (0x04) | Mod1/Alt (0x08) | Mod4/Super (0x40).
+    const MODS: u16 = 0x01 | 0x04 | 0x08 | 0x40;
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        thread::sleep(Duration::from_millis(80));
+        return;
+    };
+    let Some(screen) = conn.setup().roots.get(screen_num) else {
+        return;
+    };
+    let deadline = std::time::Instant::now() + Duration::from_millis(450);
+    while std::time::Instant::now() < deadline {
+        let held = conn
+            .query_pointer(screen.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .is_some_and(|r| (u16::from(r.mask) & MODS) != 0);
+        if !held {
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn wait_for_modifiers_release() {
+    thread::sleep(Duration::from_millis(120));
+}
+
+fn send_paste_keys(keys: PasteKeys) -> Result<(), String> {
+    let (modifiers, key) = paste_keys(keys);
+    send_chord(&modifiers, key, "paste")
+}
+
+fn send_chord(modifiers: &[Key], key: Key, name: &str) -> Result<(), String> {
+    let mut enigo = new_enigo()?;
+    let mut pressed = Vec::new();
+    let mut result = Ok(());
+    for modifier in modifiers {
+        match enigo.key(*modifier, Direction::Press) {
+            Ok(()) => pressed.push(*modifier),
+            Err(e) => {
+                result = Err(format!("Could not send the {name} shortcut: {e}"));
+                break;
+            }
+        }
+    }
+    if result.is_ok() {
+        result = enigo
+            .key(key, Direction::Click)
+            .map_err(|e| format!("Could not send the {name} shortcut: {e}"));
+    }
+    for modifier in pressed.iter().rev() {
+        let _ = enigo.key(*modifier, Direction::Release);
+    }
+    result
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_selection_wins_and_blank_text_falls_through() {
+        let some = |t: &str| Some(t.to_string());
+        assert_eq!(first_text([some("picked"), some("copied")]), some("picked"));
+        assert_eq!(first_text([some("  \n"), some("copied")]), some("copied"));
+        assert_eq!(first_text([None, some("copied")]), some("copied"));
+        assert_eq!(first_text([None, some(" ")]), None);
+    }
+
+    #[test]
+    fn typed_text_is_split_at_line_breaks() {
+        assert_eq!(type_lines("one"), vec!["one"]);
+        assert_eq!(type_lines("a\nb\r\n\nc"), vec!["a", "b", "", "c"]);
+        assert_eq!(type_lines(""), vec![""]);
+    }
+
+    #[test]
+    fn each_window_gets_the_paste_its_defaults_understand() {
+        let class = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        for terminal in [
+            &["terminator", "Terminator"][..],
+            &["gnome-terminal-server", "Gnome-terminal"],
+            &["mate-terminal", "Mate-terminal"],
+            &["xfce4-terminal", "Xfce4-terminal"],
+            &["kitty", "kitty"],
+            &["Alacritty", "Alacritty"],
+            &["org.wezfurlong.wezterm", "org.wezfurlong.wezterm"],
+            &["konsole", "konsole"],
+            &["st-256color", "st-256color"],
+        ] {
+            assert_eq!(
+                keys_for_window(&class(terminal)),
+                PasteKeys::CtrlShiftV,
+                "{terminal:?}"
+            );
+        }
+        for xterm in [
+            &["xterm", "XTerm"][..],
+            &["uxterm", "UXTerm"],
+            &["urxvt", "URxvt"],
+        ] {
+            assert_eq!(
+                keys_for_window(&class(xterm)),
+                PasteKeys::ShiftInsert,
+                "{xterm:?}"
+            );
+        }
+        for app in [
+            &["Navigator", "firefox"][..],
+            &["code", "Code"],
+            &["libreoffice", "libreoffice-writer"],
+            &["warpinator", "Warpinator"],
+            &["nemo", "Nemo"],
+            &[],
+        ] {
+            assert_eq!(keys_for_window(&class(app)), PasteKeys::CtrlV, "{app:?}");
+        }
+    }
+
+    #[test]
+    fn a_chosen_shortcut_is_sent_as_is() {
+        assert_eq!(resolve_keys(PasteShortcut::CtrlV), PasteKeys::CtrlV);
+        assert_eq!(
+            resolve_keys(PasteShortcut::CtrlShiftV),
+            PasteKeys::CtrlShiftV
+        );
+    }
+
+    #[test]
+    fn paste_shortcuts() {
+        assert_eq!(
+            paste_keys(PasteKeys::CtrlV),
+            (vec![Key::Control], Key::Unicode('v'))
+        );
+        assert_eq!(
+            paste_keys(PasteKeys::CtrlShiftV),
+            (vec![Key::Control, Key::Shift], Key::Unicode('v'))
+        );
+        assert_eq!(
+            paste_keys(PasteKeys::ShiftInsert),
+            (vec![Key::Shift], Key::Insert)
+        );
+    }
+}

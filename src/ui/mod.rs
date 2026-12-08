@@ -1,0 +1,516 @@
+//! The windows. eframe's root window is a 1x1 transparent, unmanaged window that
+//! only hosts the event loop; Settings, the status pill, and the Ask window are
+//! child viewports opened on demand, so they work whether or not Settings is open.
+
+mod ask;
+mod capture;
+mod focus;
+mod history_view;
+mod image;
+mod languages;
+mod pill;
+mod polish;
+mod read_aloud;
+mod settings;
+mod stats_view;
+#[cfg(target_os = "linux")]
+mod system_theme;
+mod task;
+pub mod theme;
+mod widgets;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId, X11WindowType};
+
+use crate::engine::{CaptureTarget, CapturedInput, Command, Phase, Shared, UiRequest};
+use crate::hotkeys::Hotkeys;
+use crate::tray::Tray;
+
+use ask::AskState;
+use capture::CaptureOverlay;
+use image::ImageState;
+use polish::PolishState;
+use read_aloud::ReadWindow;
+use settings::Settings;
+
+const QUIT_GRACE: Duration = Duration::from_millis(1500);
+const PILL_HOVER_GRACE: Duration = Duration::from_millis(800);
+
+pub struct App {
+    shared: Arc<Shared>,
+    settings: Settings,
+    settings_open: bool,
+    focus_settings: bool,
+    hotkeys: Option<Hotkeys>,
+    tray: Option<Tray>,
+    ask: AskState,
+    image: ImageState,
+    polish: PolishState,
+    capture: CaptureOverlay,
+    read_window: ReadWindow,
+    waveform: pill::Waveform,
+    pill_hold_until: Option<Instant>,
+    quitting: Option<Instant>,
+}
+
+impl App {
+    pub fn new(
+        ctx: &egui::Context,
+        shared: Arc<Shared>,
+        settings: Settings,
+        hotkeys: Option<Hotkeys>,
+        tray: Option<Tray>,
+        show_settings: bool,
+    ) -> Self {
+        theme::apply(ctx);
+        #[cfg(target_os = "linux")]
+        system_theme::start(ctx);
+        let wake = ctx.clone();
+        shared.set_waker(move || wake.request_repaint());
+        let mut app = Self {
+            shared,
+            settings,
+            settings_open: false,
+            focus_settings: false,
+            hotkeys,
+            tray,
+            ask: AskState::default(),
+            image: ImageState::default(),
+            polish: PolishState::default(),
+            capture: CaptureOverlay::default(),
+            read_window: ReadWindow::default(),
+            waveform: pill::Waveform::default(),
+            pill_hold_until: None,
+            quitting: None,
+        };
+        if show_settings {
+            app.open_settings(ctx);
+        }
+        app
+    }
+
+    fn handle_capture_outcome(&mut self, outcome: capture::Outcome) {
+        match outcome {
+            capture::Outcome::None => {}
+            capture::Outcome::Captured { target, input } => match (target, input) {
+                (CaptureTarget::ScreenshotArea, CapturedInput::Shot(shot)) => {
+                    self.shared
+                        .send(Command::ScreenshotCaptured(Ok(Some(shot))));
+                }
+                (_, input) => {
+                    self.shared.send(Command::CaptureResult(Ok(Some(input))));
+                }
+            },
+            capture::Outcome::Cancelled {
+                target,
+                restore_image,
+            } => {
+                if restore_image {
+                    self.image.open = true;
+                }
+                if target == CaptureTarget::ScreenshotArea {
+                    self.shared.send(Command::ScreenshotCaptured(Ok(None)));
+                } else {
+                    self.shared.send(Command::CaptureResult(Ok(None)));
+                }
+            }
+            capture::Outcome::Failed {
+                target,
+                message,
+                restore_image,
+            } => {
+                if restore_image {
+                    self.image.open = true;
+                }
+                if target == CaptureTarget::ScreenshotArea {
+                    self.shared.send(Command::ScreenshotCaptured(Err(message)));
+                } else {
+                    self.shared.send(Command::CaptureResult(Err(message)));
+                }
+            }
+        }
+    }
+
+    fn pill_held(&self) -> bool {
+        self.pill_hold_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn open_settings(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            self.settings.on_open(ctx);
+            self.settings_open = true;
+        }
+        self.focus_settings = true;
+    }
+}
+
+/// X11 WM_CLASS / Wayland app id, so every window groups under one icon.
+const APP_ID: &str = "my-ai-buddy";
+pub(super) const ASK_TITLE: &str = concat!(display_name!(), ": Ask");
+pub(super) const IMAGE_TITLE: &str = concat!(display_name!(), ": Image");
+pub(super) const POLISH_TITLE: &str = concat!(display_name!(), ": Polish");
+pub(super) const READ_TITLE: &str = concat!(display_name!(), ": Read aloud");
+const SETTINGS_TITLE: &str = concat!(display_name!(), " Settings");
+
+/// The options for the root window: invisible to the user and to the window manager.
+///
+/// Override-redirect makes it unmanaged on X11 (no taskbar entry, no focus, no
+/// tiling), 1x1 and transparent so it cannot be seen even where that is ignored.
+pub fn root_viewport() -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(display_name!())
+        .with_inner_size([1.0, 1.0])
+        .with_position([0.0, 0.0])
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_mouse_passthrough(true)
+        .with_window_type(X11WindowType::Utility)
+        .with_override_redirect(true)
+}
+
+/// The pill is also override-redirect: the window manager never gives such a
+/// window keyboard focus, so pasted text lands in the app the user was typing in.
+fn pill_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = pill::SIZE;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(concat!(display_name!(), " status"))
+        .with_inner_size(pill::SIZE)
+        .with_position([(monitor.x - width) / 2.0, monitor.y - height - 96.0])
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_active(false)
+        .with_always_on_top()
+        .with_window_type(X11WindowType::Notification)
+        .with_override_redirect(true)
+}
+
+fn ask_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = ask::SIZE;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(ASK_TITLE)
+        .with_inner_size(ask::SIZE)
+        .with_min_inner_size([380.0, 240.0])
+        .with_position([(monitor.x - width) / 2.0, (monitor.y - height) / 2.0 - 40.0])
+}
+
+fn image_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = image::SIZE;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(IMAGE_TITLE)
+        .with_inner_size(image::SIZE)
+        .with_min_inner_size([480.0, 420.0])
+        .with_position([
+            (monitor.x - width) / 2.0,
+            ((monitor.y - height) / 2.0).max(0.0),
+        ])
+}
+
+fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = polish::SIZE;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(POLISH_TITLE)
+        .with_inner_size(polish::SIZE)
+        .with_min_inner_size(polish::MIN_SIZE)
+        .with_position([
+            (monitor.x - width) / 2.0,
+            ((monitor.y - height) / 2.0).max(0.0),
+        ])
+}
+
+fn read_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = read_aloud::SIZE;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(READ_TITLE)
+        .with_inner_size(read_aloud::SIZE)
+        .with_min_inner_size([440.0, 360.0])
+        .with_position([
+            (monitor.x - width) / 2.0,
+            ((monitor.y - height) / 2.0).max(0.0),
+        ])
+}
+
+fn settings_viewport() -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(SETTINGS_TITLE)
+        .with_inner_size([820.0, 620.0])
+        .with_min_inner_size([700.0, 480.0])
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.settings.poll(ctx, &self.shared, &mut self.hotkeys);
+        if let Some(tray) = &self.tray {
+            tray.pump();
+        }
+        for request in self.shared.take_ui_requests() {
+            match request {
+                UiRequest::ShowSettings => self.open_settings(ctx),
+                UiRequest::ShowImage => {
+                    let seq = self.image.seen_seq;
+                    self.image.reopen(seq);
+                }
+                UiRequest::ShowPolish => self.polish.open_empty(),
+                UiRequest::StartCapture(target) => {
+                    let hide_image = self.image.open
+                        && matches!(
+                            target,
+                            CaptureTarget::ReadImage | CaptureTarget::ReadImageFull
+                        );
+                    if hide_image {
+                        self.image.open = false;
+                    }
+                    let pill_visible = pill::visible(&self.shared.status(), self.pill_held());
+                    self.capture
+                        .start(ctx, target, hide_image, hide_image || pill_visible);
+                }
+                UiRequest::ShowReader => self.read_window.show_window(),
+                UiRequest::Quit => {
+                    self.shared.send(Command::Shutdown);
+                    self.quitting = Some(Instant::now());
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+        if self.quitting.is_some_and(|at| at.elapsed() >= QUIT_GRACE) {
+            // The event loop did not end on its own; do not leave the app half alive.
+            std::process::exit(0);
+        }
+        let status = self.shared.status();
+        let engine_capturing = match self.capture.active_target() {
+            Some(CaptureTarget::ScreenshotArea) => status.capturing_screenshot,
+            Some(_) => matches!(status.phase, Phase::Capturing { .. }),
+            None => false,
+        };
+        if self.capture.active() && !engine_capturing && self.capture.cancel() {
+            self.image.open = true;
+        }
+        let capture_outcome = self.capture.poll(ctx);
+        self.handle_capture_outcome(capture_outcome);
+        if status.ask_seq != self.ask.seen_seq && status.ask.is_some() {
+            self.ask.reopen(status.ask_seq);
+        }
+        if status.image_seq != self.image.seen_seq && status.image.is_some() {
+            self.image.reopen(status.image_seq);
+        }
+        if status.polish_seq != self.polish.seen_seq && status.polish.is_some() {
+            self.polish.reopen(status.polish_seq);
+        }
+        if let Some(notice) = &status.notice
+            && (status.phase.is_idle() || pill::window_handles_phase(&status))
+            && (self.pill_held() || crate::engine::notice_is_fresh(notice))
+        {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let monitor = ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or(egui::vec2(1920.0, 1080.0));
+        let status = self.shared.status();
+
+        if matches!(status.phase, Phase::Recording { .. }) {
+            self.waveform.push(self.shared.take_level(), Instant::now());
+        } else {
+            self.waveform = pill::Waveform::default();
+        }
+        let hold_notice = self.pill_held();
+        if pill::visible(&status, hold_notice) {
+            let waveform = &self.waveform;
+            let shared = Arc::clone(&self.shared);
+            let mut hovered = false;
+            let mut dismissed = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("pill"),
+                pill_viewport(monitor),
+                |ui, _class| {
+                    let resp = pill::show(ui, &status, waveform, hold_notice);
+                    hovered = resp.hovered;
+                    match resp.action {
+                        Some(pill::PillAction::Cancel) => shared.send(Command::Cancel),
+                        Some(pill::PillAction::PauseResume) => {
+                            shared.send(Command::TogglePauseReading)
+                        }
+                        Some(pill::PillAction::PrevPart) => {
+                            shared.send(Command::SeekReading(crate::reader::Seek::Prev))
+                        }
+                        Some(pill::PillAction::NextPart) => {
+                            shared.send(Command::SeekReading(crate::reader::Seek::Next))
+                        }
+                        Some(pill::PillAction::OpenPath(path)) => {
+                            dismissed = true;
+                            shared.update(|s| s.notice = None);
+                            if let Err(err) = crate::folder::open_path(&path) {
+                                shared.send(Command::Notice(err));
+                            }
+                        }
+                        Some(pill::PillAction::RevealPath(path)) => {
+                            dismissed = true;
+                            shared.update(|s| s.notice = None);
+                            if let Err(err) = crate::folder::reveal(&path) {
+                                shared.send(Command::Notice(err));
+                            }
+                        }
+                        None => {}
+                    }
+                },
+            );
+            if dismissed {
+                self.pill_hold_until = None;
+            } else if hovered && status.notice.is_some() {
+                self.pill_hold_until = Some(Instant::now() + PILL_HOVER_GRACE);
+            }
+        } else {
+            self.pill_hold_until = None;
+        }
+
+        let capture_outcome = self.capture.show(&ctx);
+        self.handle_capture_outcome(capture_outcome);
+
+        if self.ask.open {
+            let Self { ask, shared, .. } = self;
+            let content = status.ask.clone();
+            let mut close = content.is_none();
+            if let Some(content) = &content {
+                ctx.show_viewport_immediate(
+                    ViewportId::from_hash_of("ask"),
+                    ask_viewport(monitor),
+                    |ui, _class| {
+                        if ask::show(ui, ask, content, status.reading.is_some(), shared) {
+                            close = true;
+                        }
+                    },
+                );
+            }
+            if close {
+                ask.open = false;
+                shared.update(|s| s.ask = None);
+                ctx.request_repaint();
+            }
+        }
+
+        if self.image.open {
+            let hints = self.settings.image_hints();
+            let Self { image, shared, .. } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("image"),
+                image_viewport(monitor),
+                |ui, _class| {
+                    let (commands, closing) = image::show(ui, image, &status, &hints);
+                    for command in commands {
+                        shared.send(command);
+                    }
+                    close = closing;
+                },
+            );
+            if close {
+                image.closed();
+                shared.send(Command::ImageClosed);
+                ctx.request_repaint();
+            }
+        }
+
+        if self.polish.open {
+            let hints = self.settings.polish_hints();
+            let Self { polish, shared, .. } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("polish"),
+                polish_viewport(monitor),
+                |ui, _class| {
+                    let (commands, closing) = polish::show(ui, polish, &status, &hints);
+                    for command in commands {
+                        shared.send(command);
+                    }
+                    close = closing;
+                },
+            );
+            if close {
+                polish.closed();
+                shared.send(Command::PolishClosed);
+                ctx.request_repaint();
+            }
+        }
+
+        if self.read_window.open {
+            let Self {
+                read_window,
+                settings,
+                shared,
+                hotkeys,
+                ..
+            } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("read-aloud"),
+                read_viewport(monitor),
+                |ui, _class| {
+                    close = read_aloud::show(ui, read_window, &status, settings, shared, hotkeys);
+                },
+            );
+            if close {
+                read_window.closed();
+                ctx.request_repaint();
+            }
+        }
+
+        if self.settings_open {
+            let Self {
+                settings,
+                shared,
+                hotkeys,
+                settings_open,
+                focus_settings,
+                ..
+            } = self;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("settings"),
+                settings_viewport(),
+                |ui, _class| {
+                    if ui.input(|i| i.viewport().close_requested()) {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+                        settings.on_close(ui.ctx(), shared, hotkeys);
+                        *settings_open = false;
+                        ui.ctx().request_repaint();
+                        return;
+                    }
+                    settings.show(ui, shared, hotkeys);
+                    if std::mem::take(focus_settings) {
+                        focus::activate(ui.ctx(), SETTINGS_TITLE);
+                    }
+                },
+            );
+        }
+    }
+}
+
+pub fn new_settings(config: crate::config::Config, load_error: Option<String>) -> Settings {
+    Settings::new(config, load_error)
+}

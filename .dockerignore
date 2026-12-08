@@ -1,0 +1,5 @@
+# The toolchain image needs only the Rust pin and its install script; the
+# other pins arrive as build arguments from versions.env.
+*
+!rust-toolchain.toml
+!docker/toolchain/install.sh

@@ -1,0 +1,624 @@
+//! Global hotkeys: the string format, how presses become actions, and capture.
+//!
+//! Format: `Mod+Mod+Key` with mods `Ctrl`, `Shift`, `Alt`, `Super`. `Key` is one
+//! printable character, an X keysym name (`F23`, `XF86TouchpadOff`, `space`), or
+//! `keycode:NNN` for a physical key that has no keysym. The platform backends
+//! (`x11` on Linux, `macos` on macOS) only deal in already parsed specs.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use xkeysym::Keysym;
+
+use crate::config::HotkeyMode;
+
+#[cfg(target_os = "linux")]
+pub mod x11;
+#[cfg(target_os = "linux")]
+pub use x11::{Capture, Hotkeys};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{Capture, Hotkeys};
+
+// ------------------------------------------------------------------ spec
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Mods(u8);
+
+impl Mods {
+    pub const SHIFT: Mods = Mods(1);
+    pub const CTRL: Mods = Mods(2);
+    pub const ALT: Mods = Mods(4);
+    pub const SUPER: Mods = Mods(8);
+
+    pub fn contains(self, other: Mods) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl std::ops::BitOr for Mods {
+    type Output = Mods;
+    fn bitor(self, rhs: Mods) -> Mods {
+        Mods(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for Mods {
+    fn bitor_assign(&mut self, rhs: Mods) {
+        self.0 |= rhs.0;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeySpec {
+    /// An X keysym value.
+    Sym(u32),
+    /// A raw keycode, for keys without a keysym.
+    Code(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HotkeySpec {
+    pub mods: Mods,
+    pub key: KeySpec,
+}
+
+const KEYSYM_ESCAPE: u32 = 0xff1b;
+const KEYSYM_F1: u32 = 0xffbe;
+const KEYSYM_F35: u32 = 0xffe0;
+const KEYSYM_XF86_FIRST: u32 = 0x1008_ff00;
+const KEYSYM_XF86_LAST: u32 = 0x1008_ffff;
+
+/// Ranges in which the keysym tables have named entries.
+const NAMED_RANGES: [(u32, u32); 6] = [
+    (0x0020, 0xffff),
+    (0x1000_fe00, 0x1000_ffff),
+    (0x1005_ff00, 0x1005_ffff),
+    (0x1007_ff00, 0x1007_ffff),
+    (KEYSYM_XF86_FIRST - 0x100, KEYSYM_XF86_LAST),
+    (0xfe00_0000, 0xfe00_00ff),
+];
+
+/// "XK_slash" -> "slash", "XF86XK_TouchpadOff" -> "XF86TouchpadOff".
+fn clean_name(name: &str) -> String {
+    name.replacen("XK_", "", 1)
+}
+
+struct NameTable {
+    exact: HashMap<String, u32>,
+    folded: HashMap<String, Vec<u32>>,
+}
+
+fn name_table() -> &'static NameTable {
+    static TABLE: OnceLock<NameTable> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut exact = HashMap::new();
+        let mut folded: HashMap<String, Vec<u32>> = HashMap::new();
+        for (first, last) in NAMED_RANGES {
+            for raw in first..=last {
+                if let Some(name) = Keysym::new(raw).name() {
+                    let name = clean_name(name);
+                    folded.entry(name.to_lowercase()).or_default().push(raw);
+                    exact.entry(name).or_insert(raw);
+                }
+            }
+        }
+        NameTable { exact, folded }
+    })
+}
+
+/// Names preferred over the first alias the keysym table happens to list.
+const PREFERRED_NAMES: [(u32, &str); 2] = [(0xff55, "Page_Up"), (0xff56, "Page_Down")];
+
+pub fn keysym_name(raw: u32) -> Option<String> {
+    if let Some((_, name)) = PREFERRED_NAMES.iter().find(|(r, _)| *r == raw) {
+        return Some((*name).to_string());
+    }
+    Keysym::new(raw).name().map(clean_name)
+}
+
+fn keysym_from_name(token: &str) -> Option<u32> {
+    let lower = token.to_ascii_lowercase();
+    if let Some((raw, _)) = PREFERRED_NAMES
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(token))
+    {
+        return Some(*raw);
+    }
+    let alias = match lower.as_str() {
+        "enter" => Some("Return"),
+        "esc" => Some("Escape"),
+        "del" => Some("Delete"),
+        "pgup" | "pageup" => return Some(0xff55),
+        "pgdn" | "pagedown" => return Some(0xff56),
+        _ => None,
+    };
+    let table = name_table();
+    let token = alias.unwrap_or(token);
+    if let Some(raw) = table.exact.get(token) {
+        return Some(*raw);
+    }
+    match table.folded.get(&token.to_lowercase()).map(Vec::as_slice) {
+        Some([only]) => Some(*only),
+        _ => None,
+    }
+}
+
+fn modifier_of_keysym(raw: u32) -> Option<Mods> {
+    match raw {
+        0xffe1 | 0xffe2 => Some(Mods::SHIFT),
+        0xffe3 | 0xffe4 => Some(Mods::CTRL),
+        0xffe7..=0xffea => Some(Mods::ALT), // Meta and Alt
+        0xffeb | 0xffec => Some(Mods::SUPER),
+        _ => None,
+    }
+}
+
+fn is_function_like(raw: u32) -> bool {
+    (KEYSYM_F1..=KEYSYM_F35).contains(&raw) || (KEYSYM_XF86_FIRST..=KEYSYM_XF86_LAST).contains(&raw)
+}
+
+fn parse_key(token: &str) -> Result<KeySpec, String> {
+    if let Some(code) = token.strip_prefix("keycode:") {
+        return match code.trim().parse::<u8>() {
+            Ok(n) if n >= 8 => Ok(KeySpec::Code(n)),
+            _ => Err(format!("\"{token}\" is not a valid keycode (8 to 255)")),
+        };
+    }
+    let mut chars = token.chars();
+    let raw = match (chars.next(), chars.next()) {
+        (Some(c), None) if !c.is_whitespace() => {
+            Some(Keysym::from_char(c.to_ascii_lowercase()).raw())
+        }
+        _ => keysym_from_name(token),
+    };
+    match raw {
+        Some(0) | None => Err(format!("unknown key \"{token}\"")),
+        Some(raw) if modifier_of_keysym(raw).is_some() => {
+            Err(format!("\"{token}\" is a modifier; add a main key"))
+        }
+        Some(raw) => Ok(KeySpec::Sym(raw)),
+    }
+}
+
+/// Splits "Ctrl+Shift+/" into modifier tokens and the key token; the key may be "+".
+fn split(text: &str) -> (Vec<&str>, &str) {
+    let text = text.trim();
+    if text == "+" {
+        return (Vec::new(), "+");
+    }
+    if let Some(rest) = text.strip_suffix("++") {
+        return (rest.split('+').map(str::trim).collect(), "+");
+    }
+    match text.rsplit_once('+') {
+        Some((mods, key)) => (mods.split('+').map(str::trim).collect(), key.trim()),
+        None => (Vec::new(), text),
+    }
+}
+
+pub fn parse(text: &str) -> Result<HotkeySpec, String> {
+    if text.trim().is_empty() {
+        return Err("is empty".into());
+    }
+    let (mod_tokens, key_token) = split(text);
+    let mut mods = Mods::default();
+    for token in mod_tokens {
+        mods |= match token.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => Mods::CTRL,
+            "shift" => Mods::SHIFT,
+            "alt" | "option" | "opt" => Mods::ALT,
+            "super" | "win" | "meta" | "cmd" | "command" => Mods::SUPER,
+            "" => return Err(format!("\"{}\" has an empty part", text.trim())),
+            other => return Err(format!("unknown modifier \"{other}\"")),
+        };
+    }
+    if key_token.is_empty() {
+        return Err(format!("\"{}\" has no key after the last +", text.trim()));
+    }
+    let key = parse_key(key_token)?;
+    let standalone_ok = match key {
+        KeySpec::Code(_) => true,
+        KeySpec::Sym(raw) => is_function_like(raw),
+    };
+    if mods.is_empty() && !standalone_ok {
+        return Err(format!(
+            "\"{}\" needs a modifier (Ctrl, Alt, Shift, or Super) so normal typing keeps working",
+            text.trim()
+        ));
+    }
+    let spec = HotkeySpec { mods, key };
+    supported_here(&spec)?;
+    Ok(spec)
+}
+
+impl fmt::Display for HotkeySpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (flag, name) in [
+            (Mods::CTRL, "Ctrl"),
+            (Mods::ALT, "Alt"),
+            (Mods::SHIFT, "Shift"),
+            (Mods::SUPER, "Super"),
+        ] {
+            if self.mods.contains(flag) {
+                write!(f, "{name}+")?;
+            }
+        }
+        match self.key {
+            KeySpec::Code(n) => write!(f, "keycode:{n}"),
+            KeySpec::Sym(raw) => match printable(raw) {
+                Some(c) => write!(f, "{}", c.to_ascii_uppercase()),
+                None => match keysym_name(raw) {
+                    Some(name) => write!(f, "{name}"),
+                    None => write!(f, "keycode:0"),
+                },
+            },
+        }
+    }
+}
+
+/// The character a keysym stands for, when it is a single visible non-space character.
+fn printable(raw: u32) -> Option<char> {
+    let c = Keysym::new(raw).key_char()?;
+    (!c.is_whitespace() && !c.is_control()).then_some(c)
+}
+
+/// A friendly name for keys users know by hardware label, else the canonical string.
+pub fn label(text: &str) -> String {
+    let Ok(spec) = parse(text) else {
+        return text.to_string();
+    };
+    let copilot_mods = Mods::SHIFT | Mods::SUPER;
+    if spec.mods == copilot_mods
+        && let KeySpec::Sym(raw) = spec.key
+        && matches!(keysym_name(raw).as_deref(), Some("XF86TouchpadOff" | "F23"))
+    {
+        return "Copilot key".into();
+    }
+    spec.to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn supported_here(spec: &HotkeySpec) -> Result<(), String> {
+    macos::to_global_hotkey(spec).map(|_| ())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn supported_here(_spec: &HotkeySpec) -> Result<(), String> {
+    Ok(())
+}
+
+// --------------------------------------------------------- press handling
+
+/// A tap shorter than this latches recording on in `auto` mode.
+pub const TAP_MAX: Duration = Duration::from_millis(500);
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PressAction {
+    Start,
+    Stop,
+    Ignore,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReleaseAction {
+    Stop,
+    Ignore,
+}
+
+pub fn on_press(mode: HotkeyMode, recording: bool) -> PressAction {
+    match (mode, recording) {
+        (_, false) => PressAction::Start,
+        (HotkeyMode::Hold, true) => PressAction::Ignore,
+        (HotkeyMode::Toggle | HotkeyMode::Auto, true) => PressAction::Stop,
+    }
+}
+
+pub fn on_release(mode: HotkeyMode, held_for: Duration) -> ReleaseAction {
+    match mode {
+        HotkeyMode::Toggle => ReleaseAction::Ignore,
+        HotkeyMode::Hold => ReleaseAction::Stop,
+        HotkeyMode::Auto if held_for < TAP_MAX => ReleaseAction::Ignore,
+        HotkeyMode::Auto => ReleaseAction::Stop,
+    }
+}
+
+// ---------------------------------------------------------------- capture
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureEvent {
+    pub pressed: bool,
+    pub keycode: u8,
+    /// The key's unshifted keysym; `None` when the layout assigns none.
+    pub keysym: Option<u32>,
+}
+
+/// How long Record waits for a key before giving up.
+pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A capture is complete once at least one key went down and everything is up
+/// again. A release with no press (the Space or Enter that clicked Record, let go
+/// after the capture began) must not end it.
+pub fn capture_finished(events: &[CaptureEvent], nothing_down: bool) -> bool {
+    nothing_down && events.iter().any(|e| e.pressed)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CaptureOutcome {
+    Hotkey(String),
+    Cancelled,
+    Failed(String),
+}
+
+/// Turns the keys seen between the first press and the last release into a hotkey string.
+pub fn capture_result(events: &[CaptureEvent]) -> CaptureOutcome {
+    let mut mods = Mods::default();
+    let mut keys: Vec<(u8, Option<u32>)> = Vec::new();
+    for event in events.iter().filter(|e| e.pressed) {
+        if let Some(m) = event.keysym.and_then(modifier_of_keysym) {
+            mods |= m;
+        } else if matches!(event.keysym, Some(0xffed | 0xffee)) {
+            return CaptureOutcome::Failed(
+                "Hyper is not supported; use Ctrl, Alt, Shift, or Super".into(),
+            );
+        } else if !keys.iter().any(|(code, _)| *code == event.keycode) {
+            keys.push((event.keycode, event.keysym));
+        }
+    }
+    let &[(keycode, keysym)] = keys.as_slice() else {
+        return match keys.len() {
+            0 if mods.is_empty() => CaptureOutcome::Failed("No key was pressed".into()),
+            0 => CaptureOutcome::Failed(
+                "Only modifier keys were pressed; hold them and press one more key".into(),
+            ),
+            _ => CaptureOutcome::Failed("Press only one key besides the modifiers".into()),
+        };
+    };
+    if mods.is_empty() && keysym == Some(KEYSYM_ESCAPE) {
+        return CaptureOutcome::Cancelled;
+    }
+    if mods.is_empty() && keysym.is_some_and(|raw| !is_function_like(raw)) {
+        return CaptureOutcome::Failed(
+            "Hold Ctrl, Alt, Shift, or Super while pressing the key, so normal typing keeps working".into(),
+        );
+    }
+    let by_symbol = keysym.map(|raw| HotkeySpec {
+        mods,
+        key: KeySpec::Sym(raw),
+    });
+    let text = by_symbol
+        .map(|spec| spec.to_string())
+        .filter(|text| parse(text).ok() == by_symbol);
+    let text = text.unwrap_or_else(|| {
+        HotkeySpec {
+            mods,
+            key: KeySpec::Code(keycode),
+        }
+        .to_string()
+    });
+    match parse(&text) {
+        Ok(_) => CaptureOutcome::Hotkey(text),
+        Err(e) => CaptureOutcome::Failed(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(text: &str) -> HotkeySpec {
+        parse(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
+    fn sym(name: &str) -> u32 {
+        keysym_from_name(name).unwrap_or_else(|| panic!("no keysym {name}"))
+    }
+
+    #[test]
+    fn existing_defaults_still_parse() {
+        let slash = Keysym::from_char('/').raw();
+        assert_eq!(
+            p("Ctrl+/"),
+            HotkeySpec {
+                mods: Mods::CTRL,
+                key: KeySpec::Sym(slash)
+            }
+        );
+        assert_eq!(
+            p("Ctrl+Shift+/"),
+            HotkeySpec {
+                mods: Mods::CTRL | Mods::SHIFT,
+                key: KeySpec::Sym(slash)
+            }
+        );
+        assert_eq!(
+            p("Ctrl+."),
+            HotkeySpec {
+                mods: Mods::CTRL,
+                key: KeySpec::Sym(Keysym::from_char('.').raw())
+            }
+        );
+    }
+
+    #[test]
+    fn parses_keysym_names_codes_and_letters() {
+        let copilot = p("Shift+Super+XF86TouchpadOff");
+        assert_eq!(copilot.mods, Mods::SHIFT | Mods::SUPER);
+        assert_eq!(copilot.key, KeySpec::Sym(0x1008_ffb1));
+        assert_eq!(p("keycode:201").key, KeySpec::Code(201));
+        assert_eq!(p("Ctrl+Alt+A"), p("alt + ctrl + a"));
+        assert_eq!(p("Ctrl+space").key, KeySpec::Sym(0x20));
+        assert_eq!(p("Ctrl+Space"), p("ctrl+SPACE"));
+        assert_eq!(p("Super+F23").key, KeySpec::Sym(sym("F23")));
+        assert_eq!(p("Ctrl++").key, KeySpec::Sym(Keysym::from_char('+').raw()));
+        assert_eq!(p("Ctrl+Enter"), p("Ctrl+Return"));
+    }
+
+    #[test]
+    fn function_and_unmapped_keys_may_stand_alone() {
+        assert!(parse("F9").is_ok());
+        assert!(parse("XF86TouchpadOff").is_ok());
+        assert!(parse("keycode:201").is_ok());
+    }
+
+    #[test]
+    fn rejects_invalid_hotkeys() {
+        for bad in [
+            "",
+            "  ",
+            "Ctrl+",
+            "+/",
+            "A",
+            "/",
+            "space",
+            "Ctrl+Shift",
+            "Ctrl+Nonsense",
+            "Hyper+A",
+            "Ctrl+A+B",
+            "keycode:3",
+            "keycode:300",
+            "keycode:x",
+            "Ctrl+Shift_L",
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn canonical_formatting_round_trips() {
+        for text in [
+            "Ctrl+/",
+            "Ctrl+Shift+/",
+            "Ctrl+.",
+            "Shift+Super+XF86TouchpadOff",
+            "Ctrl+Alt+Shift+K",
+            "Super+F23",
+            "keycode:201",
+            "Ctrl+0",
+            "Alt+Page_Up",
+            "Ctrl+Return",
+        ] {
+            let spec = p(text);
+            assert_eq!(spec.to_string(), text, "canonical form");
+            assert_eq!(p(&spec.to_string()), spec);
+        }
+        assert_eq!(p("shift+ctrl+a").to_string(), "Ctrl+Shift+A");
+    }
+
+    #[test]
+    fn copilot_key_gets_a_friendly_label() {
+        assert_eq!(label("Shift+Super+XF86TouchpadOff"), "Copilot key");
+        assert_eq!(label("Shift+Super+F23"), "Copilot key");
+        assert_eq!(label("super+shift+f23"), "Copilot key");
+        assert_eq!(label("ctrl+shift+a"), "Ctrl+Shift+A");
+        assert_eq!(label("garbage+"), "garbage+");
+        assert_eq!(label(""), "", "an unset hotkey reads as nothing");
+    }
+
+    #[test]
+    fn tap_and_hold_decisions() {
+        let short = Duration::from_millis(200);
+        let long = Duration::from_millis(900);
+        assert_eq!(on_press(HotkeyMode::Auto, false), PressAction::Start);
+        assert_eq!(on_press(HotkeyMode::Auto, true), PressAction::Stop);
+        assert_eq!(on_release(HotkeyMode::Auto, short), ReleaseAction::Ignore);
+        assert_eq!(on_release(HotkeyMode::Auto, TAP_MAX), ReleaseAction::Stop);
+        assert_eq!(on_release(HotkeyMode::Auto, long), ReleaseAction::Stop);
+        assert_eq!(on_press(HotkeyMode::Toggle, true), PressAction::Stop);
+        assert_eq!(on_release(HotkeyMode::Toggle, long), ReleaseAction::Ignore);
+        assert_eq!(on_press(HotkeyMode::Hold, true), PressAction::Ignore);
+        assert_eq!(on_release(HotkeyMode::Hold, short), ReleaseAction::Stop);
+    }
+
+    fn ev(pressed: bool, keycode: u8, keysym: Option<u32>) -> CaptureEvent {
+        CaptureEvent {
+            pressed,
+            keycode,
+            keysym,
+        }
+    }
+
+    #[test]
+    fn a_stray_release_does_not_finish_a_capture() {
+        let release_only = [ev(false, 65, Some(0x20))];
+        assert!(!capture_finished(&release_only, true));
+        assert!(!capture_finished(&[], true));
+        let pressed = [ev(true, 60, Some(0x2f))];
+        assert!(!capture_finished(&pressed, false));
+        let both = [
+            release_only[0],
+            ev(true, 60, Some(0x2f)),
+            ev(false, 60, Some(0x2f)),
+        ];
+        assert!(capture_finished(&both, true));
+    }
+
+    #[test]
+    fn captures_the_copilot_sequence() {
+        let events = [
+            ev(true, 50, Some(0xffe1)),
+            ev(true, 133, Some(0xffeb)),
+            ev(true, 201, Some(0x1008_ffb1)),
+            ev(false, 201, Some(0x1008_ffb1)),
+            ev(false, 133, Some(0xffeb)),
+            ev(false, 50, Some(0xffe1)),
+        ];
+        assert_eq!(
+            capture_result(&events),
+            CaptureOutcome::Hotkey("Shift+Super+XF86TouchpadOff".into())
+        );
+    }
+
+    #[test]
+    fn captures_plain_combinations_and_unmapped_keys() {
+        let slash = Keysym::from_char('/').raw();
+        let events = [
+            ev(true, 37, Some(0xffe3)),
+            ev(true, 61, Some(slash)),
+            ev(false, 61, Some(slash)),
+            ev(false, 37, Some(0xffe3)),
+        ];
+        assert_eq!(
+            capture_result(&events),
+            CaptureOutcome::Hotkey("Ctrl+/".into())
+        );
+        let unmapped = [ev(true, 201, None), ev(false, 201, None)];
+        assert_eq!(
+            capture_result(&unmapped),
+            CaptureOutcome::Hotkey("keycode:201".into())
+        );
+    }
+
+    #[test]
+    fn capture_errors_and_escape() {
+        let only_mods = [ev(true, 37, Some(0xffe3)), ev(false, 37, Some(0xffe3))];
+        assert!(
+            matches!(capture_result(&only_mods), CaptureOutcome::Failed(m) if m.contains("modifier"))
+        );
+        let two_keys = [
+            ev(true, 37, Some(0xffe3)),
+            ev(true, 38, Some(0x61)),
+            ev(true, 56, Some(0x62)),
+        ];
+        assert!(
+            matches!(capture_result(&two_keys), CaptureOutcome::Failed(m) if m.contains("only one key"))
+        );
+        let escape = [
+            ev(true, 9, Some(KEYSYM_ESCAPE)),
+            ev(false, 9, Some(KEYSYM_ESCAPE)),
+        ];
+        assert_eq!(capture_result(&escape), CaptureOutcome::Cancelled);
+        let bare_letter = [ev(true, 38, Some(0x61)), ev(false, 38, Some(0x61))];
+        assert!(
+            matches!(capture_result(&bare_letter), CaptureOutcome::Failed(m) if m.contains("Hold Ctrl"))
+        );
+        assert!(matches!(capture_result(&[]), CaptureOutcome::Failed(_)));
+    }
+}

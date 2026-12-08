@@ -1,0 +1,78 @@
+# Format, lint, and test on every push to main and every pull request, in the
+# same pinned Ubuntu 24.04 image the release build uses.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same ref supersedes a running check.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      RUSTUP_HOME: /opt/rustup
+      CARGO_HOME: /opt/cargo
+      CARGO_TERM_COLOR: always
+      # A stalled crates.io download retries instead of failing the run.
+      CARGO_NET_RETRY: "10"
+      CARGO_HTTP_TIMEOUT: "120"
+      # Smaller, faster builds and caches: CI never rebuilds in place.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      # actions/checkout shells out to git and runs on node; the base image has
+      # neither.
+      - name: Tools for checkout
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git nodejs
+          rm -rf /var/lib/apt/lists/*
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build dependencies and Rust toolchain
+        run: |
+          set -a; . ./versions.env; set +a
+          sh docker/toolchain/install.sh .
+          echo "${CARGO_HOME}/bin" >> "$GITHUB_PATH"
+
+      # Downloaded crates and build output, keyed by the Rust release and the
+      # lockfile; a miss only costs time.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+            /opt/cargo/git/db
+            target
+          key: cargo-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+      - name: Packaging tests
+        run: python3 -m unittest discover -s packaging/linux -p 'test_*.py'

@@ -1,0 +1,10 @@
+MyAIBuddy
+Copyright 2026 Andreas Glaser
+https://github.com/andreas-glaser/my-ai-buddy
+
+This product includes software developed by Andreas Glaser as part of the
+MyAIBuddy project. Redistributions of this software or of works derived from
+it must keep this notice, as section 4(d) of the Apache License 2.0 requires.
+
+This product bundles Google Noto Emoji (`assets/fonts/NotoEmoji.ttf`),
+licensed under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).

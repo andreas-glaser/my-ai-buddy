@@ -1,0 +1,8 @@
+* text=auto eol=lf
+
+*.png binary
+*.icns binary
+*.ico binary
+*.whl binary
+*.AppImage binary
+*.dmg binary

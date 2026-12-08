@@ -1,0 +1,511 @@
+//! One look for every window: the system UI font where available, compact
+//! controls, a single blue accent, light and dark variants that follow the system.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
+    TextStyle, Theme, Vec2,
+};
+
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(76, 139, 245);
+pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(0, 110, 230);
+const ACCENT_HOVER_DARK: Color32 = Color32::from_rgb(98, 156, 250);
+const ACCENT_HOVER_LIGHT: Color32 = Color32::from_rgb(0, 96, 206);
+const ACCENT_ACTIVE_DARK: Color32 = Color32::from_rgb(60, 122, 228);
+const ACCENT_ACTIVE_LIGHT: Color32 = Color32::from_rgb(0, 82, 180);
+pub const OK: Color32 = Color32::from_rgb(46, 160, 90);
+pub const ERROR: Color32 = Color32::from_rgb(226, 72, 72);
+
+pub const RADIUS: u8 = 6;
+/// Corner radius of boxed groups and cards.
+pub const CARD_RADIUS: u8 = 8;
+pub const CONTROL_HEIGHT: f32 = 28.0;
+
+const FONT_NAME: &str = "system-ui";
+const BUNDLED_EMOJI_NAME: &str = "noto-emoji";
+const BUNDLED_EMOJI_TTF: &[u8] = include_bytes!("../../assets/fonts/NotoEmoji.ttf");
+const FONT_LOOKUP_TIMEOUT: Duration = Duration::from_millis(1200);
+/// Allows full CJK font collections (such as NotoSansCJK-Regular.ttc, ~20 MB)
+/// while still refusing unexpectedly huge files.
+const MAX_FONT_BYTES: u64 = 32 * 1024 * 1024;
+
+pub fn accent(dark: bool) -> Color32 {
+    if dark { ACCENT_DARK } else { ACCENT_LIGHT }
+}
+
+pub fn accent_hover(dark: bool) -> Color32 {
+    if dark {
+        ACCENT_HOVER_DARK
+    } else {
+        ACCENT_HOVER_LIGHT
+    }
+}
+
+pub fn accent_active(dark: bool) -> Color32 {
+    if dark {
+        ACCENT_ACTIVE_DARK
+    } else {
+        ACCENT_ACTIVE_LIGHT
+    }
+}
+
+pub fn muted(ui: &egui::Ui) -> Color32 {
+    ui.visuals().weak_text_color()
+}
+
+pub fn is_dark(ui: &egui::Ui) -> bool {
+    ui.visuals().dark_mode
+}
+
+/// The background of the sidebar, slightly apart from the content.
+pub fn sidebar_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(38, 38, 41)
+    } else {
+        Color32::from_rgb(234, 234, 237)
+    }
+}
+
+/// Fill of boxed groups and cards: slightly apart from the window background.
+pub fn card_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(40, 40, 44)
+    } else {
+        Color32::WHITE
+    }
+}
+
+pub fn card_border(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(62, 62, 68)
+    } else {
+        Color32::from_rgb(224, 224, 230)
+    }
+}
+
+/// A faint fill for hovered list items and sidebar entries.
+pub fn hover_fill(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_white_alpha(12)
+    } else {
+        Color32::from_black_alpha(12)
+    }
+}
+
+pub fn apply(ctx: &egui::Context) {
+    install_system_font(ctx);
+    ctx.style_mut_of(Theme::Dark, |style| style_for(style, true));
+    ctx.style_mut_of(Theme::Light, |style| style_for(style, false));
+}
+
+/// A resolved font file on disk and the face index inside a `.ttc` collection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FontSpec {
+    path: PathBuf,
+    index: u32,
+}
+
+struct LoadedFont {
+    name: String,
+    data: FontData,
+    /// Primary UI font goes ahead of egui's defaults; fallback fonts (CJK,
+    /// symbols, emoji) go behind the primary font and ahead of egui's tiny
+    /// subsetted emoji fallback.
+    primary: bool,
+}
+
+fn install_system_font(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+
+    let loaded = load_system_fonts();
+    let mut primary_name = None;
+    let mut fallback_names = Vec::new();
+    for font in loaded {
+        fonts
+            .font_data
+            .insert(font.name.clone(), Arc::new(font.data));
+        if font.primary && primary_name.is_none() {
+            primary_name = Some(font.name);
+        } else {
+            fallback_names.push(font.name);
+        }
+    }
+
+    // Bundled full monochrome Google Noto Emoji (OFL-1.1): egui's single-channel
+    // vector font atlas cannot rasterize bitmap color emoji fonts, and egui's
+    // built-in NotoEmoji subset is missing most modern emojis. Placed after
+    // primary, CJK, and symbol fonts so digits, punctuation, and symbols never
+    // get stolen by emoji glyphs.
+    fonts.font_data.insert(
+        BUNDLED_EMOJI_NAME.into(),
+        Arc::new(FontData::from_static(BUNDLED_EMOJI_TTF)),
+    );
+    fallback_names.push(BUNDLED_EMOJI_NAME.into());
+
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    let mut insert_at = 0;
+    if let Some(name) = primary_name {
+        proportional.insert(0, name);
+        insert_at = 1;
+    }
+    // Insert CJK, symbol, and full emoji fallbacks right after the primary UI
+    // font (and ahead of egui's built-in subsetted emoji font).
+    for name in &fallback_names {
+        proportional.insert(insert_at, name.clone());
+        insert_at += 1;
+    }
+
+    // Keep Hack first for Monospace, then append the same CJK/symbol/emoji
+    // fallbacks so code blocks with Unicode comments or emojis render cleanly.
+    let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
+    let mono_insert_at = usize::from(!monospace.is_empty());
+    for (offset, name) in fallback_names.iter().enumerate() {
+        monospace.insert(mono_insert_at + offset, name.clone());
+    }
+
+    log::debug!(
+        "configured {} custom/fallback font(s) ({} proportional entries)",
+        fallback_names.len() + usize::from(fonts.font_data.contains_key(FONT_NAME)),
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .map_or(0, Vec::len)
+    );
+    ctx.set_fonts(fonts);
+}
+
+fn load_font_file(spec: &FontSpec) -> Option<FontData> {
+    if std::fs::metadata(&spec.path).ok()?.len() > MAX_FONT_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(&spec.path).ok()?;
+    let mut data = FontData::from_owned(bytes);
+    data.index = spec.index;
+    Some(data)
+}
+
+#[cfg(target_os = "linux")]
+fn load_system_fonts() -> Vec<LoadedFont> {
+    use std::collections::HashSet;
+    use std::process::Command;
+    use std::sync::mpsc;
+
+    // Primary UI font first, then CJK (Chinese/Japanese/Korean), broad script
+    // fallback, and Unicode symbols. Each query resolves via fontconfig.
+    const QUERIES: &[(&str, &str, bool)] = &[
+        (FONT_NAME, "sans-serif:weight=regular", true),
+        ("system-cjk", "sans-serif:lang=zh-cn:weight=regular", false),
+        ("system-cjk-alt", "sans-serif:lang=ja:weight=regular", false),
+        ("system-cjk-kr", "sans-serif:lang=ko:weight=regular", false),
+        (
+            "system-symbols-2",
+            "Noto Sans Symbols 2:weight=regular",
+            false,
+        ),
+        ("system-symbols", "Noto Sans Symbols:weight=regular", false),
+        ("system-dejavu", "DejaVu Sans:weight=regular", false),
+    ];
+
+    let (tx, rx) = mpsc::channel();
+    // A hung fc-match is abandoned; the thread ends whenever it does.
+    let spawned = std::thread::Builder::new()
+        .name("font-lookup".into())
+        .spawn(move || {
+            let mut found = Vec::new();
+            for &(name, pattern, primary) in QUERIES {
+                let Ok(output) = Command::new("fc-match")
+                    .args(["-f", "%{file}\t%{index}", pattern])
+                    .output()
+                else {
+                    continue;
+                };
+                if !output.status.success() {
+                    continue;
+                }
+                if let Some(spec) = parse_font_match(&String::from_utf8_lossy(&output.stdout)) {
+                    found.push((name, spec, primary));
+                }
+            }
+            let _ = tx.send(found);
+        });
+    if spawned.is_err() {
+        return Vec::new();
+    }
+    let Ok(matches) = rx.recv_timeout(FONT_LOOKUP_TIMEOUT) else {
+        return Vec::new();
+    };
+
+    let mut seen_paths = HashSet::new();
+    let mut loaded = Vec::new();
+    for (name, spec, primary) in matches {
+        // Skip duplicate files (e.g. a second face in an already-loaded 20 MB
+        // CJK collection, or queries that fell back to the primary Latin font).
+        if !seen_paths.insert(spec.path.clone()) {
+            continue;
+        }
+        if let Some(data) = load_font_file(&spec) {
+            loaded.push(LoadedFont {
+                name: name.into(),
+                data,
+                primary,
+            });
+        }
+    }
+    loaded
+}
+
+#[cfg(target_os = "macos")]
+fn load_system_fonts() -> Vec<LoadedFont> {
+    let _ = FONT_LOOKUP_TIMEOUT;
+    const CANDIDATES: &[(&str, &str, u32)] = &[
+        ("system-cjk", "/System/Library/Fonts/PingFang.ttc", 0),
+        (
+            "system-cjk-alt",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            0,
+        ),
+        (
+            "system-symbols",
+            "/System/Library/Fonts/Apple Symbols.ttf",
+            0,
+        ),
+        (
+            "system-unicode",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            0,
+        ),
+    ];
+    let mut loaded = Vec::new();
+    for &(name, path, index) in CANDIDATES {
+        let spec = FontSpec {
+            path: PathBuf::from(path),
+            index,
+        };
+        if let Some(data) = load_font_file(&spec) {
+            loaded.push(LoadedFont {
+                name: name.into(),
+                data,
+                primary: false,
+            });
+        }
+    }
+    loaded
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn load_system_fonts() -> Vec<LoadedFont> {
+    let _ = (FONT_LOOKUP_TIMEOUT, MAX_FONT_BYTES);
+    Vec::new()
+}
+
+/// Parses `fc-match -f "%{file}\t%{index}"` (or a bare path), accepting only
+/// absolute vector font files (`ttf`, `otf`, `ttc`) that egui can rasterize.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_font_match(output: &str) -> Option<FontSpec> {
+    let trimmed = output.trim();
+    let (raw_path, index) = match trimmed.split_once('\t') {
+        Some((p, idx)) => (p.trim(), idx.trim().parse::<u32>().ok()?),
+        None => (trimmed, 0),
+    };
+    let path = PathBuf::from(raw_path);
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    (path.is_absolute() && matches!(ext.as_str(), "ttf" | "otf" | "ttc"))
+        .then_some(FontSpec { path, index })
+}
+
+fn style_for(style: &mut egui::Style, dark: bool) {
+    let accent = accent(dark);
+    let radius = CornerRadius::same(RADIUS);
+
+    style.text_styles = [
+        (
+            TextStyle::Heading,
+            FontId::new(17.0, FontFamily::Proportional),
+        ),
+        (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(13.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(12.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
+    ]
+    .into();
+
+    style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+    style.spacing.button_padding = Vec2::new(12.0, 4.0);
+    style.spacing.interact_size.y = CONTROL_HEIGHT;
+    style.spacing.window_margin = Margin::same(16);
+    style.spacing.text_edit_width = 240.0;
+    style.spacing.combo_width = 200.0;
+    // Fixed-width, quiet overlay scrollbar flush with the container's right edge
+    // (no hover-expand animation, no bright track box).
+    style.spacing.scroll = egui::style::ScrollStyle {
+        floating: true,
+        bar_width: 6.0,
+        floating_width: 6.0,
+        floating_allocated_width: 0.0,
+        bar_outer_margin: 3.0,
+        bar_inner_margin: 4.0,
+        foreground_color: true,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        dormant_handle_opacity: 0.22,
+        active_handle_opacity: 0.35,
+        interact_handle_opacity: 0.55,
+        ..egui::style::ScrollStyle::floating()
+    };
+
+    let (panel, input, border, text, button, button_hover, button_active) = if dark {
+        (
+            Color32::from_rgb(30, 30, 32),
+            Color32::from_rgb(24, 24, 26),
+            Color32::from_rgb(66, 66, 72),
+            Color32::from_rgb(228, 228, 232),
+            Color32::from_rgb(58, 58, 63),
+            Color32::from_rgb(70, 70, 76),
+            Color32::from_rgb(82, 82, 89),
+        )
+    } else {
+        (
+            Color32::from_rgb(246, 246, 248),
+            Color32::WHITE,
+            Color32::from_rgb(208, 208, 214),
+            Color32::from_rgb(28, 28, 30),
+            Color32::WHITE,
+            Color32::from_rgb(238, 238, 242),
+            Color32::from_rgb(226, 226, 232),
+        )
+    };
+
+    let visuals = &mut style.visuals;
+    visuals.panel_fill = panel;
+    visuals.window_fill = panel;
+    visuals.extreme_bg_color = input;
+    visuals.faint_bg_color = if dark {
+        Color32::from_rgb(36, 36, 39)
+    } else {
+        Color32::from_rgb(240, 240, 243)
+    };
+    visuals.window_corner_radius = CornerRadius::same(8);
+    visuals.menu_corner_radius = CornerRadius::same(6);
+    visuals.selection.bg_fill = accent.gamma_multiply(if dark { 0.5 } else { 0.35 });
+    visuals.selection.stroke = Stroke::new(1.0, accent);
+    visuals.hyperlink_color = accent;
+
+    let states = [
+        (&mut visuals.widgets.noninteractive, panel, border),
+        (&mut visuals.widgets.inactive, button, border),
+        (&mut visuals.widgets.hovered, button_hover, border),
+        (&mut visuals.widgets.active, button_active, accent),
+        (&mut visuals.widgets.open, button_hover, border),
+    ];
+    for (widget, fill, stroke) in states {
+        widget.corner_radius = radius;
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1.0, stroke);
+        widget.fg_stroke = Stroke::new(1.0, text);
+        widget.expansion = 0.0;
+    }
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, accent.gamma_multiply(0.7));
+}
+
+/// The hues of kind badges, one per kind of job or result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tint {
+    Blue,
+    Purple,
+    Green,
+    Amber,
+    Teal,
+    Rose,
+}
+
+// Reuse(ui, badge): the badge hues shared by history entries, image results, and stats
+pub fn tint(tint: Tint, dark: bool) -> Color32 {
+    match (tint, dark) {
+        (Tint::Blue, _) => accent(dark),
+        (Tint::Purple, true) => Color32::from_rgb(176, 130, 245),
+        (Tint::Purple, false) => Color32::from_rgb(124, 77, 210),
+        (Tint::Green, true) => Color32::from_rgb(66, 190, 120),
+        (Tint::Green, false) => Color32::from_rgb(28, 135, 76),
+        (Tint::Amber, true) => Color32::from_rgb(235, 165, 70),
+        (Tint::Amber, false) => Color32::from_rgb(178, 105, 10),
+        (Tint::Teal, true) => Color32::from_rgb(72, 192, 206),
+        (Tint::Teal, false) => Color32::from_rgb(18, 134, 152),
+        (Tint::Rose, true) => Color32::from_rgb(232, 118, 146),
+        (Tint::Rose, false) => Color32::from_rgb(194, 54, 92),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn font_match_parsing_accepts_only_absolute_font_files_and_indices() {
+        assert_eq!(
+            parse_font_match("/usr/share/fonts/DejaVuSans.ttf\n"),
+            Some(FontSpec {
+                path: PathBuf::from("/usr/share/fonts/DejaVuSans.ttf"),
+                index: 0,
+            })
+        );
+        assert_eq!(
+            parse_font_match("/usr/share/fonts/NotoSansCJK-Regular.ttc\t2\n"),
+            Some(FontSpec {
+                path: PathBuf::from("/usr/share/fonts/NotoSansCJK-Regular.ttc"),
+                index: 2,
+            })
+        );
+        assert!(parse_font_match("/x/Font.OTF\t0").is_some());
+        assert!(parse_font_match("/x/Font.ttf\tnotanumber").is_none());
+        assert!(parse_font_match("/x/Font.pcf.gz").is_none());
+        assert!(parse_font_match("Font.ttf").is_none());
+        assert!(parse_font_match("").is_none());
+    }
+
+    #[test]
+    fn bundled_emoji_and_fallbacks_resolve_real_glyphs_in_egui() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        // Run one minimal frame so egui initializes its font atlas/definitions.
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let prop = FontId::proportional(15.0);
+            let mono = FontId::monospace(13.0);
+            ui.fonts_mut(|fonts| {
+                // Modern emojis (including megaphone 📣 from the user's screenshot)
+                // must resolve in both Proportional and Monospace via the bundled NotoEmoji font.
+                for ch in ['📣', '😀', '🚀', '🔥', '🎉', '👍', '❤', '✅', '→', '✔']
+                {
+                    assert!(
+                        fonts.has_glyph(&prop, ch),
+                        "Proportional missing glyph for U+{:X} ({ch})",
+                        ch as u32
+                    );
+                    assert!(
+                        fonts.has_glyph(&mono, ch),
+                        "Monospace missing glyph for U+{:X} ({ch})",
+                        ch as u32
+                    );
+                }
+                // ASCII digits and letters must stay available on the primary UI font.
+                for ch in ['0', '9', 'A', 'z'] {
+                    assert!(fonts.has_glyph(&prop, ch));
+                }
+            });
+        });
+        output.textures_delta.clear();
+    }
+}

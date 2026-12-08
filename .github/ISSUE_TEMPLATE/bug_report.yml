@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste API keys, transcripts, or audio.** Remove anything private from logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: input
+    id: os
+    attributes:
+      label: OS and distribution
+      placeholder: Linux Mint 22.3
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop environment (X11 session)
+      placeholder: Cinnamon on X11
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: "`my-ai-buddy --version`, or the commit you built"
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: servers
+    attributes:
+      label: Speech-to-text, language model, and text-to-speech servers
+      description: The kind of server, not its address or keys
+      placeholder: Whisper server, Ollama, no text-to-speech

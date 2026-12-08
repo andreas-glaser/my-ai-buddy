@@ -1,0 +1,53 @@
+[package]
+name = "my-ai-buddy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Native desktop AI assistant: voice typing, Ask, Translate, Polish, images, and read aloud on the AI servers you choose"
+license = "Apache-2.0"
+repository = "https://github.com/andreas-glaser/my-ai-buddy"
+readme = "README.md"
+keywords = ["voice-typing", "dictation", "assistant", "whisper", "llm"]
+categories = ["multimedia::audio", "gui"]
+publish = false
+
+[[bin]]
+name = "my-ai-buddy"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11"] }
+tray-icon = "0.27"
+xkeysym = "0.2"
+cpal = "0.18"
+ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+arboard = { version = "3.7", default-features = false, features = ["image-data"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+base64 = "0.23"
+enigo = "0.6"
+keyring-core = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+resvg = { version = "0.50", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", default-features = false, features = ["xkb"] }
+gtk = "0.19"
+zbus = "5.19"
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+global-hotkey = "0.10"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

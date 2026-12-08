@@ -1,0 +1,3707 @@
+//! The state machine behind every job: record, transcribe, process, deliver.
+//!
+//! One engine thread owns all state. Hotkeys, the tray, and the UI send it
+//! [`Command`]s; it publishes what the UI needs through [`Shared`]. Network and
+//! output work runs on a job thread that can be abandoned, so a stuck server
+//! never blocks the engine and Cancel always works.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::audio::{self, Recorder};
+use crate::config::{Config, HotkeyMode};
+use crate::http::Timeouts;
+use crate::output::{self, Delivery};
+#[cfg(target_os = "macos")]
+use crate::picture;
+use crate::picture::Picture;
+use crate::reader::{self, Progress};
+use crate::secrets::{self, Account};
+use crate::stats;
+use crate::{capture, history, hotkeys, llm, stt};
+
+/// What a hotkey does. New kinds of job slot in here and in `run_job`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    Dictation,
+    Ask,
+    Translate,
+    /// Captures a screen area and reads/describes it with a vision model.
+    Image,
+    /// Captures the full desktop and reads/describes it with a vision model.
+    ImageFull,
+    /// Polishes selected written text in a before/after review window.
+    Polish,
+    /// Captures a screen area as a general screenshot (clipboard and/or file).
+    ScreenshotArea,
+    /// Captures the full desktop as a general screenshot (clipboard and/or file).
+    ScreenshotFull,
+    /// Reads the selected text aloud. Runs no job: the reader plays alongside them.
+    ReadAloud,
+}
+
+impl Role {
+    /// Every role with a hotkey, in the order Settings lists them.
+    pub const ALL: [Role; 9] = [
+        Role::Dictation,
+        Role::Ask,
+        Role::Translate,
+        Role::Polish,
+        Role::Image,
+        Role::ImageFull,
+        Role::ScreenshotArea,
+        Role::ScreenshotFull,
+        Role::ReadAloud,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Dictation => "Dictation",
+            Role::Ask => "Ask",
+            Role::Translate => "Translate",
+            Role::Polish => "Polish selected text",
+            Role::Image => "Read screen area",
+            Role::ImageFull => "Read full screen",
+            Role::ScreenshotArea => "Screenshot area",
+            Role::ScreenshotFull => "Full screen screenshot",
+            Role::ReadAloud => "Read aloud",
+        }
+    }
+
+    pub fn hotkey(self, config: &Config) -> &str {
+        config.hotkeys.active(self)
+    }
+
+    /// What the pill and the tray say while the language model works.
+    pub fn working_label(self) -> &'static str {
+        match self {
+            Role::Dictation | Role::Polish => "Polishing",
+            Role::Translate => "Translating",
+            Role::Ask => "Thinking",
+            Role::Image | Role::ImageFull => "Reading the image",
+            Role::ScreenshotArea | Role::ScreenshotFull => "Saving screenshot",
+            Role::ReadAloud => "Reading aloud",
+        }
+    }
+}
+
+/// What the built-in capture path is capturing for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureTarget {
+    ReadImage,
+    ReadImageFull,
+    ScreenshotArea,
+}
+
+/// Output produced by the built-in area selector overlay.
+pub enum CapturedInput {
+    Picture(Arc<Picture>),
+    Shot(capture::ScreenShot),
+}
+
+pub enum Command {
+    Press(Role),
+    Release(Role),
+    /// Start or stop from a menu: ignores the hotkey mode.
+    Toggle(Role),
+    Cancel,
+    Config(Box<Config>),
+    /// API keys changed in the keychain: read them again.
+    ReloadKeys,
+    Keys(Keys),
+    Notice(String),
+    /// The hotkeys that could not be registered, after the set changed on its own
+    /// (a hotkey another program held became free, or the keyboard layout changed).
+    HotkeyErrors(Vec<(Role, String)>),
+    JobStage(u64, Stage),
+    JobDone(u64, Result<Outcome, JobError>),
+    /// A capture job has its picture: it becomes the image window's picture.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    ImageCaptured(u64, Arc<Picture>),
+    /// Outcome of the built-in region selector overlay for AI image reading (Linux).
+    CaptureResult(Result<Option<CapturedInput>, String>),
+    /// Outcome of the built-in region selector overlay for a general screenshot (Linux).
+    ScreenshotCaptured(Result<Option<capture::ScreenShot>, String>),
+    /// Outcome of delivering a general screenshot (area or full screen).
+    ScreenshotDone(Result<capture::ScreenshotOutcome, String>),
+    /// A job about the picture knows what it asks (a spoken question, transcribed).
+    ImagePending(u64, String),
+    /// From the image window: read a picture the user pasted, dropped, or opened.
+    ImageNew(Arc<Picture>),
+    /// From History: reopen a saved picture in the image window without running a new read.
+    ImageOpen(Arc<Picture>),
+    /// From the image window: one more request about its picture.
+    ImageAsk(llm::ImageRequest),
+    /// The image window closed: its picture and conversation are dropped.
+    ImageClosed,
+    /// From the image window: paste the text into the app focus returns to.
+    Insert(String),
+    /// Selection capture finished for the Polish selected text shortcut.
+    PolishCaptured(Option<String>),
+    /// From the Polish window: start polishing this original text.
+    PolishStart {
+        text: String,
+        from_selection: bool,
+    },
+    /// From the Polish window: refine the latest polished draft with an instruction.
+    PolishRefine {
+        instruction: String,
+        current_text: Option<String>,
+    },
+    /// From the Polish window: apply (replace or copy) the chosen polished text
+    /// and record the before/after pair in History when enabled.
+    PolishApply {
+        text: String,
+        replace: bool,
+    },
+    /// From History: reopen a past Polish entry in the Polish window.
+    PolishOpen {
+        original: String,
+        polished: String,
+    },
+    /// The Polish window closed: cancel any in-flight polish and drop the session.
+    PolishClosed,
+    /// Read this text aloud, replacing any reading in progress.
+    Read(String),
+    /// Read this text aloud with a specific voice id/preset (e.g. voice preview).
+    ReadWithVoice {
+        text: String,
+        voice: String,
+    },
+    TogglePauseReading,
+    SeekReading(reader::Seek),
+    /// Updates playback volume live without writing config on every slider frame.
+    SetReadVolume(f32),
+    StopReading,
+    ReadProgress(u64, Progress),
+    ReadDone(u64, ReadEnd),
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Keys {
+    pub stt: Option<String>,
+    pub llm: Option<String>,
+    pub tts: Option<String>,
+}
+
+impl Keys {
+    /// The key for the voice model, following `tts.same_server`.
+    fn for_tts(&self, config: &Config) -> Option<String> {
+        if config.tts.same_server {
+            self.stt.clone()
+        } else {
+            self.tts.clone()
+        }
+    }
+}
+
+/// How a reading ended.
+#[derive(Debug)]
+pub enum ReadEnd {
+    Finished(reader::Summary),
+    /// The hotkey found no selected text and nothing on the clipboard.
+    NothingSelected,
+    Failed(String),
+}
+
+/// What is being read aloud, for the pill, the tray, and the windows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    /// The piece playing or awaited, from 1; 0 before the first is ready.
+    pub part: usize,
+    pub parts: usize,
+    /// Nothing plays yet: the voice model is rendering.
+    pub waiting: bool,
+    pub paused: bool,
+    pub since: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Uploading,
+    Transcribing,
+    Working,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Phase {
+    Idle,
+    /// The area selector is open for the user to pick part of the screen.
+    Capturing {
+        since: Instant,
+    },
+    Recording {
+        role: Role,
+        since: Instant,
+    },
+    Uploading {
+        role: Role,
+        since: Instant,
+    },
+    Transcribing {
+        role: Role,
+        since: Instant,
+    },
+    Working {
+        role: Role,
+        since: Instant,
+    },
+}
+
+impl Phase {
+    pub fn is_idle(&self) -> bool {
+        matches!(self, Phase::Idle)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeKind {
+    Error,
+    Screenshot { saved: Option<PathBuf> },
+}
+
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub text: String,
+    pub at: Instant,
+    pub kind: NoticeKind,
+}
+
+/// What an Ask job produced, shown in the Ask window.
+#[derive(Debug, Clone)]
+pub struct AskContent {
+    pub question: Option<String>,
+    pub answer: Result<String, String>,
+}
+
+/// The picture in the image window and the conversation about it. Lives only
+/// in memory and goes when the window closes.
+#[derive(Debug, Clone)]
+pub struct ImageSession {
+    /// New for every picture, so the window knows to replace its preview.
+    pub id: u64,
+    pub picture: Arc<Picture>,
+    pub turns: Vec<ImageTurn>,
+    /// What is being worked on, shown while waiting.
+    pub pending: Option<String>,
+    /// Why the last request failed, until the next one.
+    pub error: Option<String>,
+    /// Saved history filename for this picture once written, so follow-ups reuse it.
+    pub history_image: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImageTurn {
+    /// The request as people read it ("Read the image", or the question).
+    pub request: String,
+    /// The message the model got for it, sent again as the conversation grows.
+    pub instruction: String,
+    pub spoken: bool,
+    pub reply: llm::ImageReply,
+    /// The reply went to the clipboard on its own (`image.auto_copy`).
+    pub copied: bool,
+    /// Saved history filename when history kept the picture on this turn.
+    pub history_image: Option<String>,
+}
+
+impl ImageTurn {
+    /// The reply as the model wrote it, marker included, for later requests.
+    fn reply_for_model(&self) -> String {
+        match self.reply.kind {
+            Some(kind) => format!("[{}]\n{}", kind.label().to_lowercase(), self.reply.text),
+            None => self.reply.text.clone(),
+        }
+    }
+}
+
+/// One polished draft produced during a Polish session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolishRevision {
+    /// Follow-up instruction that produced this revision (`None` for the initial polish).
+    pub instruction: Option<String>,
+    pub text: String,
+}
+
+/// Selected text being polished and iteratively refined in the Polish window.
+#[derive(Debug, Clone)]
+pub struct PolishSession {
+    /// New for every polish session, so the window resets its draft state cleanly.
+    pub id: u64,
+    pub original: String,
+    pub revisions: Vec<PolishRevision>,
+    /// Shown while waiting for the language model.
+    pub pending: Option<String>,
+    /// Why the last polish request failed, until the next one.
+    pub error: Option<String>,
+    /// True when triggered from selected text in another app (offers Replace).
+    pub from_selection: bool,
+    /// Latest model and LLM duration, recorded to History when applied.
+    pub llm_model: Option<String>,
+    pub llm_ms: u64,
+    /// Avoids writing duplicate history entries if Copy is clicked repeatedly on the same draft.
+    pub last_recorded: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Status {
+    pub phase: Phase,
+    /// The latest error, shown in the pill for a few seconds.
+    pub notice: Option<Notice>,
+    /// The latest error until the next job succeeds, shown in Settings.
+    pub last_error: Option<String>,
+    pub ask: Option<AskContent>,
+    /// Bumped for every new Ask result so the window can reopen.
+    pub ask_seq: u64,
+    /// The image window's picture and conversation, while it has one.
+    pub image: Option<ImageSession>,
+    /// Bumped when a new picture arrives, so the image window opens and comes forward.
+    pub image_seq: u64,
+    /// The Polish window's active before/after session, while it has one.
+    pub polish: Option<PolishSession>,
+    /// Bumped when a new Polish session starts, so the Polish window opens and comes forward.
+    pub polish_seq: u64,
+    /// Bumped whenever the stored history changes, so an open History page reloads.
+    pub data_rev: u64,
+    pub hotkey_errors: Vec<(Role, String)>,
+    /// Text being read aloud, alongside whatever job runs.
+    pub reading: Option<Reading>,
+    /// True while a general screenshot capture (area or full screen) is running
+    /// independently of AI jobs, so the status pill stays out of the frame.
+    pub capturing_screenshot: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndicatorKind {
+    Idle,
+    Recording,
+    Busy,
+    Error,
+}
+
+/// What the tray shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Indicator {
+    pub kind: IndicatorKind,
+    pub tooltip: String,
+}
+
+pub enum UiRequest {
+    ShowSettings,
+    /// Open the image window without a picture, to paste, drop, or open one.
+    ShowImage,
+    /// Open the Polish window (for pasting/typing text when opened from Settings/tray).
+    ShowPolish,
+    /// Open the built-in screen region selector overlay (Linux).
+    StartCapture(CaptureTarget),
+    /// Open the Read aloud window, to paste text to read.
+    ShowReader,
+    Quit,
+}
+
+type Subscriber = Box<dyn Fn(&Indicator) + Send + Sync>;
+
+/// State shared between the engine thread and the UI.
+pub struct Shared {
+    status: Mutex<Status>,
+    /// Loudest audio buffer (RMS) since the UI last took it (`f32` bits).
+    pub level: Arc<AtomicU32>,
+    commands: OnceLock<Sender<Command>>,
+    waker: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    subscribers: Mutex<Vec<Subscriber>>,
+    indicator: Mutex<Option<Indicator>>,
+    ui_requests: Mutex<Vec<UiRequest>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+impl Shared {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(Status {
+                phase: Phase::Idle,
+                notice: None,
+                last_error: None,
+                ask: None,
+                ask_seq: 0,
+                image: None,
+                image_seq: 0,
+                polish: None,
+                polish_seq: 0,
+                data_rev: 0,
+                hotkey_errors: Vec::new(),
+                reading: None,
+                capturing_screenshot: false,
+            }),
+            level: Arc::new(AtomicU32::new(0)),
+            commands: OnceLock::new(),
+            waker: OnceLock::new(),
+            subscribers: Mutex::new(Vec::new()),
+            indicator: Mutex::new(None),
+            ui_requests: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.status).clone()
+    }
+
+    pub fn data_rev(&self) -> u64 {
+        lock(&self.status).data_rev
+    }
+
+    /// Records that the stored history or stats changed and wakes the UI.
+    pub fn bump_data_rev(&self) {
+        self.update(|s| s.data_rev += 1);
+    }
+
+    /// The loudest level since the last call, resetting it.
+    pub fn take_level(&self) -> f32 {
+        f32::from_bits(self.level.swap(0, Ordering::Relaxed))
+    }
+
+    pub fn update<R>(&self, change: impl FnOnce(&mut Status) -> R) -> R {
+        let result = change(&mut lock(&self.status));
+        self.wake();
+        result
+    }
+
+    /// Makes the UI run a frame.
+    pub fn wake(&self) {
+        if let Some(waker) = self.waker.get() {
+            waker();
+        }
+    }
+
+    pub fn set_waker(&self, waker: impl Fn() + Send + Sync + 'static) {
+        let _ = self.waker.set(Box::new(waker));
+    }
+
+    pub fn send(&self, command: Command) {
+        if let Some(tx) = self.commands.get() {
+            let _ = tx.send(command);
+        }
+    }
+
+    /// Calls `subscriber` with the current indicator now and on every change.
+    pub fn subscribe(&self, subscriber: impl Fn(&Indicator) + Send + Sync + 'static) {
+        if let Some(current) = lock(&self.indicator).as_ref() {
+            subscriber(current);
+        }
+        lock(&self.subscribers).push(Box::new(subscriber));
+    }
+
+    fn publish(&self, indicator: &Indicator) {
+        *lock(&self.indicator) = Some(indicator.clone());
+        for subscriber in lock(&self.subscribers).iter() {
+            subscriber(indicator);
+        }
+    }
+
+    pub fn request_ui(&self, request: UiRequest) {
+        lock(&self.ui_requests).push(request);
+        self.wake();
+    }
+
+    pub fn take_ui_requests(&self) -> Vec<UiRequest> {
+        std::mem::take(&mut *lock(&self.ui_requests))
+    }
+}
+
+// ---------------------------------------------------------------- jobs
+
+#[derive(Debug)]
+pub enum Outcome {
+    Delivered(Delivery),
+    Answer {
+        question: String,
+        answer: String,
+    },
+    Image(ImageTurn),
+    Polish {
+        revision: PolishRevision,
+        llm_model: Option<String>,
+        llm_ms: u64,
+    },
+    /// Nothing to show: the user backed out of the screenshot tool (macOS).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Quiet,
+}
+
+#[derive(Debug)]
+pub struct JobError {
+    pub message: String,
+    pub question: Option<String>,
+}
+
+impl From<String> for JobError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            question: None,
+        }
+    }
+}
+
+struct Job {
+    /// Length of the recording, for the history timings.
+    audio_ms: u64,
+    /// When recording stopped; the total time is measured from here.
+    stopped_at: Instant,
+    role: Role,
+    config: Config,
+    keys: Keys,
+    wav: Vec<u8>,
+    cancel: Arc<AtomicBool>,
+}
+
+/// The keys the engine already has, or `load()` run by the caller. The keychain
+/// can block on an unlock prompt, so only job threads call this with a loader.
+fn resolve_keys(known: Option<Keys>, load: impl FnOnce() -> Keys) -> Keys {
+    known.unwrap_or_else(load)
+}
+
+/// The hotkey was pressed at `pressed_at`; how long it has been held by `now`.
+fn held_for(pressed_at: Instant, now: Instant) -> Duration {
+    now.saturating_duration_since(pressed_at)
+}
+
+/// A short, content-free label for an error, safe to log: the service and the
+/// HTTP status or failure kind, never the message text (which may echo server replies).
+fn error_category(message: &str) -> String {
+    let service = if message.starts_with(crate::stt::SERVICE) {
+        "stt"
+    } else if message.starts_with(crate::llm::SERVICE) {
+        "llm"
+    } else if message.starts_with(crate::tts::SERVICE) {
+        "tts"
+    } else if message.starts_with(crate::tts::LIBRARY) {
+        "voice library"
+    } else {
+        "app"
+    };
+    let kind = if let Some(status) = message
+        .split_once("HTTP ")
+        .map(|(_, rest)| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        })
+        .filter(|digits| !digits.is_empty())
+    {
+        format!("http {status}")
+    } else if message.contains("timed out") {
+        "timeout".into()
+    } else if message.contains("connection refused") {
+        "connection refused".into()
+    } else if message.contains("host not found") {
+        "host not found".into()
+    } else {
+        "failed".into()
+    };
+    format!("{service} {kind}")
+}
+
+/// The language model's name when one ran for the job.
+fn llm_model_used(config: &Config, timings: history::Timings) -> Option<&str> {
+    timings
+        .llm_ms
+        .is_some()
+        .then_some(config.llm.model.as_str())
+}
+
+/// A finished job as the history and stats keep it.
+struct Record<'a> {
+    role: Role,
+    /// What was said, or for a picture what was asked of it.
+    transcript: &'a str,
+    output: &'a str,
+    timings: history::Timings,
+    /// Whether speech-to-text ran: an image request from a button did not.
+    spoken: bool,
+    /// Explicit translation target (used by image translations; voice
+    /// translations default to `config.translate.target_language`).
+    target_language: Option<&'a str>,
+    image: Option<stats::ImageInfo>,
+    history_image: Option<&'a str>,
+}
+
+impl<'a> Record<'a> {
+    fn stt_model<'c>(&self, config: &'c Config) -> Option<&'c str> {
+        self.spoken.then_some(config.stt.model.as_str())
+    }
+
+    fn target_language<'c>(&'a self, config: &'c Config) -> Option<&'c str>
+    where
+        'a: 'c,
+    {
+        self.target_language.or_else(|| {
+            (self.role == Role::Translate).then_some(config.translate.target_language.as_str())
+        })
+    }
+}
+
+/// Counts a finished job in the stats and, when enabled, stores it in the
+/// history. Runs on the job thread; failures are logged as a category and never
+/// fail the job.
+fn record_job(config: &Config, record: &Record, usage: llm::Usage) {
+    record_history(config, record);
+    let Record {
+        role,
+        transcript,
+        output,
+        timings,
+        image,
+        ..
+    } = *record;
+    let job = stats::Job {
+        role,
+        transcript,
+        output,
+        timings,
+        usage,
+        stt_model: record.stt_model(config),
+        llm_model: llm_model_used(config, timings),
+        target_language: record.target_language(config),
+        image,
+    };
+    if stats::Store::open()
+        .and_then(|store| store.record(&job, history::unix_now()))
+        .is_err()
+    {
+        log::warn!("stats write failed");
+    }
+}
+
+/// The history entry for a finished job: what was said and produced, how long
+/// it took, and the models that ran (the language model only if it did).
+fn history_entry(config: &Config, record: &Record) -> Option<history::Entry> {
+    let Record {
+        role,
+        transcript,
+        output,
+        timings,
+        ..
+    } = *record;
+    let mut entry = history::Entry::now(
+        history::Kind::of(role)?,
+        transcript.to_string(),
+        output.to_string(),
+    )
+    .with_timings(timings)
+    .with_models(
+        record.stt_model(config).unwrap_or(""),
+        llm_model_used(config, timings),
+    );
+    if let Some(language) = record.target_language(config) {
+        entry = entry.with_target_language(language.to_string());
+    }
+    if let Some(image) = record.history_image {
+        entry = entry.with_image(image.to_string());
+    }
+    Some(entry)
+}
+
+/// Saves a finished job to the history when the user enabled it. Runs on the
+/// job thread; a failure is logged as a category and never fails the job.
+/// Returns whether an entry was stored.
+fn record_history(config: &Config, record: &Record) -> bool {
+    if !config.history.enabled {
+        return false;
+    }
+    let Some(entry) = history_entry(config, record) else {
+        return false;
+    };
+    let result = history::Store::open()
+        .and_then(|store| store.append(&entry, config.history.max_entries as usize));
+    if result.is_err() {
+        log::warn!("history write failed");
+    }
+    result.is_ok()
+}
+
+/// Builds a `History` entry for a general screenshot (area or full screen).
+fn screenshot_history_entry(
+    width: u32,
+    height: u32,
+    full: bool,
+    outcome: &capture::ScreenshotOutcome,
+    image: Option<String>,
+) -> history::Entry {
+    let kind_label = if full { "Full screen" } else { "Area" };
+    let transcript = format!("{kind_label} \u{b7} {width} \u{d7} {height}");
+    let detail = match (&outcome.saved, outcome.copied) {
+        (Some(path), _) => path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| "Saved".into()),
+        (None, true) => "Copied to clipboard".into(),
+        (None, false) => "Captured".into(),
+    };
+    let output = format!("{transcript} \u{b7} {detail}");
+    let mut entry = history::Entry::now(history::Kind::Screenshot, transcript, output);
+    if let Some(name) = image {
+        entry = entry.with_image(name);
+    }
+    if let Some(path) = &outcome.saved {
+        entry = entry.with_file(path);
+    }
+    entry
+}
+
+/// Saves a general screenshot (with its compact 1280 px preview) to local
+/// History when the user opted in. Never fails the screenshot itself.
+fn record_screenshot_history(
+    shot: &capture::ScreenShot,
+    full: bool,
+    outcome: &capture::ScreenshotOutcome,
+    history_cfg: &crate::config::HistoryConfig,
+) {
+    let Ok(store) = history::Store::open() else {
+        log::warn!("history write failed");
+        return;
+    };
+    let image = crate::picture::encode_history_jpeg(shot.width, shot.height, &shot.rgba)
+        .ok()
+        .and_then(|jpeg| store.save_image(&jpeg).ok());
+    let entry = screenshot_history_entry(shot.width, shot.height, full, outcome, image);
+    if store
+        .append(&entry, history_cfg.max_entries as usize)
+        .is_err()
+    {
+        log::warn!("history write failed");
+    }
+}
+
+fn llm_server<'a>(config: &'a Config, keys: &'a Keys) -> llm::Server<'a> {
+    let key = if config.llm_shares_stt_server() {
+        &keys.stt
+    } else {
+        &keys.llm
+    };
+    llm::Server {
+        api: config.llm.api,
+        base_url: config.llm_base_url(),
+        model: &config.llm.model,
+        api_key: key.as_deref(),
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn run_job(
+    job: &Job,
+    stage: &dyn Fn(Stage),
+    // Wakes the History and Stats views after a job is saved.
+    data_changed: &dyn Fn(),
+) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    let started = Instant::now();
+    let timings = |transcribe: Duration, llm: Option<Duration>| history::Timings {
+        audio_ms: job.audio_ms,
+        transcribe_ms: millis(transcribe),
+        llm_ms: llm.map(millis),
+        total_ms: millis(job.stopped_at.elapsed()),
+    };
+    stage(Stage::Uploading);
+    let uploaded_at = std::cell::Cell::new(None::<Instant>);
+    let transcript = stt::transcribe_with_progress(
+        &stt::Server {
+            base_url: &job.config.stt.base_url,
+            model: &job.config.stt.model,
+            language: &job.config.stt.language,
+            api_key: job.keys.stt.as_deref(),
+        },
+        &job.wav,
+        stt::timeouts_for_wav(job.wav.len()),
+        || {
+            uploaded_at.set(Some(Instant::now()));
+            stage(Stage::Transcribing);
+        },
+    )?;
+    let transcribe_took = started.elapsed();
+    let upload_took = uploaded_at
+        .get()
+        .map(|at| at.saturating_duration_since(started))
+        .unwrap_or(Duration::ZERO);
+    let server_took = transcribe_took.saturating_sub(upload_took);
+    log::info!(
+        "transcription finished in {:?} (upload {:?}, server {:?}, {} chars)",
+        transcribe_took,
+        upload_took,
+        server_took,
+        transcript.chars().count()
+    );
+    if transcript.is_empty() {
+        return Err("No speech was detected".to_string().into());
+    }
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let server = llm_server(&job.config, &job.keys);
+    let style = if job.config.polish.enabled {
+        job.config.polish.prompt.as_str()
+    } else {
+        ""
+    };
+    let mut llm_took = None;
+    let mut usage = llm::Usage::default();
+    let text = match job.role {
+        Role::Dictation if !job.config.polish.enabled => transcript.clone(),
+        Role::Dictation | Role::Translate => {
+            stage(Stage::Working);
+            let target = (job.role == Role::Translate)
+                .then_some(job.config.translate.target_language.as_str());
+            let started = Instant::now();
+            let completion = llm::complete(
+                &server,
+                &llm::polish_system_prompt(style, target),
+                &llm::polish_user_message(&transcript, target),
+                Timeouts::LLM,
+            )?;
+            llm_took = Some(started.elapsed());
+            log::info!("language model finished in {:?}", started.elapsed());
+            usage = completion.usage;
+            completion.text
+        }
+        Role::ReadAloud | Role::ScreenshotArea | Role::ScreenshotFull | Role::Polish => {
+            return Err("Internal error: this role runs no voice job"
+                .to_string()
+                .into());
+        }
+        Role::Image | Role::ImageFull => {
+            return Err("Internal error: an image job without a picture"
+                .to_string()
+                .into());
+        }
+        Role::Ask => {
+            stage(Stage::Working);
+            let started = Instant::now();
+            let completion = llm::complete(
+                &server,
+                llm::ask_system_prompt(),
+                &transcript,
+                Timeouts::LLM,
+            )
+            .map_err(|message| JobError {
+                message,
+                question: Some(transcript.clone()),
+            })?;
+            log::info!("language model finished in {:?}", started.elapsed());
+            let answer = completion.text;
+            record_job(
+                &job.config,
+                &Record {
+                    role: job.role,
+                    transcript: &transcript,
+                    output: &answer,
+                    timings: timings(transcribe_took, Some(started.elapsed())),
+                    spoken: true,
+                    target_language: None,
+                    image: None,
+                    history_image: None,
+                },
+                completion.usage,
+            );
+            data_changed();
+            return Ok(Outcome::Answer {
+                question: transcript,
+                answer,
+            });
+        }
+    };
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let delivery = output::deliver(&text, &job.config.output).map_err(JobError::from)?;
+    record_job(
+        &job.config,
+        &Record {
+            role: job.role,
+            transcript: &transcript,
+            output: &text,
+            timings: timings(transcribe_took, llm_took),
+            spoken: true,
+            target_language: None,
+            image: None,
+            history_image: None,
+        },
+        usage,
+    );
+    data_changed();
+    Ok(Outcome::Delivered(delivery))
+}
+
+enum ImageSource {
+    /// Open the platform's screenshot tool (macOS) and read the selected area or full screen.
+    #[cfg(target_os = "macos")]
+    Capture {
+        full: bool,
+    },
+    Picture(Arc<Picture>),
+}
+
+enum ImageAsk {
+    Request(llm::ImageRequest),
+    /// The user spoke a question about the picture.
+    Spoken {
+        wav: Vec<u8>,
+        audio_ms: u64,
+    },
+}
+
+struct ImageJob {
+    source: ImageSource,
+    ask: ImageAsk,
+    /// The conversation so far.
+    turns: Vec<ImageTurn>,
+    /// Saved history filename for this picture, if an earlier turn wrote it.
+    history_image: Option<String>,
+    config: Config,
+    keys: Keys,
+    cancel: Arc<AtomicBool>,
+}
+
+fn save_history_image(picture: &Picture) -> Option<String> {
+    let bytes = match picture.history_jpeg() {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            log::warn!("history image encode failed");
+            return None;
+        }
+    };
+    match history::Store::open().and_then(|store| store.save_image(&bytes)) {
+        Ok(name) => Some(name),
+        Err(_) => {
+            log::warn!("history image write failed");
+            None
+        }
+    }
+}
+
+/// The messages for the model: every earlier request and reply, then `instruction`.
+fn image_conversation(turns: &[ImageTurn], instruction: String) -> Vec<llm::Turn> {
+    let mut conversation: Vec<llm::Turn> = turns
+        .iter()
+        .flat_map(|turn| {
+            [
+                llm::Turn {
+                    speaker: llm::Speaker::User,
+                    text: turn.instruction.clone(),
+                },
+                llm::Turn {
+                    speaker: llm::Speaker::Assistant,
+                    text: turn.reply_for_model(),
+                },
+            ]
+        })
+        .collect();
+    conversation.push(llm::Turn {
+        speaker: llm::Speaker::User,
+        text: instruction,
+    });
+    conversation
+}
+
+/// Whether a reply goes to the clipboard on its own: text or a table the user
+/// asked to read, never a description or an answer to a question.
+fn copies_itself(config: &Config, request: &llm::ImageRequest, reply: &llm::ImageReply) -> bool {
+    config.image.auto_copy
+        && matches!(
+            request,
+            llm::ImageRequest::Read | llm::ImageRequest::Text | llm::ImageRequest::Translate(_)
+        )
+        && matches!(
+            reply.kind,
+            Some(llm::ReplyKind::Text | llm::ReplyKind::Table)
+        )
+}
+
+fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    let picture = match &job.source {
+        ImageSource::Picture(picture) => Arc::clone(picture),
+        #[cfg(target_os = "macos")]
+        ImageSource::Capture { full } => {
+            let captured = if *full {
+                capture::capture_full(&job.cancel)?
+            } else {
+                capture::capture_region(&job.cancel)?
+            };
+            match captured {
+                capture::Captured::Cancelled => return Ok(Outcome::Quiet),
+                capture::Captured::Image(bytes) => {
+                    let picture = Arc::new(picture::from_encoded(&bytes)?);
+                    link.send(Command::ImageCaptured(link.id, Arc::clone(&picture)));
+                    picture
+                }
+            }
+        }
+    };
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let started = Instant::now();
+    let (request, audio_ms, transcribe_took) = match &job.ask {
+        ImageAsk::Request(request) => (request.clone(), 0, Duration::ZERO),
+        ImageAsk::Spoken { wav, audio_ms } => {
+            link.stage(Stage::Uploading);
+            let question = stt::transcribe_with_progress(
+                &stt::Server {
+                    base_url: &job.config.stt.base_url,
+                    model: &job.config.stt.model,
+                    language: &job.config.stt.language,
+                    api_key: job.keys.stt.as_deref(),
+                },
+                wav,
+                stt::timeouts_for_wav(wav.len()),
+                || {
+                    link.send(Command::ImagePending(
+                        link.id,
+                        "Transcribing your question…".into(),
+                    ));
+                    link.stage(Stage::Transcribing);
+                },
+            )?;
+            if question.is_empty() {
+                return Err("No speech was detected".to_string().into());
+            }
+            (
+                llm::ImageRequest::Question(question),
+                *audio_ms,
+                started.elapsed(),
+            )
+        }
+    };
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let summary = request.summary();
+    link.send(Command::ImagePending(link.id, summary.clone()));
+    link.stage(Stage::Uploading);
+    let instruction = request.instruction();
+    let conversation = image_conversation(&job.turns, instruction.clone());
+    let encoded = picture.encoded()?;
+    let base64 = encoded.base64();
+    let asked_at = Instant::now();
+    let uploaded_at = std::cell::Cell::new(None::<Instant>);
+    let completion = llm::complete_image_with_progress(
+        &llm_server(&job.config, &job.keys),
+        &llm::ImageInput {
+            media_type: encoded.media_type,
+            base64: &base64,
+        },
+        &conversation,
+        Timeouts::VISION,
+        || {
+            uploaded_at.set(Some(Instant::now()));
+            link.stage(Stage::Working);
+        },
+    )?;
+    let llm_took = asked_at.elapsed();
+    let upload_took = uploaded_at
+        .get()
+        .map(|at| at.saturating_duration_since(asked_at))
+        .unwrap_or(Duration::ZERO);
+    let server_took = llm_took.saturating_sub(upload_took);
+    log::info!(
+        "image read in {llm_took:?} (upload {upload_took:?}, server {server_took:?}, {}x{} {})",
+        encoded.width,
+        encoded.height,
+        encoded.media_type
+    );
+    let reply = llm::parse_image_reply(&completion.text);
+    if reply.text.trim().is_empty() {
+        return Err("The model returned an empty answer".to_string().into());
+    }
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let copied = copies_itself(&job.config, &request, &reply)
+        && output::copy_text(&reply.text)
+            .inspect_err(|_| log::warn!("auto-copy failed"))
+            .is_ok();
+    let spoken = matches!(job.ask, ImageAsk::Spoken { .. });
+    let target_language = match &request {
+        llm::ImageRequest::Translate(language) => Some(language.as_str()),
+        _ => None,
+    };
+    let history_image = if job.config.history.enabled {
+        job.history_image
+            .clone()
+            .or_else(|| save_history_image(&picture))
+    } else {
+        None
+    };
+    record_job(
+        &job.config,
+        &Record {
+            role: Role::Image,
+            transcript: &summary,
+            output: &reply.text,
+            timings: history::Timings {
+                audio_ms,
+                transcribe_ms: millis(transcribe_took),
+                llm_ms: Some(millis(llm_took)),
+                total_ms: millis(started.elapsed()),
+            },
+            spoken,
+            target_language,
+            image: Some(stats::ImageInfo {
+                first_turn: job.turns.is_empty(),
+                kind: reply.kind,
+                auto_copied: copied,
+            }),
+            history_image: history_image.as_deref(),
+        },
+        completion.usage,
+    );
+    link.data_changed();
+    Ok(Outcome::Image(ImageTurn {
+        request: summary,
+        instruction,
+        spoken,
+        reply,
+        copied,
+        history_image,
+    }))
+}
+
+/// Builds the multi-turn LLM conversation for a Polish request.
+fn polish_conversation(
+    original: &str,
+    revisions: &[PolishRevision],
+    instruction: Option<&str>,
+    current_text: Option<&str>,
+) -> Vec<llm::Turn> {
+    let mut turns = vec![llm::Turn {
+        speaker: llm::Speaker::User,
+        text: llm::rewrite_user_message(original),
+    }];
+    let last_idx = revisions.len().saturating_sub(1);
+    for (idx, rev) in revisions.iter().enumerate() {
+        if let Some(inst) = &rev.instruction {
+            turns.push(llm::Turn {
+                speaker: llm::Speaker::User,
+                text: inst.clone(),
+            });
+        }
+        let assistant_text = if idx == last_idx
+            && let Some(edited) = current_text
+            && !edited.trim().is_empty()
+        {
+            edited.to_string()
+        } else {
+            rev.text.clone()
+        };
+        turns.push(llm::Turn {
+            speaker: llm::Speaker::Assistant,
+            text: assistant_text,
+        });
+    }
+    if let Some(inst) = instruction.map(str::trim).filter(|s| !s.is_empty()) {
+        turns.push(llm::Turn {
+            speaker: llm::Speaker::User,
+            text: inst.to_string(),
+        });
+    }
+    turns
+}
+
+struct PolishJob {
+    original: String,
+    revisions: Vec<PolishRevision>,
+    instruction: Option<String>,
+    current_text: Option<String>,
+    config: Config,
+    keys: Keys,
+    cancel: Arc<AtomicBool>,
+}
+
+fn run_polish_job(job: &PolishJob, link: &JobLink) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let server = llm_server(&job.config, &job.keys);
+    let system = llm::rewrite_system_prompt(&job.config.polish.prompt);
+    let turns = polish_conversation(
+        &job.original,
+        &job.revisions,
+        job.instruction.as_deref(),
+        job.current_text.as_deref(),
+    );
+    let started = Instant::now();
+    let completion = llm::complete_turns(&server, &system, &turns, Timeouts::LLM)?;
+    let llm_took = started.elapsed();
+    log::info!("polish language model finished in {llm_took:?}");
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let llm_ms = millis(llm_took);
+    let timings = history::Timings {
+        audio_ms: 0,
+        transcribe_ms: 0,
+        llm_ms: Some(llm_ms),
+        total_ms: llm_ms,
+    };
+    let stats_entry = stats::Job {
+        role: Role::Polish,
+        transcript: &job.original,
+        output: &completion.text,
+        timings,
+        usage: completion.usage,
+        stt_model: None,
+        llm_model: Some(job.config.llm.model.as_str()),
+        target_language: None,
+        image: None,
+    };
+    if stats::Store::open()
+        .and_then(|store| store.record(&stats_entry, history::unix_now()))
+        .is_err()
+    {
+        log::warn!("stats write failed");
+    }
+    link.data_changed();
+    Ok(Outcome::Polish {
+        revision: PolishRevision {
+            instruction: job.instruction.clone(),
+            text: completion.text,
+        },
+        llm_model: history::known_name(&job.config.llm.model),
+        llm_ms,
+    })
+}
+
+/// A job thread's way back to the engine.
+struct JobLink {
+    id: u64,
+    tx: Sender<Command>,
+    shared: Arc<Shared>,
+}
+
+impl JobLink {
+    fn send(&self, command: Command) {
+        let _ = self.tx.send(command);
+    }
+
+    fn stage(&self, stage: Stage) {
+        self.send(Command::JobStage(self.id, stage));
+    }
+
+    /// Wakes the History and Stats views after a job is saved.
+    fn data_changed(&self) {
+        self.shared.bump_data_rev();
+    }
+}
+
+// -------------------------------------------------------------- engine
+
+enum State {
+    Idle,
+    /// Built-in region selector overlay is open on Linux.
+    Capturing,
+    Recording {
+        role: Role,
+        recorder: Recorder,
+        since: Instant,
+    },
+    Busy {
+        id: u64,
+        role: Role,
+        cancel: Arc<AtomicBool>,
+        /// The image session the job adds to, once it has one.
+        session: Option<u64>,
+    },
+}
+
+const NOTICE_SHOWN: Duration = Duration::from_secs(4);
+const ERROR_TINT: Duration = Duration::from_secs(3);
+
+struct Engine {
+    shared: Arc<Shared>,
+    config: Config,
+    /// `None` until the keychain has been read.
+    keys: Option<Keys>,
+    tx: Sender<Command>,
+    state: State,
+    next_job: u64,
+    next_session: u64,
+    last_indicator: Option<Indicator>,
+    error_since: Option<Instant>,
+    /// The reading in progress: its id and live controls (cancel, pause, volume, seek).
+    reading: Option<(u64, Arc<reader::ReadControl>)>,
+    next_read: u64,
+    /// True while a general screenshot (area or full screen) is capturing or
+    /// saving; kept separate from `state` so screenshots still work while an AI
+    /// job is processing.
+    screenshot_active: bool,
+}
+
+/// Starts the engine thread and returns its command channel.
+pub fn spawn(shared: &Arc<Shared>, config: Config) -> Result<Sender<Command>, String> {
+    let (tx, rx) = mpsc::channel();
+    let _ = shared.commands.set(tx.clone());
+    let mut engine = Engine {
+        shared: Arc::clone(shared),
+        config,
+        keys: None,
+        tx: tx.clone(),
+        state: State::Idle,
+        next_job: 1,
+        next_session: 1,
+        last_indicator: None,
+        error_since: None,
+        reading: None,
+        next_read: 1,
+        screenshot_active: false,
+    };
+    engine.load_keys();
+    engine.publish_indicator();
+    thread::Builder::new()
+        .name("engine".into())
+        .spawn(move || engine.run(&rx))
+        .map_err(|e| format!("Could not start the engine: {e}"))?;
+    Ok(tx)
+}
+
+impl Engine {
+    fn run(&mut self, rx: &Receiver<Command>) {
+        loop {
+            let command = match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(command) => Some(command),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            let keep_going = catch_unwind(AssertUnwindSafe(|| match command {
+                Some(command) => self.handle(command),
+                None => {
+                    self.tick();
+                    true
+                }
+            }));
+            match keep_going {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(_) => {
+                    log::error!("engine recovered from an internal error");
+                    self.state = State::Idle;
+                    self.fail("Internal error; the job was dropped".into());
+                }
+            }
+        }
+    }
+
+    fn handle(&mut self, command: Command) -> bool {
+        match command {
+            Command::Toggle(Role::Image) | Command::Press(Role::Image) => match self.state {
+                State::Idle if !self.screenshot_active => {
+                    self.start_capture(CaptureTarget::ReadImage);
+                }
+                State::Capturing => self.cancel(),
+                _ => {}
+            },
+            Command::Toggle(Role::ImageFull) | Command::Press(Role::ImageFull) => {
+                if matches!(self.state, State::Idle) && !self.screenshot_active {
+                    self.start_capture(CaptureTarget::ReadImageFull);
+                }
+            }
+            Command::Toggle(Role::ScreenshotArea) | Command::Press(Role::ScreenshotArea) => {
+                if self.screenshot_active {
+                    self.set_screenshot_active(false);
+                } else if !matches!(self.state, State::Capturing) {
+                    self.start_screenshot_area();
+                }
+            }
+            Command::Toggle(Role::ScreenshotFull) | Command::Press(Role::ScreenshotFull) => {
+                if !self.screenshot_active && !matches!(self.state, State::Capturing) {
+                    self.start_full_screenshot();
+                }
+            }
+            Command::Toggle(Role::Polish) | Command::Press(Role::Polish) => {
+                if matches!(self.state, State::Idle) {
+                    self.start_polish_from_selection();
+                }
+            }
+            Command::Release(
+                Role::Image
+                | Role::ImageFull
+                | Role::Polish
+                | Role::ScreenshotArea
+                | Role::ScreenshotFull
+                | Role::ReadAloud,
+            ) => {}
+            Command::Toggle(Role::ReadAloud) | Command::Press(Role::ReadAloud) => {
+                if self.reading.is_some() {
+                    self.stop_reading();
+                } else {
+                    self.start_reading(None, None);
+                }
+            }
+            Command::Press(role) => self.on_press(role),
+            Command::Release(role) => self.on_release(role),
+            Command::Toggle(role) => match &self.state {
+                State::Idle => self.start_recording(role, Instant::now()),
+                State::Recording { role: active, .. } if *active == role => self.stop_recording(),
+                _ => {}
+            },
+            Command::Cancel => {
+                self.cancel();
+                self.stop_reading();
+            }
+            Command::Config(config) => {
+                self.config = *config;
+                if let Some((_, control)) = &self.reading {
+                    control.set_gain(self.config.tts.volume);
+                }
+                self.publish_indicator();
+            }
+            Command::ReloadKeys => self.load_keys(),
+            Command::Keys(keys) => self.keys = Some(keys),
+            Command::Notice(message) => self.fail(message),
+            Command::HotkeyErrors(errors) => self.shared.update(|s| s.hotkey_errors = errors),
+            Command::JobStage(id, stage) => self.on_stage(id, stage),
+            Command::JobDone(id, result) => self.on_done(id, result),
+            Command::ImageCaptured(id, picture) => self.on_captured(id, picture),
+            Command::CaptureResult(result) => self.on_capture_result(result),
+            Command::ScreenshotCaptured(result) => self.on_screenshot_captured(result),
+            Command::ScreenshotDone(result) => self.on_screenshot_done(result),
+            Command::ImagePending(id, request) => {
+                if let Some(session) = self.job_session(id) {
+                    self.update_session(session, |s| s.pending = Some(request));
+                }
+            }
+            Command::ImageNew(picture) => self.on_new_picture(picture, true),
+            Command::ImageOpen(picture) => self.on_new_picture(picture, false),
+            Command::ImageAsk(request) => self.on_image_ask(request),
+            Command::ImageClosed => {
+                if matches!(
+                    self.state,
+                    State::Busy {
+                        role: Role::Image,
+                        ..
+                    }
+                ) {
+                    self.cancel();
+                }
+                self.shared.update(|s| s.image = None);
+            }
+            Command::Insert(text) => self.insert(text),
+            Command::PolishCaptured(text) => self.on_polish_captured(text),
+            Command::PolishStart {
+                text,
+                from_selection,
+            } => self.on_polish_start(text, from_selection),
+            Command::PolishRefine {
+                instruction,
+                current_text,
+            } => self.on_polish_refine(instruction, current_text),
+            Command::PolishApply { text, replace } => self.on_polish_apply(text, replace),
+            Command::PolishOpen { original, polished } => self.on_polish_open(original, polished),
+            Command::PolishClosed => {
+                if matches!(
+                    self.state,
+                    State::Busy {
+                        role: Role::Polish,
+                        ..
+                    }
+                ) {
+                    self.cancel();
+                }
+                self.shared.update(|s| s.polish = None);
+            }
+            Command::Read(text) => self.start_reading(Some(text), None),
+            Command::ReadWithVoice { text, voice } => self.start_reading(Some(text), Some(voice)),
+            Command::TogglePauseReading => self.toggle_pause_reading(),
+            Command::SeekReading(seek) => {
+                if let Some((_, control)) = &self.reading {
+                    control.request_seek(seek);
+                }
+            }
+            Command::SetReadVolume(volume) => {
+                if volume.is_finite() && crate::config::VOLUME_RANGE.contains(&volume) {
+                    self.config.tts.volume = volume;
+                    if let Some((_, control)) = &self.reading {
+                        control.set_gain(volume);
+                    }
+                }
+            }
+            Command::StopReading => self.stop_reading(),
+            Command::ReadProgress(id, progress) => self.on_read_progress(id, progress),
+            Command::ReadDone(id, end) => self.on_read_done(id, end),
+            Command::Shutdown => {
+                self.cancel();
+                self.stop_reading();
+                return false;
+            }
+        }
+        true
+    }
+
+    fn on_press(&mut self, role: Role) {
+        // The hold is measured from here: opening the microphone can take 150 to
+        // 400 ms and must count, or a 700 ms hold would read as a tap.
+        let pressed_at = Instant::now();
+        let mode = self.config.hotkeys.mode;
+        match &self.state {
+            State::Idle => {
+                if hotkeys::on_press(mode, false) == hotkeys::PressAction::Start {
+                    self.start_recording(role, pressed_at);
+                }
+            }
+            State::Recording { role: active, .. }
+                if *active == role
+                    && hotkeys::on_press(mode, true) == hotkeys::PressAction::Stop =>
+            {
+                self.stop_recording();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_release(&mut self, role: Role) {
+        if let State::Recording {
+            role: active,
+            since,
+            ..
+        } = &self.state
+            && *active == role
+            && hotkeys::on_release(self.config.hotkeys.mode, held_for(*since, Instant::now()))
+                == hotkeys::ReleaseAction::Stop
+        {
+            self.stop_recording();
+        }
+    }
+
+    fn tick(&mut self) {
+        let limit = Duration::from_secs(u64::from(self.config.recording.max_seconds));
+        let recording = match &self.state {
+            State::Recording {
+                recorder, since, ..
+            } => Some((recorder.failure(), since.elapsed() >= limit)),
+            _ => None,
+        };
+        match recording {
+            Some((Some(failure), _)) => {
+                self.state = State::Idle;
+                self.set_phase(Phase::Idle);
+                self.fail(failure);
+            }
+            Some((None, true)) => {
+                log::info!("recording stopped at the time limit");
+                self.stop_recording();
+            }
+            _ => {}
+        }
+        let tint_over = self
+            .error_since
+            .is_some_and(|at| at.elapsed() >= ERROR_TINT);
+        if tint_over {
+            self.error_since = None;
+            self.publish_indicator();
+        }
+    }
+
+    fn start_recording(&mut self, role: Role, pressed_at: Instant) {
+        // The microphone would hear the reading.
+        self.stop_reading();
+        let began = Instant::now();
+        match Recorder::start(self.config.recording.max_seconds, &self.shared.level) {
+            Ok(recorder) => {
+                log::debug!("recording started in {:?}", began.elapsed());
+                let since = pressed_at;
+                self.state = State::Recording {
+                    role,
+                    recorder,
+                    since,
+                };
+                self.shared.level.store(0, Ordering::Relaxed);
+                self.shared.update(|s| s.notice = None);
+                self.set_phase(Phase::Recording { role, since });
+            }
+            Err(message) => self.fail(message),
+        }
+    }
+
+    fn stop_recording(&mut self) {
+        let State::Recording { role, recorder, .. } =
+            std::mem::replace(&mut self.state, State::Idle)
+        else {
+            return;
+        };
+        let samples = match recorder.finish() {
+            Ok(samples) => samples,
+            Err(message) => {
+                self.set_phase(Phase::Idle);
+                self.fail(message);
+                return;
+            }
+        };
+        log::info!(
+            "recorded {:.1}s",
+            samples.len() as f32 / audio::TARGET_RATE as f32
+        );
+        let stopped_at = Instant::now();
+        let audio_ms = samples.len() as u64 * 1000 / u64::from(audio::TARGET_RATE);
+        let wav = audio::encode_wav(&samples, audio::TARGET_RATE);
+        let since = Instant::now();
+        // While the image window shows a picture, Ask is about that picture.
+        if role == Role::Ask
+            && let Some(session) = self.shared.status().image
+        {
+            self.update_session(session.id, |s| {
+                s.pending = Some("Uploading your question…".into());
+                s.error = None;
+            });
+            self.start_image_job(
+                ImageSource::Picture(Arc::clone(&session.picture)),
+                ImageAsk::Spoken { wav, audio_ms },
+                session,
+                Phase::Uploading {
+                    role: Role::Image,
+                    since,
+                },
+            );
+            return;
+        }
+        let config = self.config.clone();
+        self.spawn_job(
+            role,
+            None,
+            Phase::Uploading { role, since },
+            move |keys, cancel, link| {
+                let job = Job {
+                    audio_ms,
+                    stopped_at,
+                    role,
+                    config,
+                    keys,
+                    wav,
+                    cancel,
+                };
+                run_job(&job, &|stage| link.stage(stage), &|| link.data_changed())
+            },
+        );
+    }
+
+    /// Runs `work` on a job thread and marks the engine busy with it. The work
+    /// gets the API keys (read there: a locked keyring may wait for the user),
+    /// its cancel flag, and a link back to the engine.
+    fn spawn_job(
+        &mut self,
+        role: Role,
+        session: Option<u64>,
+        phase: Phase,
+        work: impl FnOnce(Keys, Arc<AtomicBool>, &JobLink) -> Result<Outcome, JobError> + Send + 'static,
+    ) {
+        let known_keys = self.keys.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job_cancel = Arc::clone(&cancel);
+        let id = self.next_job;
+        self.next_job += 1;
+        let link = JobLink {
+            id,
+            tx: self.tx.clone(),
+            shared: Arc::clone(&self.shared),
+        };
+        let spawned = thread::Builder::new().name("job".into()).spawn(move || {
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                work(resolve_keys(known_keys, read_keys), job_cancel, &link)
+            }))
+            .unwrap_or_else(|_| Err("Internal error while processing".to_string().into()));
+            link.send(Command::JobDone(id, result));
+        });
+        match spawned {
+            Ok(_) => {
+                self.state = State::Busy {
+                    id,
+                    role,
+                    cancel,
+                    session,
+                };
+                self.set_phase(phase);
+            }
+            Err(e) => {
+                self.set_phase(Phase::Idle);
+                self.fail(format!("Could not start the job: {e}"));
+            }
+        }
+    }
+
+    /// Opens the built-in area selector on Linux, or `screencapture` on macOS.
+    fn start_capture(&mut self, target: CaptureTarget) {
+        self.shared.update(|s| s.notice = None);
+        #[cfg(target_os = "macos")]
+        {
+            match target {
+                CaptureTarget::ReadImage | CaptureTarget::ReadImageFull => {
+                    let config = self.config.clone();
+                    let full = target == CaptureTarget::ReadImageFull;
+                    self.spawn_job(
+                        Role::Image,
+                        None,
+                        Phase::Capturing {
+                            since: Instant::now(),
+                        },
+                        move |keys, cancel, link| {
+                            let job = ImageJob {
+                                source: ImageSource::Capture { full },
+                                ask: ImageAsk::Request(llm::ImageRequest::Read),
+                                turns: Vec::new(),
+                                history_image: None,
+                                config,
+                                keys,
+                                cancel,
+                            };
+                            run_image_job(&job, link)
+                        },
+                    );
+                }
+                CaptureTarget::ScreenshotArea => self.spawn_screenshot_worker(false, None),
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.state = State::Capturing;
+            self.set_phase(Phase::Capturing {
+                since: Instant::now(),
+            });
+            self.shared.request_ui(UiRequest::StartCapture(target));
+        }
+    }
+
+    fn set_screenshot_active(&mut self, active: bool) {
+        self.screenshot_active = active;
+        self.shared.update(|s| s.capturing_screenshot = active);
+    }
+
+    fn start_screenshot_area(&mut self) {
+        self.shared.update(|s| s.notice = None);
+        #[cfg(target_os = "macos")]
+        {
+            self.spawn_screenshot_worker(false, None);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.set_screenshot_active(true);
+            self.shared
+                .request_ui(UiRequest::StartCapture(CaptureTarget::ScreenshotArea));
+        }
+    }
+
+    fn start_full_screenshot(&mut self) {
+        self.shared.update(|s| s.notice = None);
+        self.spawn_screenshot_worker(true, None);
+    }
+
+    /// Runs a general screenshot capture (when `shot` is `None`) and/or delivery
+    /// on a background thread so clipboard, PNG encoding, and disk I/O never
+    /// block the engine, UI, or an in-flight AI job.
+    fn spawn_screenshot_worker(&mut self, full: bool, shot: Option<capture::ScreenShot>) {
+        let had_pill = !matches!(self.state, State::Idle)
+            || self.reading.is_some()
+            || self.shared.status().notice.is_some();
+        self.set_screenshot_active(true);
+        let config = self.config.clone();
+        let tx = self.tx.clone();
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("screenshot".into())
+            .spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(
+                    || -> Result<Option<capture::ScreenshotOutcome>, String> {
+                        let shot = match shot {
+                            Some(shot) => shot,
+                            None => {
+                                // Only wait for the pill to unmap when something may have been on screen.
+                                if had_pill {
+                                    thread::sleep(Duration::from_millis(70));
+                                }
+                                #[cfg(target_os = "linux")]
+                                {
+                                    let _ = full;
+                                    capture::grab_screen()?
+                                }
+                                #[cfg(target_os = "macos")]
+                                {
+                                    let cancel = AtomicBool::new(false);
+                                    let captured = if full {
+                                        capture::capture_full(&cancel)?
+                                    } else {
+                                        capture::capture_region(&cancel)?
+                                    };
+                                    match captured {
+                                        capture::Captured::Cancelled => return Ok(None),
+                                        capture::Captured::Image(bytes) => {
+                                            capture::ScreenShot::from_encoded(&bytes)?
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        let outcome = capture::deliver_screenshot(&shot, &config)?;
+                        if stats::Store::open()
+                            .and_then(|s| {
+                                s.record_screenshot(
+                                    full,
+                                    outcome.saved.is_some(),
+                                    history::unix_now(),
+                                )
+                            })
+                            .is_err()
+                        {
+                            log::warn!("stats write failed");
+                        }
+                        if config.history.enabled {
+                            record_screenshot_history(&shot, full, &outcome, &config.history);
+                        }
+                        shared.bump_data_rev();
+                        Ok(Some(outcome))
+                    },
+                ))
+                .unwrap_or_else(|_| Err("Internal error while taking the screenshot".into()));
+                match result {
+                    Ok(Some(outcome)) => {
+                        let _ = tx.send(Command::ScreenshotDone(Ok(outcome)));
+                    }
+                    Ok(None) => {
+                        let _ = tx.send(Command::ScreenshotCaptured(Ok(None)));
+                    }
+                    Err(message) => {
+                        let _ = tx.send(Command::ScreenshotDone(Err(message)));
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            self.set_screenshot_active(false);
+            self.fail(format!("Could not take the screenshot: {e}"));
+        }
+    }
+
+    fn on_capture_result(&mut self, result: Result<Option<CapturedInput>, String>) {
+        if !matches!(self.state, State::Capturing) {
+            return;
+        }
+        self.state = State::Idle;
+        self.set_phase(Phase::Idle);
+        match result {
+            Ok(Some(CapturedInput::Picture(picture))) => self.on_new_picture(picture, true),
+            Ok(Some(CapturedInput::Shot(shot))) => self.spawn_screenshot_worker(false, Some(shot)),
+            Ok(None) => {}
+            Err(message) => self.fail(message),
+        }
+    }
+
+    fn on_screenshot_captured(&mut self, result: Result<Option<capture::ScreenShot>, String>) {
+        if !self.screenshot_active {
+            return;
+        }
+        match result {
+            Ok(Some(shot)) => self.spawn_screenshot_worker(false, Some(shot)),
+            Ok(None) => self.set_screenshot_active(false),
+            Err(message) => {
+                self.set_screenshot_active(false);
+                self.screenshot_error(message);
+            }
+        }
+    }
+
+    fn on_screenshot_done(&mut self, result: Result<capture::ScreenshotOutcome, String>) {
+        if !self.screenshot_active {
+            return;
+        }
+        self.set_screenshot_active(false);
+        match result {
+            Ok(outcome) => {
+                let text = match (outcome.copied, outcome.saved.is_some()) {
+                    (true, true) => "Screenshot copied & saved",
+                    (true, false) => "Screenshot copied",
+                    (false, true) => "Screenshot saved",
+                    (false, false) => "Screenshot captured",
+                };
+                self.shared.update(|s| {
+                    s.notice = Some(Notice {
+                        text: text.into(),
+                        at: Instant::now(),
+                        kind: NoticeKind::Screenshot {
+                            saved: outcome.saved,
+                        },
+                    });
+                });
+            }
+            Err(message) => self.screenshot_error(message),
+        }
+    }
+
+    /// Reports a screenshot error without cancelling or overwriting a running AI job.
+    fn screenshot_error(&mut self, message: String) {
+        if matches!(self.state, State::Idle) {
+            self.fail(message);
+        } else {
+            self.shared.update(|s| {
+                s.notice = Some(Notice {
+                    text: message,
+                    at: Instant::now(),
+                    kind: NoticeKind::Error,
+                });
+            });
+        }
+    }
+
+    /// Starts a request about the picture of `session`.
+    fn start_image_job(
+        &mut self,
+        source: ImageSource,
+        ask: ImageAsk,
+        session: ImageSession,
+        phase: Phase,
+    ) {
+        let config = self.config.clone();
+        let turns = session.turns;
+        let history_image = session.history_image;
+        self.spawn_job(
+            Role::Image,
+            Some(session.id),
+            phase,
+            move |keys, cancel, link| {
+                let job = ImageJob {
+                    source,
+                    ask,
+                    turns,
+                    history_image,
+                    config,
+                    keys,
+                    cancel,
+                };
+                run_image_job(&job, link)
+            },
+        );
+    }
+
+    /// Makes `picture` the image window's picture, with no conversation yet.
+    fn new_session(&mut self, picture: Arc<Picture>) -> ImageSession {
+        let session = ImageSession {
+            id: self.next_session,
+            picture,
+            turns: Vec::new(),
+            pending: None,
+            error: None,
+            history_image: None,
+        };
+        self.next_session += 1;
+        let shown = session.clone();
+        self.shared.update(|s| {
+            s.image = Some(shown);
+            s.image_seq += 1;
+        });
+        session
+    }
+
+    fn on_captured(&mut self, id: u64, picture: Arc<Picture>) {
+        if !matches!(self.state, State::Busy { id: current, .. } if current == id) {
+            return;
+        }
+        let created = self.new_session(picture);
+        self.update_session(created.id, |s| {
+            s.pending = Some(llm::ImageRequest::Read.summary());
+        });
+        if let State::Busy { session, .. } = &mut self.state {
+            *session = Some(created.id);
+        }
+    }
+
+    fn on_new_picture(&mut self, picture: Arc<Picture>, read_now: bool) {
+        if matches!(
+            self.state,
+            State::Capturing
+                | State::Busy {
+                    role: Role::Image,
+                    ..
+                }
+        ) {
+            self.cancel();
+        }
+        let session = self.new_session(picture);
+        // Busy with dictation: the picture waits, and Read in the window starts it.
+        if read_now && matches!(self.state, State::Idle) {
+            self.request_about(session, llm::ImageRequest::Read);
+        }
+    }
+
+    fn on_image_ask(&mut self, request: llm::ImageRequest) {
+        if !matches!(self.state, State::Idle) {
+            return;
+        }
+        if let Some(session) = self.shared.status().image {
+            self.request_about(session, request);
+        }
+    }
+
+    fn request_about(&mut self, session: ImageSession, request: llm::ImageRequest) {
+        let summary = request.summary();
+        self.update_session(session.id, |s| {
+            s.pending = Some(summary);
+            s.error = None;
+        });
+        self.start_image_job(
+            ImageSource::Picture(Arc::clone(&session.picture)),
+            ImageAsk::Request(request),
+            session,
+            Phase::Uploading {
+                role: Role::Image,
+                since: Instant::now(),
+            },
+        );
+    }
+
+    /// The session a running job belongs to, if `id` is the running job.
+    fn job_session(&self, id: u64) -> Option<u64> {
+        match &self.state {
+            State::Busy {
+                id: current,
+                session,
+                ..
+            } if *current == id => *session,
+            _ => None,
+        }
+    }
+
+    /// Changes the image session if it is still `id` (the window may have
+    /// closed, or a new picture replaced it).
+    fn update_session(&self, id: u64, change: impl FnOnce(&mut ImageSession)) {
+        self.shared.update(|s| {
+            if let Some(session) = s.image.as_mut().filter(|session| session.id == id) {
+                change(session);
+            }
+        });
+    }
+
+    /// Changes the polish session if it is still `id`.
+    fn update_polish_session(&self, id: u64, change: impl FnOnce(&mut PolishSession)) {
+        self.shared.update(|s| {
+            if let Some(session) = s.polish.as_mut().filter(|session| session.id == id) {
+                change(session);
+            }
+        });
+    }
+
+    /// Grabs the currently selected text on a worker thread, then starts a Polish session.
+    fn start_polish_from_selection(&mut self) {
+        self.shared.update(|s| s.notice = None);
+        let tx = self.tx.clone();
+        let spawned = thread::Builder::new()
+            .name("polish-select".into())
+            .spawn(move || {
+                let text = output::grab_selection();
+                let _ = tx.send(Command::PolishCaptured(text));
+            });
+        if let Err(e) = spawned {
+            self.fail(format!("Could not read the selected text: {e}"));
+        }
+    }
+
+    fn on_polish_captured(&mut self, text: Option<String>) {
+        match text.filter(|t| !t.trim().is_empty()) {
+            Some(text) => self.on_polish_start(text, true),
+            None => self.shared.request_ui(UiRequest::ShowPolish),
+        }
+    }
+
+    fn on_polish_start(&mut self, text: String, from_selection: bool) {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if matches!(
+            self.state,
+            State::Busy {
+                role: Role::Polish,
+                ..
+            }
+        ) {
+            self.cancel();
+        }
+        if !matches!(self.state, State::Idle) {
+            return;
+        }
+        let id = self.next_session;
+        self.next_session += 1;
+        let session = PolishSession {
+            id,
+            original: text,
+            revisions: Vec::new(),
+            pending: Some("Polishing…".into()),
+            error: None,
+            from_selection,
+            llm_model: None,
+            llm_ms: 0,
+            last_recorded: None,
+        };
+        self.shared.update(|s| {
+            s.polish = Some(session.clone());
+            s.polish_seq += 1;
+            s.notice = None;
+        });
+        self.start_polish_job(session, None, None);
+    }
+
+    fn on_polish_refine(&mut self, instruction: String, current_text: Option<String>) {
+        let instruction = instruction.trim().to_string();
+        if instruction.is_empty() || !matches!(self.state, State::Idle) {
+            return;
+        }
+        let Some(session) = self.shared.status().polish else {
+            return;
+        };
+        if session.original.trim().is_empty() {
+            return;
+        }
+        self.update_polish_session(session.id, |s| {
+            s.pending = Some(instruction.clone());
+            s.error = None;
+        });
+        self.start_polish_job(session, Some(instruction), current_text);
+    }
+
+    fn start_polish_job(
+        &mut self,
+        session: PolishSession,
+        instruction: Option<String>,
+        current_text: Option<String>,
+    ) {
+        let config = self.config.clone();
+        self.spawn_job(
+            Role::Polish,
+            Some(session.id),
+            Phase::Working {
+                role: Role::Polish,
+                since: Instant::now(),
+            },
+            move |keys, cancel, link| {
+                let job = PolishJob {
+                    original: session.original,
+                    revisions: session.revisions,
+                    instruction,
+                    current_text,
+                    config,
+                    keys,
+                    cancel,
+                };
+                run_polish_job(&job, link)
+            },
+        );
+    }
+
+    fn on_polish_apply(&mut self, text: String, replace: bool) {
+        let Some(session) = self.shared.status().polish else {
+            return;
+        };
+        let should_record = self.config.history.enabled
+            && !session.original.trim().is_empty()
+            && !text.trim().is_empty()
+            && session.last_recorded.as_deref() != Some(text.as_str());
+        if should_record {
+            let mut entry = history::Entry::now(
+                history::Kind::Polish,
+                session.original.clone(),
+                text.clone(),
+            );
+            if let Some(model) = session.llm_model.as_deref() {
+                entry = entry.with_models("", Some(model));
+            }
+            if session.llm_ms > 0 {
+                entry = entry.with_timings(history::Timings {
+                    audio_ms: 0,
+                    transcribe_ms: 0,
+                    llm_ms: Some(session.llm_ms),
+                    total_ms: session.llm_ms,
+                });
+            }
+            if history::Store::open()
+                .and_then(|store| store.append(&entry, self.config.history.max_entries as usize))
+                .is_err()
+            {
+                log::warn!("history write failed");
+            } else {
+                self.update_polish_session(session.id, |s| {
+                    s.last_recorded = Some(text.clone());
+                });
+                self.shared.bump_data_rev();
+            }
+        }
+        if replace {
+            self.insert(text);
+        }
+    }
+
+    fn on_polish_open(&mut self, original: String, polished: String) {
+        let id = self.next_session;
+        self.next_session += 1;
+        let session = PolishSession {
+            id,
+            original,
+            revisions: vec![PolishRevision {
+                instruction: None,
+                text: polished.clone(),
+            }],
+            pending: None,
+            error: None,
+            from_selection: false,
+            llm_model: None,
+            llm_ms: 0,
+            last_recorded: Some(polished),
+        };
+        self.shared.update(|s| {
+            s.polish = Some(session);
+            s.polish_seq += 1;
+        });
+    }
+
+    /// Pastes text from the image window into the app the user goes back to.
+    fn insert(&mut self, text: String) {
+        let config = self.config.output.clone();
+        let tx = self.tx.clone();
+        let spawned = thread::Builder::new().name("insert".into()).spawn(move || {
+            if let Err(message) = output::deliver_after_focus_leaves(&text, &config) {
+                let _ = tx.send(Command::Notice(message));
+            }
+        });
+        if let Err(e) = spawned {
+            self.fail(format!("Could not start pasting: {e}"));
+        }
+    }
+
+    fn cancel(&mut self) {
+        if self.screenshot_active {
+            self.set_screenshot_active(false);
+        }
+        match std::mem::replace(&mut self.state, State::Idle) {
+            State::Capturing => log::info!("capture cancelled"),
+            State::Recording { .. } => log::info!("recording cancelled"),
+            State::Busy {
+                role,
+                cancel,
+                session,
+                ..
+            } => {
+                cancel.store(true, Ordering::Relaxed);
+                log::info!("job cancelled");
+                if let Some(session) = session {
+                    if role == Role::Polish {
+                        self.update_polish_session(session, |s| s.pending = None);
+                    } else {
+                        self.update_session(session, |s| s.pending = None);
+                    }
+                }
+            }
+            State::Idle => return,
+        }
+        self.set_phase(Phase::Idle);
+    }
+
+    fn on_stage(&mut self, id: u64, stage: Stage) {
+        if let State::Busy {
+            id: current, role, ..
+        } = &self.state
+            && *current == id
+        {
+            let (role, since) = (*role, Instant::now());
+            self.set_phase(match stage {
+                Stage::Uploading => Phase::Uploading { role, since },
+                Stage::Transcribing => Phase::Transcribing { role, since },
+                Stage::Working => Phase::Working { role, since },
+            });
+        }
+    }
+
+    fn on_done(&mut self, id: u64, result: Result<Outcome, JobError>) {
+        let State::Busy {
+            id: current,
+            role,
+            session,
+            ..
+        } = &self.state
+        else {
+            return;
+        };
+        if *current != id {
+            return; // a cancelled job finishing late
+        }
+        let (role, session) = (*role, *session);
+        self.state = State::Idle;
+        self.set_phase(Phase::Idle);
+        if role == Role::Image {
+            self.on_image_done(session, result);
+            return;
+        }
+        if role == Role::Polish {
+            self.on_polish_done(session, result);
+            return;
+        }
+        match result {
+            Ok(Outcome::Delivered(delivery)) => {
+                log::info!("delivered: {delivery:?}");
+                self.shared.update(|s| s.last_error = None);
+            }
+            Ok(Outcome::Answer { question, answer }) => {
+                let read = self.config.tts.read_answers.then(|| answer.clone());
+                self.shared.update(|s| {
+                    s.last_error = None;
+                    s.ask = Some(AskContent {
+                        question: Some(question),
+                        answer: Ok(answer),
+                    });
+                    s.ask_seq += 1;
+                });
+                if let Some(answer) = read {
+                    self.start_reading(Some(answer), None);
+                }
+            }
+            // Only image and polish jobs produce these, and they return above.
+            Ok(Outcome::Image(_) | Outcome::Polish { .. } | Outcome::Quiet) => {}
+            Err(error) => {
+                if role == Role::Ask {
+                    let message = error.message.clone();
+                    self.shared.update(|s| {
+                        s.ask = Some(AskContent {
+                            question: error.question,
+                            answer: Err(message),
+                        });
+                        s.ask_seq += 1;
+                    });
+                }
+                self.fail(error.message);
+            }
+        }
+    }
+
+    fn on_polish_done(&mut self, session: Option<u64>, result: Result<Outcome, JobError>) {
+        let shown = session.is_some_and(|id| {
+            self.shared
+                .status()
+                .polish
+                .is_some_and(|polish| polish.id == id)
+        });
+        match (result, session) {
+            (
+                Ok(Outcome::Polish {
+                    revision,
+                    llm_model,
+                    llm_ms,
+                }),
+                Some(id),
+            ) => {
+                let read = self
+                    .config
+                    .tts
+                    .read_polish_results
+                    .then(|| revision.text.clone())
+                    .filter(|t| !t.trim().is_empty());
+                self.shared.update(|s| s.last_error = None);
+                self.update_polish_session(id, |s| {
+                    s.pending = None;
+                    s.error = None;
+                    s.llm_model = llm_model;
+                    s.llm_ms = llm_ms;
+                    s.revisions.push(revision);
+                });
+                if let Some(text) = read {
+                    self.start_reading(Some(text), None);
+                }
+            }
+            (Err(error), Some(id)) if shown => {
+                log::error!("polish failed: {}", error_category(&error.message));
+                let message = error.message;
+                self.shared.update(|s| s.last_error = Some(message.clone()));
+                self.update_polish_session(id, |s| {
+                    s.pending = None;
+                    s.error = Some(message);
+                });
+            }
+            (Err(error), _) => self.fail(error.message),
+            _ => {}
+        }
+    }
+
+    fn on_image_done(&mut self, session: Option<u64>, result: Result<Outcome, JobError>) {
+        let shown = session.is_some_and(|id| {
+            self.shared
+                .status()
+                .image
+                .is_some_and(|image| image.id == id)
+        });
+        match (result, session) {
+            (Ok(Outcome::Image(turn)), Some(id)) => {
+                let read = self
+                    .config
+                    .tts
+                    .read_image_results
+                    .then(|| turn.reply.text.clone())
+                    .filter(|t| !t.trim().is_empty());
+                self.shared.update(|s| s.last_error = None);
+                self.update_session(id, |s| {
+                    s.pending = None;
+                    s.error = None;
+                    if s.history_image.is_none() {
+                        s.history_image = turn.history_image.clone();
+                    }
+                    s.turns.push(turn);
+                });
+                if let Some(text) = read {
+                    self.start_reading(Some(text), None);
+                }
+            }
+            (Ok(_), _) => {}
+            // The window shows the error beside the picture; the pill stays away.
+            (Err(error), Some(id)) if shown => {
+                self.update_session(id, |s| {
+                    s.pending = None;
+                    s.error = Some(error.message.clone());
+                });
+                self.report(error.message, false);
+            }
+            (Err(error), _) => self.fail(error.message),
+        }
+    }
+
+    /// Reports an error to the pill, the tray, and Settings.
+    fn fail(&mut self, message: String) {
+        self.report(message, true);
+    }
+
+    /// Reports an error to the tray and Settings, and to the pill when `notice`.
+    fn report(&mut self, message: String, notice: bool) {
+        log::warn!("error: {}", error_category(&message));
+        self.shared.update(|s| {
+            s.last_error = Some(message.clone());
+            s.notice = notice.then(|| Notice {
+                text: message,
+                at: Instant::now(),
+                kind: NoticeKind::Error,
+            });
+        });
+        self.error_since = Some(Instant::now());
+        self.publish_indicator();
+    }
+
+    /// Reads `text`, or the selection (else the clipboard) when `None`.
+    fn start_reading(&mut self, text: Option<String>, voice_override: Option<String>) {
+        if matches!(self.state, State::Recording { .. }) {
+            // The microphone would hear it.
+            return self.fail("Reading aloud waits until the recording ends".into());
+        }
+        self.stop_reading();
+        let keys = self.keys.clone();
+        let voice = match reader::Voice::from_config_with_voice(
+            &self.config,
+            voice_override,
+            keys.as_ref().and_then(|k| k.for_tts(&self.config)),
+        ) {
+            Ok(voice) => voice,
+            Err(message) => return self.fail(message),
+        };
+        let id = self.next_read;
+        self.next_read += 1;
+        let control = reader::ReadControl::new(voice.volume);
+        let thread_control = Arc::clone(&control);
+        let tx = self.tx.clone();
+        let shared = Arc::clone(&self.shared);
+        let config = self.config.clone();
+        let spawned = thread::Builder::new().name("reader".into()).spawn(move || {
+            // A panic must still end the reading, or the pill would say "Reading" forever.
+            let end = catch_unwind(AssertUnwindSafe(|| {
+                read_aloud(text, voice, keys.is_none(), &config, &thread_control, |p| {
+                    let _ = tx.send(Command::ReadProgress(id, p));
+                })
+            }))
+            .unwrap_or_else(|_| {
+                log::error!("reader recovered from an internal error");
+                ReadEnd::Failed("Reading stopped after an internal error".into())
+            });
+            if let ReadEnd::Finished(summary) = &end {
+                record_reading(&config, summary, &shared);
+            }
+            let _ = tx.send(Command::ReadDone(id, end));
+        });
+        if let Err(e) = spawned {
+            return self.fail(format!("Could not start reading: {e}"));
+        }
+        self.reading = Some((id, control));
+        let since = Instant::now();
+        self.shared.update(|s| {
+            s.notice = None;
+            s.reading = Some(Reading {
+                part: 0,
+                parts: 0,
+                waiting: true,
+                paused: false,
+                since,
+            });
+        });
+        self.publish_indicator();
+    }
+
+    fn toggle_pause_reading(&mut self) {
+        if let Some((_, control)) = &self.reading {
+            let paused = control.toggle_paused();
+            self.shared.update(|s| {
+                if let Some(reading) = &mut s.reading {
+                    reading.paused = paused;
+                }
+            });
+            self.publish_indicator();
+        }
+    }
+
+    fn stop_reading(&mut self) {
+        if let Some((_, control)) = self.reading.take() {
+            control.cancel();
+            log::info!("reading stopped");
+            self.shared.update(|s| s.reading = None);
+            self.publish_indicator();
+        }
+    }
+
+    fn on_read_progress(&mut self, id: u64, progress: Progress) {
+        if self
+            .reading
+            .as_ref()
+            .is_some_and(|(current, _)| *current == id)
+        {
+            self.shared.update(|s| {
+                if let Some(reading) = &mut s.reading {
+                    reading.part = progress.part;
+                    reading.parts = progress.parts;
+                    reading.waiting = progress.waiting;
+                    reading.paused = progress.paused;
+                }
+            });
+            self.publish_indicator();
+        }
+    }
+
+    fn on_read_done(&mut self, id: u64, end: ReadEnd) {
+        if !self
+            .reading
+            .as_ref()
+            .is_some_and(|(current, _)| *current == id)
+        {
+            return; // stopped, or replaced by a newer reading
+        }
+        self.reading = None;
+        self.shared.update(|s| s.reading = None);
+        self.publish_indicator();
+        match end {
+            ReadEnd::Finished(_) => {}
+            ReadEnd::NothingSelected => self.shared.request_ui(UiRequest::ShowReader),
+            ReadEnd::Failed(message) => self.fail(message),
+        }
+    }
+
+    fn set_phase(&mut self, phase: Phase) {
+        self.shared.update(|s| s.phase = phase);
+        self.publish_indicator();
+    }
+
+    fn load_keys(&self) {
+        let tx = self.tx.clone();
+        let spawned = thread::Builder::new().name("keys".into()).spawn(move || {
+            let _ = tx.send(Command::Keys(read_keys()));
+        });
+        if let Err(e) = spawned {
+            log::warn!("could not start the key loader: {e}");
+        }
+    }
+
+    fn publish_indicator(&mut self) {
+        let phase = lock(&self.shared.status).phase;
+        let tooltip = |action: String| format!(concat!(display_name!(), ": {}"), action);
+        let (kind, text) = match phase {
+            Phase::Recording { role, .. } => {
+                let key = hotkeys::label(role.hotkey(&self.config));
+                let text = if key.is_empty() {
+                    "Recording".to_string()
+                } else if self.config.hotkeys.mode == HotkeyMode::Hold {
+                    format!("Recording (release {key} to stop)")
+                } else {
+                    format!("Recording ({key} to stop)")
+                };
+                (IndicatorKind::Recording, text)
+            }
+            Phase::Capturing { .. } => (IndicatorKind::Busy, "Select an area to read".into()),
+            Phase::Uploading { .. } => (IndicatorKind::Busy, "Uploading".into()),
+            Phase::Transcribing { .. } => (IndicatorKind::Busy, "Transcribing".into()),
+            Phase::Working { role, .. } => (IndicatorKind::Busy, role.working_label().into()),
+            Phase::Idle if self.error_since.is_none() && self.reading.is_some() => {
+                let reading = lock(&self.shared.status).reading;
+                let text = match reading {
+                    Some(r) if r.paused && r.parts > 1 => {
+                        format!("Paused (part {} of {})", r.part.max(1), r.parts)
+                    }
+                    Some(r) if r.paused => "Paused".to_string(),
+                    Some(r) if r.parts > 1 => {
+                        format!("Reading aloud (part {} of {})", r.part.max(1), r.parts)
+                    }
+                    _ => "Reading aloud".to_string(),
+                };
+                (IndicatorKind::Busy, text)
+            }
+            Phase::Idle if self.error_since.is_some() => (
+                IndicatorKind::Error,
+                "Something went wrong; open Settings for details".into(),
+            ),
+            Phase::Idle => {
+                let key = hotkeys::label(self.config.hotkeys.active(Role::Dictation));
+                let text = if key.is_empty() {
+                    "Idle".to_string()
+                } else {
+                    format!("Idle ({key} to dictate)")
+                };
+                (IndicatorKind::Idle, text)
+            }
+        };
+        let indicator = Indicator {
+            kind,
+            tooltip: tooltip(text),
+        };
+        if self.last_indicator.as_ref() != Some(&indicator) {
+            self.shared.publish(&indicator);
+            self.last_indicator = Some(indicator);
+        }
+    }
+}
+
+/// Reads both API keys from the keychain; missing or unreadable keys count as none.
+fn read_keys() -> Keys {
+    let read = |account| match secrets::get(account) {
+        Ok(key) => key,
+        Err(e) => {
+            log::warn!("{e}");
+            None
+        }
+    };
+    Keys {
+        stt: read(Account::Stt),
+        llm: read(Account::Llm),
+        tts: read(Account::Tts),
+    }
+}
+
+/// The reader thread: finds the text, reads it, and says how it ended. Reads
+/// the keychain itself when the engine has not loaded the keys yet.
+fn read_aloud(
+    text: Option<String>,
+    mut voice: reader::Voice,
+    keys_unknown: bool,
+    config: &Config,
+    control: &Arc<reader::ReadControl>,
+    progress: impl FnMut(Progress),
+) -> ReadEnd {
+    let Some(text) = text.or_else(output::selected_text) else {
+        return ReadEnd::NothingSelected;
+    };
+    if keys_unknown {
+        voice.api_key = read_keys().for_tts(config);
+    }
+    match reader::read(&text, &voice, control, progress) {
+        Ok(summary) => ReadEnd::Finished(summary),
+        Err(message) => ReadEnd::Failed(message),
+    }
+}
+
+/// Counts a finished reading in the stats: words, time, and model, never text.
+fn record_reading(config: &Config, summary: &reader::Summary, shared: &Shared) {
+    if summary.words == 0 {
+        return;
+    }
+    let reading = stats::Reading {
+        words: summary.words,
+        played_ms: summary.played_ms,
+        model: &config.tts.model,
+    };
+    if stats::Store::open()
+        .and_then(|store| store.record_reading(&reading, history::unix_now()))
+        .is_err()
+    {
+        log::warn!("stats write failed");
+    }
+    shared.bump_data_rev();
+}
+
+pub fn notice_is_fresh(notice: &Notice) -> bool {
+    notice.at.elapsed() < NOTICE_SHOWN
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roles_know_their_hotkeys() {
+        let config = Config::default();
+        assert_eq!(Role::Dictation.hotkey(&config), "Ctrl+/");
+        assert_eq!(Role::Ask.hotkey(&config), "Ctrl+.");
+        assert_eq!(Role::Translate.hotkey(&config), "Ctrl+Shift+/");
+    }
+
+    #[test]
+    fn shared_status_updates_and_wakes() {
+        let shared = Shared::new();
+        let woken = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&woken);
+        shared.set_waker(move || flag.store(true, Ordering::SeqCst));
+        shared.update(|s| s.last_error = Some("x".into()));
+        assert!(woken.load(Ordering::SeqCst));
+        assert_eq!(shared.status().last_error.as_deref(), Some("x"));
+        shared.request_ui(UiRequest::ShowSettings);
+        assert_eq!(shared.take_ui_requests().len(), 1);
+        assert!(shared.take_ui_requests().is_empty());
+    }
+
+    fn engine() -> (Engine, Receiver<Command>) {
+        let shared = Shared::new();
+        let (tx, rx) = mpsc::channel();
+        let engine = Engine {
+            shared,
+            config: Config::default(),
+            keys: Some(Keys::default()),
+            tx,
+            state: State::Idle,
+            next_job: 1,
+            next_session: 1,
+            last_indicator: None,
+            error_since: None,
+            reading: None,
+            next_read: 1,
+            screenshot_active: false,
+        };
+        (engine, rx)
+    }
+
+    fn tiny_picture() -> Arc<Picture> {
+        Arc::new(crate::picture::from_rgba(2, 2, vec![255; 16]).unwrap())
+    }
+
+    fn reply(kind: llm::ReplyKind, text: &str) -> llm::ImageReply {
+        llm::ImageReply {
+            kind: Some(kind),
+            text: text.into(),
+        }
+    }
+
+    fn turn(request: &str, kind: llm::ReplyKind, text: &str) -> ImageTurn {
+        ImageTurn {
+            request: request.into(),
+            instruction: format!("instruction for {request}"),
+            spoken: false,
+            reply: reply(kind, text),
+            copied: false,
+            history_image: None,
+        }
+    }
+
+    fn busy_image_job(engine: &mut Engine, id: u64) -> Arc<AtomicBool> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        engine.state = State::Busy {
+            id,
+            role: Role::Image,
+            cancel: Arc::clone(&cancel),
+            session: None,
+        };
+        cancel
+    }
+
+    /// An engine in the middle of reading `id`, without a reader thread, audio
+    /// device, or clipboard.
+    fn reading_engine(id: u64) -> (Engine, Receiver<Command>, Arc<reader::ReadControl>) {
+        let (mut engine, rx) = engine();
+        let control = reader::ReadControl::new(1.0);
+        engine.reading = Some((id, Arc::clone(&control)));
+        engine.shared.update(|s| {
+            s.reading = Some(Reading {
+                part: 0,
+                parts: 0,
+                waiting: true,
+                paused: false,
+                since: Instant::now(),
+            });
+        });
+        (engine, rx, control)
+    }
+
+    #[test]
+    fn reading_without_a_voice_model_says_where_to_set_one() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::Read("hello".into()));
+        assert!(engine.reading.is_none());
+        let status = engine.shared.status();
+        assert!(status.reading.is_none());
+        let notice = status.notice.expect("a notice");
+        assert!(notice.text.contains("Settings"), "{}", notice.text);
+    }
+
+    #[test]
+    fn progress_reaches_the_status_and_stale_readings_are_ignored() {
+        let (mut engine, _rx, _control) = reading_engine(7);
+        let progress = Progress {
+            part: 2,
+            parts: 5,
+            waiting: false,
+            paused: false,
+        };
+        engine.handle(Command::ReadProgress(7, progress));
+        let reading = engine.shared.status().reading.unwrap();
+        assert_eq!(
+            (reading.part, reading.parts, reading.waiting, reading.paused),
+            (2, 5, false, false)
+        );
+        assert!(
+            engine
+                .last_indicator
+                .as_ref()
+                .unwrap()
+                .tooltip
+                .contains("part 2 of 5")
+        );
+
+        engine.handle(Command::ReadProgress(
+            6,
+            Progress {
+                part: 4,
+                ..progress
+            },
+        ));
+        engine.handle(Command::ReadDone(6, ReadEnd::Failed("old".into())));
+        assert_eq!(engine.shared.status().reading.unwrap().part, 2);
+        assert!(engine.shared.status().notice.is_none());
+    }
+
+    #[test]
+    fn pause_and_live_volume_update_the_running_reading() {
+        let (mut engine, _rx, control) = reading_engine(9);
+        engine.handle(Command::TogglePauseReading);
+        assert!(control.is_paused());
+        assert!(engine.shared.status().reading.unwrap().paused);
+        assert!(
+            engine
+                .last_indicator
+                .as_ref()
+                .unwrap()
+                .tooltip
+                .contains("Paused")
+        );
+        engine.handle(Command::TogglePauseReading);
+        assert!(!control.is_paused());
+        assert!(!engine.shared.status().reading.unwrap().paused);
+
+        engine.handle(Command::SetReadVolume(1.85));
+        assert!((control.gain() - 1.85).abs() < 1e-4);
+        assert!((engine.config.tts.volume - 1.85).abs() < 1e-4);
+        // Out-of-range volume is ignored.
+        engine.handle(Command::SetReadVolume(9.0));
+        assert!((control.gain() - 1.85).abs() < 1e-4);
+
+        // Saving config also updates live gain on the running reading.
+        let mut updated = engine.config.clone();
+        updated.tts.volume = 2.25;
+        engine.handle(Command::Config(Box::new(updated)));
+        assert!((control.gain() - 2.25).abs() < 1e-4);
+    }
+
+    #[test]
+    fn auto_read_options_trigger_reading_for_image_and_polish_results() {
+        // Off by default: finishing an image or polish job does not attempt to read.
+        let (mut eng, _rx) = engine();
+        busy_image_job(&mut eng, 1);
+        eng.on_captured(1, tiny_picture());
+        eng.on_done(
+            1,
+            Ok(Outcome::Image(turn("Read", llm::ReplyKind::Text, "hello"))),
+        );
+        assert!(eng.shared.status().notice.is_none());
+
+        // With read_image_results on (and no voice model configured), reading is triggered.
+        eng.config.tts.read_image_results = true;
+        busy_image_job(&mut eng, 2);
+        eng.on_captured(2, tiny_picture());
+        eng.on_done(
+            2,
+            Ok(Outcome::Image(turn("Read", llm::ReplyKind::Text, "hello"))),
+        );
+        assert!(
+            eng.shared
+                .status()
+                .notice
+                .as_ref()
+                .is_some_and(|n| n.text.contains("voice model"))
+        );
+
+        // Same for read_polish_results on a polish job.
+        let (mut eng, _rx) = engine();
+        eng.config.tts.read_polish_results = true;
+        eng.handle(Command::PolishOpen {
+            original: "raw".into(),
+            polished: "clean".into(),
+        });
+        let session_id = eng.shared.status().polish.unwrap().id;
+        eng.state = State::Busy {
+            id: 5,
+            role: Role::Polish,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: Some(session_id),
+        };
+        eng.on_done(
+            5,
+            Ok(Outcome::Polish {
+                revision: PolishRevision {
+                    instruction: None,
+                    text: "Polished text".into(),
+                },
+                llm_model: None,
+                llm_ms: 10,
+            }),
+        );
+        assert!(
+            eng.shared
+                .status()
+                .notice
+                .as_ref()
+                .is_some_and(|n| n.text.contains("voice model"))
+        );
+    }
+
+    #[test]
+    fn a_finished_reading_clears_and_nothing_selected_opens_the_window() {
+        let (mut engine, _rx, _control) = reading_engine(3);
+        engine.handle(Command::ReadDone(3, ReadEnd::NothingSelected));
+        assert!(engine.reading.is_none());
+        assert!(engine.shared.status().reading.is_none());
+        assert!(matches!(
+            engine.shared.take_ui_requests().as_slice(),
+            [UiRequest::ShowReader]
+        ));
+
+        let (mut engine, _rx, _control) = reading_engine(4);
+        engine.handle(Command::ReadDone(4, ReadEnd::Failed("speakers".into())));
+        assert_eq!(
+            engine.shared.status().last_error.as_deref(),
+            Some("speakers")
+        );
+    }
+
+    #[test]
+    fn stop_cancel_and_the_hotkey_stop_a_reading() {
+        for command in [
+            Command::StopReading,
+            Command::Cancel,
+            Command::Press(Role::ReadAloud),
+            Command::Toggle(Role::ReadAloud),
+        ] {
+            let (mut engine, _rx, control) = reading_engine(1);
+            engine.handle(command);
+            assert!(control.is_cancelled());
+            assert!(engine.reading.is_none());
+            assert!(engine.shared.status().reading.is_none());
+        }
+    }
+
+    #[test]
+    fn the_voice_key_follows_the_same_server_switch() {
+        let mut config = Config::default();
+        let keys = Keys {
+            stt: Some("speech".into()),
+            llm: None,
+            tts: Some("voice".into()),
+        };
+        assert_eq!(keys.for_tts(&config).as_deref(), Some("speech"));
+        config.tts.same_server = false;
+        assert_eq!(keys.for_tts(&config).as_deref(), Some("voice"));
+    }
+
+    #[test]
+    fn every_hotkey_is_on_by_default() {
+        let config = Config::default();
+        assert_eq!(Role::Image.hotkey(&config), "Ctrl+Alt+4");
+        assert!(Role::ALL.iter().all(|r| !r.hotkey(&config).is_empty()));
+    }
+
+    #[test]
+    fn a_captured_picture_opens_a_session_that_collects_the_reply() {
+        let (mut engine, _rx) = engine();
+        busy_image_job(&mut engine, 4);
+        engine.on_captured(4, tiny_picture());
+        let status = engine.shared.status();
+        let session = status.image.expect("the capture opens a session");
+        assert_eq!(status.image_seq, 1, "the window is told to open");
+        assert_eq!(session.pending.as_deref(), Some("Read the image"));
+        assert!(matches!(engine.state, State::Busy { session: Some(id), .. } if id == session.id));
+
+        engine.on_done(
+            4,
+            Ok(Outcome::Image(turn(
+                "Read the image",
+                llm::ReplyKind::Text,
+                "Hello",
+            ))),
+        );
+        let session = engine.shared.status().image.unwrap();
+        assert_eq!(session.pending, None);
+        assert_eq!(session.turns.len(), 1);
+        assert_eq!(session.turns[0].reply.text, "Hello");
+        assert!(matches!(engine.state, State::Idle));
+    }
+
+    #[test]
+    fn a_stale_capture_is_ignored() {
+        let (mut engine, _rx) = engine();
+        busy_image_job(&mut engine, 5);
+        engine.on_captured(4, tiny_picture());
+        assert!(engine.shared.status().image.is_none());
+    }
+
+    #[test]
+    fn a_failed_request_shows_in_the_window_not_the_pill() {
+        let (mut engine, _rx) = engine();
+        busy_image_job(&mut engine, 1);
+        engine.on_captured(1, tiny_picture());
+        engine.on_done(
+            1,
+            Err("Language model server returned HTTP 400".to_string().into()),
+        );
+        let status = engine.shared.status();
+        let session = status.image.unwrap();
+        assert_eq!(
+            session.error.as_deref(),
+            Some("Language model server returned HTTP 400")
+        );
+        assert_eq!(session.pending, None);
+        assert!(status.notice.is_none(), "the window shows it; no pill");
+        assert!(
+            status.last_error.is_some(),
+            "Settings and the tray still know"
+        );
+    }
+
+    #[test]
+    fn a_capture_that_fails_before_any_picture_uses_the_pill() {
+        let (mut engine, _rx) = engine();
+        busy_image_job(&mut engine, 1);
+        engine.on_done(1, Err("No screenshot tool found".to_string().into()));
+        let status = engine.shared.status();
+        assert!(status.image.is_none());
+        assert!(status.notice.is_some());
+    }
+
+    #[test]
+    fn backing_out_of_the_screenshot_tool_is_silent() {
+        let (mut engine, _rx) = engine();
+        busy_image_job(&mut engine, 1);
+        engine.on_done(1, Ok(Outcome::Quiet));
+        let status = engine.shared.status();
+        assert!(status.notice.is_none() && status.last_error.is_none());
+        assert!(matches!(engine.state, State::Idle));
+    }
+
+    #[test]
+    fn closing_the_window_cancels_its_job_and_drops_the_picture() {
+        let (mut engine, _rx) = engine();
+        let cancel = busy_image_job(&mut engine, 2);
+        engine.on_captured(2, tiny_picture());
+        engine.handle(Command::ImageClosed);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(engine.shared.status().image.is_none());
+        // The abandoned job finishing later changes nothing.
+        engine.on_done(
+            2,
+            Ok(Outcome::Image(turn(
+                "Read the image",
+                llm::ReplyKind::Text,
+                "late",
+            ))),
+        );
+        assert!(engine.shared.status().image.is_none());
+    }
+
+    #[test]
+    fn a_closed_window_does_not_cancel_dictation() {
+        let (mut engine, _rx) = engine();
+        let cancel = Arc::new(AtomicBool::new(false));
+        engine.state = State::Busy {
+            id: 1,
+            role: Role::Dictation,
+            cancel: Arc::clone(&cancel),
+            session: None,
+        };
+        engine.handle(Command::ImageClosed);
+        assert!(!cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn requests_about_a_picture_wait_while_another_job_runs() {
+        let (mut engine, _rx) = engine();
+        engine.state = State::Busy {
+            id: 1,
+            role: Role::Dictation,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.handle(Command::ImageNew(tiny_picture()));
+        let session = engine.shared.status().image.unwrap();
+        assert_eq!(session.pending, None, "the picture waits for Read");
+        engine.handle(Command::ImageAsk(llm::ImageRequest::Describe));
+        assert!(matches!(engine.state, State::Busy { id: 1, .. }));
+    }
+
+    #[test]
+    fn the_conversation_repeats_earlier_turns_with_their_markers() {
+        let turns = [turn("Read the image", llm::ReplyKind::Table, "a\tb")];
+        let conversation = image_conversation(&turns, "What is b?".into());
+        let texts: Vec<_> = conversation
+            .iter()
+            .map(|t| (t.speaker, t.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                (llm::Speaker::User, "instruction for Read the image"),
+                (llm::Speaker::Assistant, "[table]\na\tb"),
+                (llm::Speaker::User, "What is b?"),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_read_text_and_tables_copy_themselves() {
+        let mut config = Config::default();
+        let text = reply(llm::ReplyKind::Text, "x");
+        let table = reply(llm::ReplyKind::Table, "x");
+        let description = reply(llm::ReplyKind::Description, "x");
+        assert!(copies_itself(&config, &llm::ImageRequest::Read, &text));
+        assert!(copies_itself(&config, &llm::ImageRequest::Text, &table));
+        assert!(copies_itself(
+            &config,
+            &llm::ImageRequest::Translate("German".into()),
+            &text
+        ));
+        assert!(!copies_itself(
+            &config,
+            &llm::ImageRequest::Read,
+            &description
+        ));
+        assert!(!copies_itself(
+            &config,
+            &llm::ImageRequest::Question("total?".into()),
+            &text
+        ));
+        config.image.auto_copy = false;
+        assert!(!copies_itself(&config, &llm::ImageRequest::Read, &text));
+    }
+
+    #[test]
+    fn errors_reach_status_and_indicator() {
+        let (mut engine, _rx) = engine();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        engine.shared.subscribe(move |i| lock(&sink).push(i.kind));
+        engine.fail("boom".into());
+        let status = engine.shared.status();
+        assert_eq!(status.last_error.as_deref(), Some("boom"));
+        assert!(status.notice.is_some_and(|n| notice_is_fresh(&n)));
+        assert_eq!(lock(&seen).last(), Some(&IndicatorKind::Error));
+    }
+
+    #[test]
+    fn stale_job_results_are_ignored_and_cancel_is_safe_when_idle() {
+        let (mut engine, _rx) = engine();
+        engine.cancel();
+        engine.on_done(7, Ok(Outcome::Delivered(Delivery::Copied)));
+        assert!(matches!(engine.state, State::Idle));
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        engine.state = State::Busy {
+            id: 2,
+            role: Role::Ask,
+            cancel: Arc::clone(&cancel),
+            session: None,
+        };
+        engine.on_done(1, Err("old".to_string().into()));
+        assert!(
+            matches!(engine.state, State::Busy { .. }),
+            "old id must not end the job"
+        );
+        engine.cancel();
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(matches!(engine.state, State::Idle));
+    }
+
+    #[test]
+    fn ask_results_open_the_ask_window_state() {
+        let (mut engine, _rx) = engine();
+        engine.state = State::Busy {
+            id: 1,
+            role: Role::Ask,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.on_done(
+            1,
+            Ok(Outcome::Answer {
+                question: "q".into(),
+                answer: "a".into(),
+            }),
+        );
+        let status = engine.shared.status();
+        assert_eq!(status.ask_seq, 1);
+        assert!(matches!(status.ask, Some(AskContent { answer: Ok(ref a), .. }) if a == "a"));
+    }
+
+    #[test]
+    fn failed_ask_jobs_show_the_error_in_the_ask_window() {
+        let (mut engine, _rx) = engine();
+        engine.state = State::Busy {
+            id: 1,
+            role: Role::Ask,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.on_done(
+            1,
+            Err(JobError {
+                message: "server down".into(),
+                question: Some("q".into()),
+            }),
+        );
+        let status = engine.shared.status();
+        assert!(
+            matches!(status.ask, Some(AskContent { answer: Err(ref e), .. }) if e == "server down")
+        );
+        assert_eq!(status.last_error.as_deref(), Some("server down"));
+    }
+
+    #[test]
+    fn known_keys_skip_the_keychain_and_missing_ones_load_it() {
+        let known = Keys {
+            stt: Some("a".into()),
+            ..Keys::default()
+        };
+        let used = resolve_keys(Some(known), || panic!("must not read the keychain"));
+        assert_eq!(used.stt.as_deref(), Some("a"));
+        let loaded = resolve_keys(None, || Keys {
+            llm: Some("b".into()),
+            ..Keys::default()
+        });
+        assert_eq!(loaded.llm.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn hold_time_includes_the_time_spent_opening_the_microphone() {
+        let pressed_at = Instant::now();
+        let after_open = pressed_at + Duration::from_millis(700);
+        let held = held_for(pressed_at, after_open);
+        assert_eq!(
+            hotkeys::on_release(HotkeyMode::Auto, held),
+            hotkeys::ReleaseAction::Stop
+        );
+        // measured from after the microphone opened (about 300 ms later) it would be a tap
+        let late_start = pressed_at + Duration::from_millis(300);
+        assert_eq!(
+            hotkeys::on_release(HotkeyMode::Auto, held_for(late_start, after_open)),
+            hotkeys::ReleaseAction::Ignore
+        );
+        assert_eq!(held_for(after_open, pressed_at), Duration::ZERO);
+    }
+
+    #[test]
+    fn error_categories_carry_no_message_text() {
+        assert_eq!(
+            error_category("Speech model server returned HTTP 401: secret reply text"),
+            "stt http 401"
+        );
+        assert_eq!(
+            error_category("Language model server at http://h/v1: timed out (global)"),
+            "llm timeout"
+        );
+        assert_eq!(
+            error_category(
+                "Speech model server at http://h: connection refused (is the server running?)"
+            ),
+            "stt connection refused"
+        );
+        assert_eq!(
+            error_category("Voice model server returned HTTP 429: busy"),
+            "tts http 429"
+        );
+        let other = error_category("Could not open the microphone: my transcript words");
+        assert_eq!(other, "app failed");
+        assert!(!other.contains("transcript"));
+    }
+
+    #[test]
+    fn history_entries_record_the_job_and_the_models_that_ran() {
+        let mut config = Config::default();
+        config.stt.model = "whisper-large-v3-turbo".into();
+        config.llm.model = "Qwen/Qwen3.8-27B".into();
+        config.translate.target_language = "English".into();
+        let timings = history::Timings {
+            audio_ms: 7000,
+            transcribe_ms: 300,
+            llm_ms: Some(620),
+            total_ms: 950,
+        };
+        let record = |role, transcript, output, timings, spoken| Record {
+            role,
+            transcript,
+            output,
+            timings,
+            spoken,
+            target_language: None,
+            image: None,
+            history_image: None,
+        };
+        let entry = history_entry(
+            &config,
+            &record(Role::Translate, "hola", "hello", timings, true),
+        )
+        .unwrap();
+        assert_eq!(
+            (entry.transcript.as_str(), entry.output.as_str()),
+            ("hola", "hello")
+        );
+        assert_eq!(entry.target_language.as_deref(), Some("English"));
+        assert_eq!(entry.timings, Some(timings));
+        assert_eq!(entry.stt_model.as_deref(), Some("whisper-large-v3-turbo"));
+        assert_eq!(entry.llm_model.as_deref(), Some("Qwen/Qwen3.8-27B"));
+
+        // Dictation without polish: no language model ran, so none is named.
+        let raw = history::Timings {
+            llm_ms: None,
+            ..timings
+        };
+        let entry =
+            history_entry(&config, &record(Role::Dictation, "hi", "hi", raw, true)).unwrap();
+        assert_eq!(entry.target_language, None);
+        assert_eq!(entry.stt_model.as_deref(), Some("whisper-large-v3-turbo"));
+        assert_eq!(entry.llm_model, None);
+
+        // A picture read from a button: no speech, so no speech model.
+        let entry = history_entry(
+            &config,
+            &record(Role::Image, "Read the image", "Total 5", timings, false),
+        )
+        .unwrap();
+        assert_eq!(entry.kind, history::Kind::Image);
+        assert_eq!(entry.stt_model, None);
+        assert_eq!(entry.llm_model.as_deref(), Some("Qwen/Qwen3.8-27B"));
+
+        let entry = history_entry(
+            &config,
+            &Record {
+                target_language: Some("German"),
+                ..record(
+                    Role::Image,
+                    "Translate into German",
+                    "Gesamt 5",
+                    timings,
+                    false,
+                )
+            },
+        )
+        .unwrap();
+        assert_eq!(entry.kind, history::Kind::Image);
+        assert_eq!(entry.target_language.as_deref(), Some("German"));
+
+        let read = record(Role::ReadAloud, "", "some text", timings, false);
+        assert!(
+            history_entry(&config, &read).is_none(),
+            "reading aloud is never stored"
+        );
+    }
+
+    #[test]
+    fn history_is_skipped_when_disabled() {
+        // Disabled by default: record_history must return before touching any file.
+        let config = Config::default();
+        assert!(!config.history.enabled);
+        assert!(!record_history(
+            &config,
+            &Record {
+                role: Role::Dictation,
+                transcript: "x",
+                output: "y",
+                timings: history::Timings {
+                    audio_ms: 0,
+                    transcribe_ms: 0,
+                    llm_ms: None,
+                    total_ms: 0
+                },
+                spoken: true,
+                target_language: None,
+                image: None,
+                history_image: None,
+            }
+        ));
+    }
+
+    #[test]
+    fn stt_failures_in_an_ask_job_reach_the_ask_window() {
+        let (mut engine, _rx) = engine();
+        engine.state = State::Busy {
+            id: 1,
+            role: Role::Ask,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.on_done(1, Err("No speech was detected".to_string().into()));
+        let status = engine.shared.status();
+        assert_eq!(status.ask_seq, 1);
+        assert!(matches!(
+            status.ask,
+            Some(AskContent { question: None, answer: Err(ref e) }) if e == "No speech was detected"
+        ));
+        // other roles do not open the Ask window
+        engine.state = State::Busy {
+            id: 2,
+            role: Role::Dictation,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.on_done(2, Err("boom".to_string().into()));
+        assert_eq!(engine.shared.status().ask_seq, 1);
+    }
+
+    #[test]
+    fn the_language_model_uses_the_speech_server_and_key_when_shared() {
+        let mut config = Config::default();
+        config.stt.base_url = "http://speech/v1".into();
+        config.llm.base_url = "http://chat/v1".into();
+        let keys = Keys {
+            stt: Some("speech-key".into()),
+            llm: Some("chat-key".into()),
+            tts: None,
+        };
+        let server = llm_server(&config, &keys);
+        assert_eq!(
+            (server.base_url, server.api_key),
+            ("http://chat/v1", Some("chat-key"))
+        );
+
+        config.llm.same_server = true;
+        let server = llm_server(&config, &keys);
+        assert_eq!(
+            (server.base_url, server.api_key),
+            ("http://speech/v1", Some("speech-key"))
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn builtin_capture_requests_overlay_and_handles_cancel_and_reopen() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::Toggle(Role::Image));
+        assert!(matches!(
+            engine.shared.status().phase,
+            Phase::Capturing { .. }
+        ));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(
+            requests.as_slice(),
+            [UiRequest::StartCapture(CaptureTarget::ReadImage)]
+        ));
+
+        // Quiet cancel returns to Idle with no notice.
+        engine.handle(Command::CaptureResult(Ok(None)));
+        assert!(engine.shared.status().phase.is_idle());
+        assert!(engine.shared.status().notice.is_none());
+
+        // Full-screen image reading routes through StartCapture(ReadImageFull).
+        engine.handle(Command::Toggle(Role::ImageFull));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(
+            requests.as_slice(),
+            [UiRequest::StartCapture(CaptureTarget::ReadImageFull)]
+        ));
+        engine.handle(Command::CaptureResult(Ok(None)));
+        assert!(engine.shared.status().phase.is_idle());
+
+        // Area screenshot routes through the exact same overlay with ScreenshotArea target.
+        engine.handle(Command::Toggle(Role::ScreenshotArea));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(
+            requests.as_slice(),
+            [UiRequest::StartCapture(CaptureTarget::ScreenshotArea)]
+        ));
+        engine.handle(Command::ScreenshotDone(Ok(capture::ScreenshotOutcome {
+            copied: true,
+            saved: Some(PathBuf::from("/tmp/shot.png")),
+        })));
+        let status = engine.shared.status();
+        assert!(status.phase.is_idle());
+        assert_eq!(
+            status.notice.as_ref().map(|n| n.text.as_str()),
+            Some("Screenshot copied & saved")
+        );
+
+        // Reopening a saved history picture opens the Image window without starting a job.
+        engine.handle(Command::ImageOpen(tiny_picture()));
+        assert!(engine.shared.status().phase.is_idle());
+        assert!(engine.shared.status().image.is_some());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn screenshots_work_while_an_ai_job_is_processing() {
+        let (mut engine, _rx) = engine();
+        // Simulate an active AI image read job (e.g. Ctrl+Alt+3).
+        let cancel = Arc::new(AtomicBool::new(false));
+        engine.state = State::Busy {
+            id: 42,
+            role: Role::Image,
+            cancel: Arc::clone(&cancel),
+            session: Some(1),
+        };
+        engine.set_phase(Phase::Working {
+            role: Role::Image,
+            since: Instant::now(),
+        });
+
+        // Area screenshot (Alt+Shift+4) still opens the capture overlay without cancelling the AI job.
+        engine.handle(Command::Toggle(Role::ScreenshotArea));
+        assert!(engine.shared.status().capturing_screenshot);
+        assert!(!cancel.load(Ordering::Relaxed));
+        assert!(matches!(
+            engine.shared.status().phase,
+            Phase::Working {
+                role: Role::Image,
+                ..
+            }
+        ));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(
+            requests.as_slice(),
+            [UiRequest::StartCapture(CaptureTarget::ScreenshotArea)]
+        ));
+
+        // Finishing the screenshot publishes the notice and leaves the AI job running.
+        engine.handle(Command::ScreenshotDone(Ok(capture::ScreenshotOutcome {
+            copied: true,
+            saved: Some(PathBuf::from("/tmp/shot.png")),
+        })));
+        let status = engine.shared.status();
+        assert!(!status.capturing_screenshot);
+        assert!(matches!(
+            status.phase,
+            Phase::Working {
+                role: Role::Image,
+                ..
+            }
+        ));
+        assert_eq!(
+            status.notice.as_ref().map(|n| n.text.as_str()),
+            Some("Screenshot copied & saved")
+        );
+    }
+
+    #[test]
+    fn screenshot_history_entry_records_dimensions_and_destination() {
+        let saved = screenshot_history_entry(
+            1280,
+            720,
+            false,
+            &capture::ScreenshotOutcome {
+                copied: true,
+                saved: Some(PathBuf::from("/tmp/Screenshot-2026-12-02-140000.png")),
+            },
+            Some("1733100000-1-0.jpg".into()),
+        );
+        assert_eq!(saved.kind, history::Kind::Screenshot);
+        assert_eq!(saved.transcript, "Area · 1280 × 720");
+        assert!(saved.output.contains("Screenshot-2026-12-02-140000.png"));
+        assert_eq!(saved.image.as_deref(), Some("1733100000-1-0.jpg"));
+        assert_eq!(
+            saved.file.as_deref(),
+            Some("/tmp/Screenshot-2026-12-02-140000.png")
+        );
+
+        let clipboard_only = screenshot_history_entry(
+            1920,
+            1080,
+            true,
+            &capture::ScreenshotOutcome {
+                copied: true,
+                saved: None,
+            },
+            None,
+        );
+        assert_eq!(clipboard_only.kind, history::Kind::Screenshot);
+        assert_eq!(
+            clipboard_only.output,
+            "Full screen · 1920 × 1080 · Copied to clipboard"
+        );
+        assert!(clipboard_only.file.is_none());
+    }
+
+    #[test]
+    fn polish_conversation_tracks_revisions_manual_edits_and_instructions() {
+        let initial = polish_conversation("i am late", &[], None, None);
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].speaker, llm::Speaker::User);
+        assert!(
+            initial[0]
+                .text
+                .contains("original language without translating")
+        );
+        assert!(initial[0].text.contains("<text>\ni am late\n</text>"));
+
+        let rev1 = PolishRevision {
+            instruction: None,
+            text: "I am running late.".into(),
+        };
+        let refined = polish_conversation(
+            "i am late",
+            &[rev1],
+            Some("make it friendlier"),
+            Some("I'm running a bit late."),
+        );
+        assert_eq!(refined.len(), 3);
+        assert_eq!(refined[1].speaker, llm::Speaker::Assistant);
+        assert_eq!(refined[1].text, "I'm running a bit late.");
+        assert_eq!(refined[2].speaker, llm::Speaker::User);
+        assert_eq!(refined[2].text, "make it friendlier");
+    }
+
+    #[test]
+    fn polish_session_lifecycle_and_reopen_from_history() {
+        let (mut engine, _rx) = engine();
+        // Empty selection opens the Polish window without starting a job.
+        engine.handle(Command::PolishCaptured(None));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(requests.as_slice(), [UiRequest::ShowPolish]));
+        assert!(engine.shared.status().polish.is_none());
+
+        // Reopening a past polish entry from History loads original + polished without calling LLM.
+        engine.handle(Command::PolishOpen {
+            original: "thx for help".into(),
+            polished: "Thanks for your help!".into(),
+        });
+        let status = engine.shared.status();
+        let session = status.polish.expect("polish session opened");
+        assert_eq!(session.original, "thx for help");
+        assert_eq!(session.revisions.len(), 1);
+        assert_eq!(session.revisions[0].text, "Thanks for your help!");
+        assert!(!session.from_selection);
+
+        // Closing drops the session.
+        engine.handle(Command::PolishClosed);
+        assert!(engine.shared.status().polish.is_none());
+    }
+}
