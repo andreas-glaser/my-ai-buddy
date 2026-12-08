@@ -91,8 +91,10 @@ No release has been published yet. To release version `X.Y.Z`:
 `.github/workflows/release.yml` checks that the tag equals `v` plus the
 `Cargo.toml` version, builds the AppImages natively on x86_64 and arm64
 runners, attests their build provenance, and publishes a GitHub release with
-the AppImages and `SHA256SUMS`. Running the workflow by hand is a dry run: it
-builds and uploads the AppImages as artifacts and publishes nothing.
+the AppImages and `SHA256SUMS`. Every push to `main`, and a run started by
+hand, builds both AppImages too and keeps them as workflow artifacts for 14
+days without publishing anything, so packaging on both architectures is proven
+before a tag. Only tag a commit whose release run on `main` is green.
 
 ## Security
 

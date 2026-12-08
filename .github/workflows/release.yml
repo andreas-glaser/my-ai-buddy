@@ -1,10 +1,12 @@
 # Builds the AppImages for x86_64 and aarch64 and, for a pushed v* tag only,
-# publishes a GitHub release with checksums and build provenance. A manual run
-# is a dry run: it builds and uploads the artifacts and never publishes.
+# publishes a GitHub release with checksums and build provenance. Pushes to main
+# and manual runs build and upload the artifacts but never publish, so the
+# packaging for both architectures is proven before a release is tagged.
 name: release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -89,6 +91,7 @@ jobs:
           name: appimage-${{ matrix.arch }}
           path: dist/MyAIBuddy-*.AppImage
           if-no-files-found: error
+          retention-days: 14
 
   publish:
     # Tags only; a manual run never publishes.
