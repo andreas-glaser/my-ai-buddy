@@ -14,7 +14,7 @@ no JavaScript, no Tauri.
 | Images | Hotkey → the built-in screen selector (or macOS `screencapture`) selects an area → the picture goes to the LLM → the text, a table, or a description shows in the image window (copied by itself when it is text). Pictures also come from Ctrl+V, a dropped file, or Open. Follow-ups (Text only, Describe, Translate, a typed question, or the Ask hotkey) continue one conversation about the picture |
 | Screenshots | Hotkey (`Alt+Shift+4` area, `Alt+Shift+3` full screen) → reuses the built-in capture path → copies native-resolution pixels to the clipboard and/or saves a PNG to the configured folder, optionally opening the file or folder (selecting the new file, skipping duplicate windows, and optionally raising an already-open folder window) and offering one-click Open/Folder buttons on the status pill |
 | Read aloud | Hotkey → the selected text (else the clipboard) → split into pieces → each piece rendered by the voice model while the one before it plays. Also from the Read aloud window, the Ask and image windows, and Ask answers as they arrive |
-| Transcribe | Open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server (a file the server refuses as too long is decoded here and sent in pieces) → the transcript shows in the window and is copied |
+| Transcribe | Open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server (a file the server refuses as too long is decoded here and sent in pieces) → the transcript shows in the window and is copied; chips under it read it aloud, polish, translate, summarize, or answer questions about it with the language model |
 
 ### Transcribe
 
@@ -25,10 +25,40 @@ it arrives; an empty one shows "No speech found in this file.". The window
 shows "Uploading…" until the request body is sent (`on_uploaded` in
 `stt::transcribe_detailed`), then "Transcribing…". A new file replaces the
 old result. It runs as a `ui::task::Task` with the configured model and
-language, so the engine has no job for it. The stage text is a mutex-guarded
+the window's own language (see below), so the engine has no job for it. The stage text is a mutex-guarded
 string the worker sets and the window reads each frame, and Cancel sets an
 `AtomicBool` the worker checks (see below) and drops the result (a request in
 flight may finish in the background).
+
+**Language.** Files come in any language, so the window does not use the
+dictation language (`stt.language`). Its header has a Language dropdown
+(`transcribe.language`): "Detect automatically" (empty, no `language` field
+sent) first, then the languages of Settings' speech-language list, with no
+free-text option. A choice is saved at once through
+`Settings::set_transcribe_language` (config file plus `Command::Config`) and
+applies to the next file; a file already sent keeps the language it started
+with, and every piece of a split file uses it too. Dictation, Ask, and
+Translate keep using `stt.language`.
+
+**Follow-up actions.** Once a transcript shows, chips under it act on it, with
+the language model from the config (`llm.*`, using the speech key when the model
+shares that server) and `Timeouts::LLM`, on a `ui::task::Task`, one request at
+a time (the chips are disabled while one runs; a busy card has Cancel, which
+drops the result). Read aloud/Stop sends `Command::Read` or `Command::StopReading`.
+Polish uses the dictation style (`Config::polish_style`, empty when polish is
+off), Translate the same with a target (the configured `translate.target_language`,
+or another name from the dropdown beside it, not saved), Summarize its own
+prompt (`llm::summary_system_prompt`: bullet points in the transcript's own
+language). Ask is a conversation: `llm::transcript_question_turns` puts the
+transcript, wrapped as content, once in the first user turn, then each earlier
+question and answer, then the new question, sent with `llm::complete_turns`.
+The other actions are one-shot and do not join it. Each result is a card (title
+"Polished", "Translated to German", "Summary", or the question) with Copy and
+Read aloud; errors show in the card. A new file clears the cards and the
+conversation. With history on, each finished action adds a Transcribe entry:
+the request is the action and the file's description ("Summary of MP3 file,
+4.2 MB"; the question for Ask), the output the result, with the model. Stats
+count transcriptions only, not these follow-ups.
 
 **Files too long for the server.** The whole file is always sent first. When
 that request fails with HTTP 413 (what servers answer for audio that is too
@@ -507,13 +537,15 @@ Alt-Tab MRU ordering intact.
 - **Ask window:** a regular window near the screen center (takes focus when opened, yields when you click away), with the
   question, the selectable answer in a boxed card, a Copy button with "Copied" feedback,
   Read aloud (Stop while reading), and Escape or Close to dismiss. Errors from an Ask job appear here too.
-- **Transcribe window:** 620x520 (minimum 420x320), near the screen center, opened
+- **Transcribe window:** 620x520 (minimum 460x420), near the screen center, opened
   from the tray, or by an audio file dropped, pasted, or opened in the Image
-  window (`src/ui/transcribe.rs`). The top bar has Open… and Paste, and the
+  window (`src/ui/transcribe.rs`). The top bar has a Language dropdown, Open… and Paste, and the
   loaded file's name and size. Without a file it is a drop zone; with one it
   shows the stage (Uploading…, Transcribing…, or for a too-long file the
   splitting and "Transcribing part N of M…") with Cancel, then the transcript
-  with Copy and "Copied" feedback, or the error in red.
+  with Copy and "Copied" feedback, or the error in red. Under the transcript
+  card's text, in the same scroll area, come the follow-up result cards; the
+  chips and the question field stay pinned above Copy and Close.
 - **Polish window:** 780x560 (minimum 560x420), opened by the Polish hotkey
   (`src/ui/polish.rs`). It compares Before and After, or shows a word-level
   Changes view, offers tone chips (Shorter, Friendlier, More formal, Simpler)
@@ -570,6 +602,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "polish": { "enabled": true, "prompt": "<default polish prompt>" },
   "translate": { "target_language": "English" },
   "image": { "auto_copy": true },
+  "transcribe": { "language": "" },
   "screenshot": { "copy_to_clipboard": true, "save_to_file": true, "save_dir": "", "after_save": "nothing", "open_folder_only_if_closed": true, "bring_folder_to_front": true },
   "tts": { "same_server": true, "base_url": "http://localhost:8000/v1", "model": "", "voice": "", "speed": 1.0, "volume": 1.0, "normalize": true, "pause_ms": 300, "clean_text": true, "voices_url": "", "read_answers": false, "read_image_results": false, "read_polish_results": false },
   "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "mode": "auto", "off": [] },
@@ -606,6 +639,10 @@ Settings window and replaced only when the user saves. It holds no secrets.
   ignore this field and keep every hotkey on.
 - `image.auto_copy`: text and tables read from a picture go to the clipboard
   as they arrive. On by default.
+- `transcribe.language`: the language of audio files in the Transcribe window, an
+  ISO 639-1 code (two letters); empty (the default, and for files from before it
+  existed) detects it. Separate from `stt.language`, which only dictation, Ask,
+  and Translate use. Set from the Transcribe window's Language dropdown.
 - `tts`: Read aloud. `same_server` (on by default, also for files from
   before it existed) uses the speech-to-text URL and key, keeping `base_url`
   unused and unvalidated; `model` and `voice` are empty until chosen (Settings

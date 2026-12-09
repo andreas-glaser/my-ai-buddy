@@ -6,7 +6,7 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Transcribe: a new window (tray: "Transcribe an audio file") sends an audio file you open, paste, or drop (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB) to your speech-to-text server and shows the transcript to copy. Audio files dropped on the Image window open it too. A file too long for the server (HTTP 413) is decoded locally and transcribed in pieces of up to a minute, cut at pauses, with progress and Cancel. Finished transcriptions appear in History (when on) and in the stats.
+- Transcribe: a new window (tray: "Transcribe an audio file") sends an audio file you open, paste, or drop (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB) to your speech-to-text server and shows the transcript to copy. Audio files dropped on the Image window open it too. A file too long for the server (HTTP 413) is decoded locally and transcribed in pieces of up to a minute, cut at pauses, with progress and Cancel. Finished transcriptions appear in History (when on) and in the stats. A Language dropdown in the window (default: Detect automatically) sets the audio's language, independent of the dictation language. Under a transcript, one-click chips read it aloud, polish it (your dictation style), translate it (to your target or another language from a dropdown), summarize it as bullet points, or answer questions about it in a running conversation. Each result is a card with Copy and Read aloud, and finished actions appear in History (when on).
 
 ## [0.1.0] - 2026-12-08
 

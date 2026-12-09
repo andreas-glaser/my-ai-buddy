@@ -572,6 +572,7 @@ fn copy_field(dst: &mut Config, src: &Config, field: Field) {
         Field::SttUrl => dst.stt.base_url.clone_from(&src.stt.base_url),
         Field::SttModel => dst.stt.model.clone_from(&src.stt.model),
         Field::SttLanguage => dst.stt.language.clone_from(&src.stt.language),
+        Field::TranscribeLanguage => dst.transcribe.language.clone_from(&src.transcribe.language),
         Field::LlmUrl => dst.llm.base_url.clone_from(&src.llm.base_url),
         Field::TranslateTarget => dst
             .translate
@@ -828,10 +829,38 @@ impl Settings {
         super::transcribe::Hints {
             base_url: stt.base_url.trim().to_string(),
             model: stt.model.trim().to_string(),
-            language: stt.language.trim().to_string(),
+            language: self.config.transcribe.language.trim().to_string(),
+            llm_api: self.config.llm.api,
+            llm_base_url: self.config.llm_base_url().trim().to_string(),
+            llm_model: self.config.llm.model.trim().to_string(),
+            llm_key: if self.config.llm_shares_stt_server() {
+                Account::Stt
+            } else {
+                Account::Llm
+            },
+            polish_style: self.config.polish_style().to_string(),
+            translate_to: self.config.translate.target_language.trim().to_string(),
             history_enabled: self.config.history.enabled,
             history_max_entries: self.config.history.max_entries as usize,
         }
+    }
+
+    /// Saves the language chosen in the Transcribe window (empty detects it)
+    /// and applies it to the engine; settings edits in progress stay.
+    pub fn set_transcribe_language(&mut self, code: &str, shared: &Shared) {
+        if self.config.transcribe.language == code {
+            return;
+        }
+        let mut candidate = self.config.clone();
+        candidate.transcribe.language = code.to_string();
+        if let Err(e) = config::save(&candidate) {
+            self.feedback.failed(e.clone());
+            log::warn!("saving the transcribe language failed: {e}");
+            return;
+        }
+        self.config = candidate.clone();
+        self.draft.transcribe.language = code.to_string();
+        shared.send(Command::Config(Box::new(candidate)));
     }
 
     /// What the Polish window shows from the applied settings.

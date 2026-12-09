@@ -14,17 +14,19 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin, RichText, Ui};
 
+use super::languages::{self, LANGUAGES};
 use super::task::Task;
 use super::theme::{self, ERROR, OK};
 use super::widgets;
 use crate::audio_file::{self, AudioFile};
-use crate::engine::Shared;
+use crate::config::LlmApi;
+use crate::engine::{Command, Shared};
 use crate::http::Timeouts;
 use crate::secrets::{self, Account};
-use crate::{history, output, pick, stats, stt};
+use crate::{history, llm, output, pick, stats, stt};
 
 pub const SIZE: [f32; 2] = [620.0, 520.0];
-pub const MIN_SIZE: [f32; 2] = [420.0, 320.0];
+pub const MIN_SIZE: [f32; 2] = [460.0, 420.0];
 const COPIED_SHOWN: Duration = Duration::from_millis(1500);
 
 /// What the window needs from the applied settings.
@@ -32,8 +34,19 @@ const COPIED_SHOWN: Duration = Duration::from_millis(1500);
 pub struct Hints {
     pub base_url: String,
     pub model: String,
-    /// Empty lets the server detect the language.
+    /// The language of the audio files (`transcribe.language`); empty lets
+    /// the server detect it. Not the dictation language.
     pub language: String,
+    /// The language model for the follow-up actions.
+    pub llm_api: LlmApi,
+    pub llm_base_url: String,
+    pub llm_model: String,
+    /// Whose key it uses: the speech server's when the model shares it.
+    pub llm_key: Account,
+    /// The dictation polish style (empty when polish is off).
+    pub polish_style: String,
+    /// The configured translate target, the dropdown's starting choice.
+    pub translate_to: String,
     pub history_enabled: bool,
     pub history_max_entries: usize,
 }
@@ -80,6 +93,23 @@ pub struct TranscribeState {
     error: Option<String>,
     copied_at: Option<Instant>,
     copy_error: Option<String>,
+    /// A language picked in the dropdown, for the app to save.
+    language_choice: Option<String>,
+    /// The file's description ("MP3 file, 4.2 MB") for history entries.
+    description: String,
+    /// Results of the follow-up actions, oldest first.
+    cards: Vec<Card>,
+    /// Answered questions of the Ask conversation.
+    conversation: Vec<(String, String)>,
+    /// The follow-up request in flight, with the action it runs.
+    follow_up: Task<FollowUpDone>,
+    follow_up_action: Option<Action>,
+    /// The question being typed.
+    question: String,
+    /// The Translate target picked here; the configured one until then.
+    target: Option<String>,
+    /// The results list should scroll to its end on the next frame.
+    scroll_to_end: bool,
 }
 
 impl TranscribeState {
@@ -97,6 +127,12 @@ impl TranscribeState {
     pub fn closed(&mut self) {
         self.abandon();
         *self = Self::default();
+    }
+
+    /// The language picked since the last call, to be saved by the caller. It
+    /// applies to the next file; a file already sent keeps the one it started with.
+    pub fn take_language_choice(&mut self) -> Option<String> {
+        self.language_choice.take()
     }
 
     fn busy(&self) -> bool {
@@ -129,6 +165,54 @@ impl TranscribeState {
         self.error = None;
         self.copied_at = None;
         self.copy_error = None;
+        self.cancel_follow_up();
+        self.cards.clear();
+        self.conversation.clear();
+        self.question.clear();
+    }
+
+    /// Drops the follow-up request in flight; its result is discarded.
+    fn cancel_follow_up(&mut self) {
+        self.follow_up = Task::idle();
+        self.follow_up_action = None;
+    }
+
+    /// Starts a follow-up action on the shown transcript, unless one is running.
+    fn start_follow_up(&mut self, ctx: &egui::Context, hints: &Hints, action: Action) {
+        let Some(transcript) = self.result.clone().filter(|t| !t.is_empty()) else {
+            return;
+        };
+        if self.follow_up.running() {
+            return;
+        }
+        if matches!(action, Action::Ask(_)) {
+            self.question.clear();
+        }
+        let earlier = self.conversation.clone();
+        let hints = hints.clone();
+        self.follow_up_action = Some(action.clone());
+        self.scroll_to_end = true;
+        self.follow_up.spawn(ctx, move || {
+            run_action(&hints, &action, &transcript, &earlier)
+        });
+    }
+
+    fn finish_follow_up(&mut self, done: FollowUpDone, hints: &Hints, shared: &Shared) {
+        let Some(action) = self.follow_up_action.take() else {
+            return;
+        };
+        if let Ok(text) = &done.result {
+            if let Action::Ask(question) = &action {
+                self.conversation.push((question.clone(), text.clone()));
+            }
+            record_follow_up(hints, &action, &self.description, text, &done, shared);
+        }
+        self.cards.push(Card {
+            title: action.title(),
+            outcome: done.result,
+            copied_at: None,
+        });
+        self.scroll_to_end = true;
     }
 
     fn begin(&mut self, ctx: &egui::Context, hints: &Hints, loaded: Loaded) {
@@ -189,6 +273,7 @@ impl TranscribeState {
                     self.copy(text);
                     if let Some(run) = &run {
                         record(hints, &run.description, text, &done, shared);
+                        self.description.clone_from(&run.description);
                     }
                 }
                 self.result = Some(text.clone());
@@ -238,6 +323,12 @@ impl TranscribeState {
         }) {
             self.finish(done, hints, shared);
         }
+        if let Some(done) = self.follow_up.poll_or(|| FollowUpDone {
+            result: Err("The request stopped unexpectedly".into()),
+            elapsed_ms: 0,
+        }) {
+            self.finish_follow_up(done, hints, shared);
+        }
     }
 
     /// Pasted file references and dropped files.
@@ -260,6 +351,174 @@ impl TranscribeState {
             self.load_path(ctx, path);
         }
     }
+}
+
+/// What a follow-up button does with the transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Action {
+    Polish,
+    Translate(String),
+    Summarize,
+    Ask(String),
+}
+
+impl Action {
+    /// The result card's title.
+    fn title(&self) -> String {
+        match self {
+            Self::Polish => "Polished".into(),
+            Self::Translate(language) => format!("Translated to {language}"),
+            Self::Summarize => "Summary".into(),
+            Self::Ask(question) => question.clone(),
+        }
+    }
+
+    /// What History keeps as the request: the action and the file's
+    /// description (never its name), or the question.
+    fn history_request(&self, description: &str) -> String {
+        match self {
+            Self::Polish => format!("Polish of {description}"),
+            Self::Translate(language) => format!("Translation to {language} of {description}"),
+            Self::Summarize => format!("Summary of {description}"),
+            Self::Ask(question) => question.clone(),
+        }
+    }
+}
+
+/// A finished follow-up request.
+struct FollowUpDone {
+    result: Result<String, String>,
+    elapsed_ms: u64,
+}
+
+/// One result under the transcript.
+struct Card {
+    title: String,
+    outcome: Result<String, String>,
+    copied_at: Option<Instant>,
+}
+
+/// Runs one action on a worker thread. Polish, Translate, and Summarize are
+/// single requests; Ask continues the conversation of `earlier` answers.
+fn run_action(
+    hints: &Hints,
+    action: &Action,
+    transcript: &str,
+    earlier: &[(String, String)],
+) -> FollowUpDone {
+    let started = Instant::now();
+    let key = secrets::get(hints.llm_key).ok().flatten();
+    let server = llm::Server {
+        api: hints.llm_api,
+        base_url: &hints.llm_base_url,
+        model: &hints.llm_model,
+        api_key: key.as_deref(),
+    };
+    let timeouts = Timeouts::LLM;
+    let completion = match action {
+        Action::Polish => llm::complete(
+            &server,
+            &llm::polish_system_prompt(&hints.polish_style, None),
+            &llm::polish_user_message(transcript, None),
+            timeouts,
+        ),
+        Action::Translate(language) => llm::complete(
+            &server,
+            &llm::polish_system_prompt(&hints.polish_style, Some(language)),
+            &llm::polish_user_message(transcript, Some(language)),
+            timeouts,
+        ),
+        Action::Summarize => llm::complete(
+            &server,
+            llm::summary_system_prompt(),
+            &llm::summary_user_message(transcript),
+            timeouts,
+        ),
+        Action::Ask(question) => llm::complete_turns(
+            &server,
+            llm::transcript_ask_system_prompt(),
+            &llm::transcript_question_turns(transcript, earlier, question),
+            timeouts,
+        ),
+    };
+    FollowUpDone {
+        result: completion.map(|c| c.text),
+        elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    }
+}
+
+/// Keeps a finished follow-up in History when it is on.
+fn record_follow_up(
+    hints: &Hints,
+    action: &Action,
+    description: &str,
+    text: &str,
+    done: &FollowUpDone,
+    shared: &Shared,
+) {
+    if !hints.history_enabled {
+        return;
+    }
+    let entry = history::Entry::now(
+        history::Kind::Transcribe,
+        action.history_request(description),
+        text.to_string(),
+    )
+    .with_models("", Some(&hints.llm_model))
+    .with_timings(history::Timings {
+        audio_ms: 0,
+        transcribe_ms: 0,
+        llm_ms: Some(done.elapsed_ms),
+        total_ms: done.elapsed_ms,
+    });
+    if history::Store::open()
+        .and_then(|store| store.append(&entry, hints.history_max_entries))
+        .is_err()
+    {
+        log::warn!("history write failed");
+    }
+    shared.bump_data_rev();
+}
+
+/// The Translate dropdown's choices: every language name, plus the current
+/// target when it is not one of them (a hand-edited config).
+fn target_options(current: &str) -> Vec<(String, String)> {
+    let mut options: Vec<(String, String)> = LANGUAGES
+        .iter()
+        .map(|(_, name)| ((*name).to_string(), (*name).to_string()))
+        .collect();
+    if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
+        options.push((current.to_string(), current.to_string()));
+    }
+    options
+}
+
+/// The option for a configured target: the list's own spelling when it has one.
+fn target_current(target: &str) -> String {
+    languages::canonical_name(target).map_or_else(|| target.to_string(), str::to_string)
+}
+
+const DETECT: &str = "Detect automatically";
+
+/// The dropdown's choices: "Detect automatically" (empty code) first, then the
+/// known languages by code. A code the list lacks (a hand-edited config) is
+/// kept as its own choice so the dropdown never shows blank.
+fn language_options(current: &str) -> Vec<(String, String)> {
+    let mut options = vec![(String::new(), DETECT.to_string())];
+    options.extend(
+        LANGUAGES
+            .iter()
+            .map(|(code, name)| ((*code).to_string(), (*name).to_string())),
+    );
+    if !current.is_empty() && !options.iter().any(|(code, _)| code == current) {
+        options.push((current.to_string(), current.to_string()));
+    }
+    options
+}
+
+/// The option that stands for a configured code: the list's own spelling.
+fn language_current(code: &str) -> String {
+    languages::canonical_code(code).map_or_else(|| code.to_string(), str::to_string)
 }
 
 const UPLOADING: &str = "Uploading\u{2026}";
@@ -340,6 +599,8 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
     let dark = theme::is_dark(ui);
     let loading = state.picking.running() || state.loading.running();
     let running = state.running.running();
+    let reading = shared.status().reading.is_some();
+    let mut chosen = None;
 
     egui::Panel::top("transcribe-source")
         .show_separator_line(false)
@@ -370,6 +631,18 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
                             read(&path)
                         });
                     }
+                    let mut language = language_current(&hints.language);
+                    let options = language_options(&language);
+                    if widgets::choice_width(
+                        ui,
+                        "transcribe-language",
+                        &mut language,
+                        &options,
+                        150.0,
+                    ) {
+                        state.language_choice = Some(language);
+                    }
+                    ui.label(RichText::new("Language").color(theme::muted(ui)));
                     if let Some((name, size)) = &state.file {
                         ui.add(
                             egui::Label::new(
@@ -432,6 +705,24 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
             });
         });
 
+    let has_transcript =
+        !running && !loading && state.result.as_ref().is_some_and(|t| !t.is_empty());
+    if has_transcript {
+        egui::Panel::bottom("transcribe-follow-up")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(18, 6)),
+            )
+            .show(ui, |ui| {
+                chosen = follow_up_bar(ui, state, hints, reading, shared);
+            });
+    }
+    if let Some(action) = chosen {
+        state.start_follow_up(&ctx, hints, action);
+    }
+
     egui::CentralPanel::default()
         .frame(
             egui::Frame::new()
@@ -447,8 +738,8 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
                     |run| run.stage.lock().unwrap_or_else(|p| p.into_inner()).clone(),
                 );
                 widgets::busy_label(ui, &stage);
-            } else if let Some(text) = &state.result {
-                transcript_card(ui, text, dark);
+            } else if let Some(text) = state.result.clone() {
+                results_view(ui, state, &text, dark, reading, shared);
             } else if !state.busy() {
                 drop_zone(ui, &ctx, dark);
             }
@@ -456,8 +747,113 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
     close
 }
 
-fn transcript_card(ui: &mut Ui, text: &str, dark: bool) {
+/// The follow-up chips, the Translate target, and the question field. Returns
+/// the action the user picked.
+fn follow_up_bar(
+    ui: &mut Ui,
+    state: &mut TranscribeState,
+    hints: &Hints,
+    reading: bool,
+    shared: &Shared,
+) -> Option<Action> {
+    let busy = state.follow_up.running();
+    let transcript = state.result.clone().unwrap_or_default();
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        let read = if reading { "Stop" } else { "Read aloud" };
+        if widgets::chip_button(ui, read)
+            .on_hover_text("Read the transcript aloud")
+            .clicked()
+        {
+            shared.send(if reading {
+                Command::StopReading
+            } else {
+                Command::Read(transcript.clone())
+            });
+        }
+        let chips = [(
+            Action::Polish,
+            "Polish".to_string(),
+            "Clean it up in your dictation style",
+        )];
+        for (chip, label, help) in chips {
+            if chip_when_idle(ui, busy, &label, help) {
+                action = Some(chip);
+            }
+        }
+        let mut target = target_current(state.target.as_deref().unwrap_or(&hints.translate_to));
+        let label = format!("Translate to {target}");
+        if chip_when_idle(ui, busy, &label, "Polish and translate it") {
+            action = Some(Action::Translate(target.clone()));
+        }
+        let options = target_options(&target);
+        if widgets::choice_width(ui, "transcribe-target", &mut target, &options, 110.0) {
+            state.target = Some(target);
+        }
+        if chip_when_idle(
+            ui,
+            busy,
+            "Summarize",
+            "Short bullet points, in its own language",
+        ) {
+            action = Some(Action::Summarize);
+        }
+    });
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let ask_width = 64.0;
+        let field = ui
+            .add_enabled_ui(!busy, |ui| {
+                ui.add_sized(
+                    [
+                        ui.available_width() - ask_width - 8.0,
+                        theme::CONTROL_HEIGHT,
+                    ],
+                    egui::TextEdit::singleline(&mut state.question)
+                        .hint_text("Ask about this transcript\u{2026}")
+                        .margin(Margin::symmetric(8, 5)),
+                )
+            })
+            .inner;
+        let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let ready = !busy && !state.question.trim().is_empty();
+        let clicked = ui
+            .add_enabled_ui(ready, |ui| {
+                widgets::primary_button_sized(
+                    ui,
+                    "Ask",
+                    egui::vec2(ask_width, theme::CONTROL_HEIGHT),
+                )
+            })
+            .inner
+            .clicked();
+        if ready && (submitted || clicked) {
+            action = Some(Action::Ask(state.question.trim().to_string()));
+            field.request_focus();
+        }
+    });
+    action
+}
+
+fn chip_when_idle(ui: &mut Ui, busy: bool, label: &str, help: &str) -> bool {
+    ui.add_enabled_ui(!busy, |ui| widgets::chip_button(ui, label))
+        .inner
+        .on_hover_text(help)
+        .clicked()
+}
+
+/// The transcript, then the result cards, in one scrolling card.
+fn results_view(
+    ui: &mut Ui,
+    state: &mut TranscribeState,
+    text: &str,
+    dark: bool,
+    reading: bool,
+    shared: &Shared,
+) {
     let card_size = ui.available_size();
+    let mut cancel = false;
     widgets::card_shell(ui, card_size, dark, |ui| {
         widgets::scroll_pane(ui, Margin::symmetric(14, 10), None, |ui| {
             if text.is_empty() {
@@ -469,8 +865,78 @@ fn transcript_card(ui: &mut Ui, text: &str, dark: bool) {
                         .selectable(true),
                 );
             }
+            for card in &mut state.cards {
+                ui.add_space(10.0);
+                result_card(ui, card, dark, reading, shared);
+            }
+            if let (Some(action), true) = (&state.follow_up_action, state.follow_up.running()) {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    widgets::busy_label(ui, &format!("{}\u{2026}", action.title()));
+                    cancel = ui.button("Cancel").clicked();
+                });
+            }
+            if std::mem::take(&mut state.scroll_to_end) {
+                ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+            }
         });
     });
+    if cancel {
+        // The request may finish in the background; its result is dropped.
+        state.cancel_follow_up();
+    }
+}
+
+fn result_card(ui: &mut Ui, card: &mut Card, dark: bool, reading: bool, shared: &Shared) {
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(1.0, theme::card_border(dark)))
+        .corner_radius(theme::RADIUS)
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(&card.title)
+                    .small()
+                    .strong()
+                    .color(theme::muted(ui)),
+            );
+            match &card.outcome {
+                Ok(text) => {
+                    ui.add(
+                        egui::Label::new(RichText::new(text).size(15.0))
+                            .wrap()
+                            .selectable(true),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if widgets::primary_button(ui, "Copy").clicked()
+                            && output::copy_text(text).is_ok()
+                        {
+                            card.copied_at = Some(Instant::now());
+                        }
+                        let read = if reading { "Stop" } else { "Read aloud" };
+                        if ui.button(read).clicked() {
+                            shared.send(if reading {
+                                Command::StopReading
+                            } else {
+                                Command::Read(text.clone())
+                            });
+                        }
+                        if let Some(at) = card.copied_at {
+                            if at.elapsed() < COPIED_SHOWN {
+                                ui.colored_label(OK, "Copied");
+                                ui.ctx().request_repaint_after(COPIED_SHOWN);
+                            } else {
+                                card.copied_at = None;
+                            }
+                        }
+                    });
+                }
+                Err(e) => {
+                    ui.add(egui::Label::new(RichText::new(e).color(ERROR)).wrap());
+                }
+            }
+        });
 }
 
 fn drop_zone(ui: &mut Ui, ctx: &egui::Context, dark: bool) {
@@ -497,4 +963,76 @@ fn drop_zone(ui: &mut Ui, ctx: &egui::Context, dark: bool) {
                 );
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_start_with_detect_and_list_every_language() {
+        let options = language_options("");
+        assert_eq!(options[0], (String::new(), "Detect automatically".into()));
+        assert_eq!(options.len(), LANGUAGES.len() + 1);
+        assert!(options.contains(&("de".into(), "German".into())));
+    }
+
+    #[test]
+    fn unknown_code_is_kept_as_a_choice_and_known_codes_are_not_doubled() {
+        let options = language_options("xx");
+        assert_eq!(options.last(), Some(&("xx".into(), "xx".into())));
+        assert_eq!(language_options("de").len(), LANGUAGES.len() + 1);
+    }
+
+    #[test]
+    fn card_titles_name_the_action() {
+        assert_eq!(Action::Polish.title(), "Polished");
+        assert_eq!(
+            Action::Translate("German".into()).title(),
+            "Translated to German"
+        );
+        assert_eq!(Action::Summarize.title(), "Summary");
+        assert_eq!(Action::Ask("Who spoke?".into()).title(), "Who spoke?");
+    }
+
+    #[test]
+    fn history_requests_keep_the_description_never_a_file_name() {
+        let d = "MP3 file, 4.2 MB";
+        assert_eq!(
+            Action::Summarize.history_request(d),
+            "Summary of MP3 file, 4.2 MB"
+        );
+        assert_eq!(
+            Action::Polish.history_request(d),
+            "Polish of MP3 file, 4.2 MB"
+        );
+        assert_eq!(
+            Action::Translate("German".into()).history_request(d),
+            "Translation to German of MP3 file, 4.2 MB"
+        );
+        assert_eq!(
+            Action::Ask("Who spoke?".into()).history_request(d),
+            "Who spoke?"
+        );
+    }
+
+    #[test]
+    fn target_options_list_language_names_and_keep_an_unlisted_target() {
+        let options = target_options("German");
+        assert_eq!(options.len(), LANGUAGES.len());
+        assert!(options.contains(&("German".into(), "German".into())));
+        assert_eq!(
+            target_options("Klingon").last(),
+            Some(&("Klingon".into(), "Klingon".into()))
+        );
+        assert_eq!(target_current("german"), "German");
+        assert_eq!(target_current("Klingon"), "Klingon");
+    }
+
+    #[test]
+    fn current_code_maps_to_the_listed_spelling() {
+        assert_eq!(language_current("DE"), "de");
+        assert_eq!(language_current(""), "");
+        assert_eq!(language_current("xx"), "xx");
+    }
 }

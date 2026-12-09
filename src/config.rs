@@ -23,6 +23,7 @@ pub struct Config {
     pub polish: PolishConfig,
     pub translate: TranslateConfig,
     pub image: ImageConfig,
+    pub transcribe: TranscribeConfig,
     pub screenshot: ScreenshotConfig,
     pub tts: TtsConfig,
     pub hotkeys: HotkeyConfig,
@@ -263,6 +264,15 @@ impl Default for ImageConfig {
     }
 }
 
+/// Transcribing audio files.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TranscribeConfig {
+    /// ISO 639-1 code of the files' language; empty lets the server detect it.
+    /// Separate from `stt.language`, which is the language you dictate in.
+    pub language: String,
+}
+
 /// What to do automatically once a general screenshot has been saved to disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -372,6 +382,7 @@ impl Default for Config {
             polish: PolishConfig::default(),
             translate: TranslateConfig::default(),
             image: ImageConfig::default(),
+            transcribe: TranscribeConfig::default(),
             screenshot: ScreenshotConfig::default(),
             tts: TtsConfig::default(),
             hotkeys: HotkeyConfig::default(),
@@ -469,6 +480,7 @@ impl Config {
             &mut self.stt.base_url,
             &mut self.stt.model,
             &mut self.stt.language,
+            &mut self.transcribe.language,
             &mut self.llm.base_url,
             &mut self.llm.model,
             &mut self.translate.target_language,
@@ -496,6 +508,15 @@ impl Config {
     /// Whether the language model runs on the speech-to-text server, with its key.
     pub fn llm_shares_stt_server(&self) -> bool {
         self.llm.same_server && self.llm.api == LlmApi::Openai
+    }
+
+    /// The user's polish style for dictation and transcripts; empty when polish is off.
+    pub fn polish_style(&self) -> &str {
+        if self.polish.enabled {
+            &self.polish.prompt
+        } else {
+            ""
+        }
     }
 
     /// The language model's base URL, following `llm.same_server`.
@@ -533,6 +554,15 @@ impl Config {
             add(
                 Field::SttLanguage,
                 "Use a two-letter code such as en, or leave empty".into(),
+            );
+        }
+        let language = &self.transcribe.language;
+        if !language.is_empty()
+            && !(language.len() == 2 && language.chars().all(|c| c.is_ascii_alphabetic()))
+        {
+            add(
+                Field::TranscribeLanguage,
+                "Use a two-letter code such as de, or leave empty".into(),
             );
         }
         if !self.llm_shares_stt_server()
@@ -613,6 +643,9 @@ impl Config {
                 Field::SttUrl => self.stt.base_url = defaults.stt.base_url.clone(),
                 Field::SttModel => self.stt.model = defaults.stt.model.clone(),
                 Field::SttLanguage => self.stt.language = defaults.stt.language.clone(),
+                Field::TranscribeLanguage => {
+                    self.transcribe.language = defaults.transcribe.language.clone();
+                }
                 Field::LlmUrl => self.llm.base_url = defaults.llm.base_url.clone(),
                 Field::TranslateTarget => {
                     self.translate.target_language = defaults.translate.target_language.clone();
@@ -668,6 +701,7 @@ impl Field {
             Field::SttUrl => "Speech model URL",
             Field::SttModel => "Speech model",
             Field::SttLanguage => "Speech model language",
+            Field::TranscribeLanguage => "Transcribe language",
             Field::LlmUrl => "Language model URL",
             Field::TranslateTarget => "Translate target language",
             Field::MaxSeconds => "Maximum recording length",
@@ -710,6 +744,7 @@ pub enum Field {
     SttUrl,
     SttModel,
     SttLanguage,
+    TranscribeLanguage,
     LlmUrl,
     TranslateTarget,
     MaxSeconds,
@@ -1038,6 +1073,28 @@ mod tests {
         assert_eq!(c.stt.base_url, SttConfig::default().base_url);
         assert_eq!(c.hotkeys.mode, HotkeyMode::Hold);
         assert_eq!(c.hotkeys.dictation, "Ctrl+/");
+    }
+
+    #[test]
+    fn config_without_a_transcribe_section_detects_the_language() {
+        let c = parse(r#"{"stt": {"language": "en"}}"#).unwrap();
+        assert_eq!(c.transcribe.language, "");
+        assert_eq!(c.stt.language, "en");
+        assert!(c.validate().is_empty());
+    }
+
+    #[test]
+    fn transcribe_language_round_trips_and_is_validated() {
+        let mut c = Config::default();
+        c.transcribe.language = "de".into();
+        let text = serde_json::to_string(&c).unwrap();
+        assert_eq!(parse(&text).unwrap().transcribe.language, "de");
+        c.transcribe.language = "german".into();
+        assert!(
+            c.validate()
+                .iter()
+                .any(|p| p.field == Field::TranscribeLanguage)
+        );
     }
 
     #[test]
