@@ -69,7 +69,8 @@ binary with no account, no cloud service of its own, and no telemetry.
 | Read screen and images | Hotkeys capture a screen area (`Ctrl+Alt+4`) or the full screen (`Ctrl+Alt+3`) with the built-in capture, or you paste, drop, or open a picture; the language model returns its text, a table, or a description, and answers typed or spoken questions about it. Needs a model that reads images |
 | Screenshots | Area (`Alt+Shift+4`) and full-screen (`Alt+Shift+3`) screenshots without AI: copy to the clipboard and/or save as PNG (by default to `~/Pictures/Screenshots`), optionally opening the file or folder |
 | Read aloud | A hotkey (`Ctrl+Alt+R`) reads the selected text aloud (or the clipboard), a window reads pasted text and saves it as WAV, and Ask answers, image results, and polished text can be read too, through a text-to-speech model with preset or cloned voices |
-| History | Optional, off by default: a local, searchable list of dictations, translations, questions and answers, polished text, image results, and screenshots (with previews), stored only on the device |
+| Transcribe | The Transcribe window (tray) sends an audio file you open, paste, or drop to the speech-to-text server and shows the transcript to copy; the server reads the format, nothing is decoded locally |
+| History | Optional, off by default: a local, searchable list of dictations, translations, questions and answers, polished text, image results, transcribed files, and screenshots (with previews), stored only on the device |
 | Stats | Running totals, never text: words written, time saved, time talked, jobs per feature, tokens, top languages and models; stored only on the device, with Reset |
 | Hotkeys | Global and configurable, and each can be switched off; recording hotkeys work as toggle, hold, or auto (tap toggles, hold talks); any key, including a laptop's Copilot key |
 | Tray and autostart | Runs in the tray, starts at login (on by default), closes to the tray |

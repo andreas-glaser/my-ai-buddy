@@ -88,7 +88,7 @@ impl StatsView {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "Nothing counted yet. Dictate, polish text, ask a question, read an image, take a screenshot, or read text aloud and come back.",
+                        "Nothing counted yet. Dictate, polish text, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
                     )
                     .color(theme::muted(ui)),
                 )
@@ -283,11 +283,11 @@ fn hero_tiles(s: &Stats, now: u64) -> [Tile; 4] {
     let days = elapsed_days(now, s.since);
     let jobs_detail = if days >= 1 {
         format!(
-            "{} \u{b7} {features} of 7 features",
+            "{} \u{b7} {features} of 8 features",
             daily_rate(s.jobs(), days)
         )
     } else {
-        format!("{features} of 7 features used")
+        format!("{features} of 8 features used")
     };
     [
         Tile {
@@ -321,7 +321,7 @@ fn join_parts(parts: &[String], fallback: &str) -> String {
     }
 }
 
-fn feature_rows(s: &Stats) -> [FeatureRow; 7] {
+fn feature_rows(s: &Stats) -> [FeatureRow; 8] {
     let dictation_detail = if s.dictations == 0 {
         "Not used yet".into()
     } else {
@@ -420,6 +420,16 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 7] {
         join_parts(&parts, "Text to speech")
     };
 
+    let transcribe_detail = if s.transcriptions == 0 {
+        "Not used yet".into()
+    } else {
+        let mut parts = Vec::new();
+        if s.transcription_words > 0 {
+            parts.push(format!("{} words", compact(s.transcription_words)));
+        }
+        join_parts(&parts, "Audio files")
+    };
+
     [
         FeatureRow {
             label: "Dictation",
@@ -462,6 +472,12 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 7] {
             tint: Tint::Blue,
             count: read_total,
             detail: read_detail,
+        },
+        FeatureRow {
+            label: "Transcribe",
+            tint: Tint::Teal,
+            count: s.transcriptions,
+            detail: transcribe_detail,
         },
     ]
 }
@@ -730,7 +746,7 @@ fn tiles(ui: &mut Ui, tiles: &[Tile]) {
 
 /// Static proportional bar + one row per feature, so every capability is shown
 /// without truncation.
-fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow; 7], total: u64) {
+fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow; 8], total: u64) {
     let dark = theme::is_dark(ui);
     let muted_dot = theme::muted(ui).gamma_multiply(0.45);
     widgets::group(ui, Some("By feature"), |rows| {
@@ -905,7 +921,8 @@ mod tests {
                 "Polish",
                 "Images",
                 "Screenshots",
-                "Read aloud"
+                "Read aloud",
+                "Transcribe"
             ]
         );
         assert_eq!(rows[0].detail, "Not used yet");
@@ -989,7 +1006,7 @@ mod tests {
         let tiles = hero_tiles(&stats, 1_000 + 10 * 86_400);
         assert_eq!(tiles[1].detail, "4.0\u{d7} typing speed (40 wpm)");
         assert_eq!(tiles[3].value, "150");
-        assert_eq!(tiles[3].detail, "15/day \u{b7} 5 of 7 features");
+        assert_eq!(tiles[3].detail, "15/day \u{b7} 5 of 8 features");
     }
 
     #[test]

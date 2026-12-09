@@ -21,6 +21,7 @@ const ID_POLISH: &str = "polish";
 const ID_CAPTURE: &str = "capture";
 const ID_CAPTURE_FULL: &str = "capture-full";
 const ID_IMAGE: &str = "image";
+const ID_TRANSCRIBE: &str = "transcribe";
 const ID_SHOT_AREA: &str = "screenshot-area";
 const ID_SHOT_FULL: &str = "screenshot-full";
 const ID_READ: &str = "read";
@@ -70,6 +71,7 @@ fn menu() -> Result<Menu, String> {
     let capture = item(ID_CAPTURE, "Read a screen area");
     let capture_full = item(ID_CAPTURE_FULL, "Read full screen");
     let image = item(ID_IMAGE, "Image window");
+    let transcribe = item(ID_TRANSCRIBE, "Transcribe an audio file");
     let shot_area = item(ID_SHOT_AREA, "Screenshot area");
     let shot_full = item(ID_SHOT_FULL, "Full screen screenshot");
     let read = item(ID_READ, "Read aloud (start or stop)");
@@ -91,6 +93,7 @@ fn menu() -> Result<Menu, String> {
         &capture,
         &capture_full,
         &image,
+        &transcribe,
         &shot_area,
         &shot_full,
         &sep_read,
@@ -116,6 +119,7 @@ fn handle_menu(shared: &Shared, id: &str) {
         ID_CAPTURE => shared.send(Command::Toggle(Role::Image)),
         ID_CAPTURE_FULL => shared.send(Command::Toggle(Role::ImageFull)),
         ID_IMAGE => shared.request_ui(UiRequest::ShowImage),
+        ID_TRANSCRIBE => shared.request_ui(UiRequest::ShowTranscribe(None)),
         ID_SHOT_AREA => shared.send(Command::Toggle(Role::ScreenshotArea)),
         ID_SHOT_FULL => shared.send(Command::Toggle(Role::ScreenshotFull)),
         ID_READ => shared.send(Command::Toggle(Role::ReadAloud)),

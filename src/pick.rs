@@ -27,18 +27,21 @@ impl Purpose {
     fn title(self) -> &'static str {
         match self {
             Purpose::OpenImage => "Open an image",
-            Purpose::OpenAudio => "Open a voice recording",
+            Purpose::OpenAudio => "Open an audio file",
             Purpose::SaveAudio => "Save the audio",
             Purpose::ChooseFolder => "Choose screenshot folder",
         }
     }
 
     /// The patterns offered: for images, the formats `picture` reads; for
-    /// recordings, what voice servers commonly accept.
+    /// audio files, the formats `audio_file` accepts.
     fn patterns(self) -> (&'static str, &'static str) {
         match self {
             Purpose::OpenImage => ("Images", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
-            Purpose::OpenAudio => ("Audio", "*.wav *.mp3 *.m4a *.ogg *.opus *.flac *.webm"),
+            Purpose::OpenAudio => (
+                "Audio",
+                "*.wav *.mp3 *.mpga *.mpeg *.m4a *.mp4 *.aac *.ogg *.oga *.opus *.flac *.webm",
+            ),
             Purpose::SaveAudio => ("WAV audio", "*.wav"),
             Purpose::ChooseFolder => ("", ""),
         }
@@ -236,6 +239,14 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(args.iter().any(|a| a.contains("*.m4a")));
+        assert!(args.iter().any(|a| a == "--title=Open an audio file"));
+        let filter = args
+            .iter()
+            .find(|a| a.starts_with("--file-filter="))
+            .unwrap();
+        for ext in "wav mp3 mpga mpeg m4a mp4 aac ogg oga opus flac webm".split(' ') {
+            assert!(filter.contains(&format!("*.{ext}")), "{ext}");
+        }
         assert!(!args.iter().any(|a| a == "--save"));
     }
 

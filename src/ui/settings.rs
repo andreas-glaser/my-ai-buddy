@@ -822,6 +822,18 @@ impl Settings {
         }
     }
 
+    /// What the Transcribe window needs from the applied settings.
+    pub fn transcribe_hints(&self) -> super::transcribe::Hints {
+        let stt = &self.config.stt;
+        super::transcribe::Hints {
+            base_url: stt.base_url.trim().to_string(),
+            model: stt.model.trim().to_string(),
+            language: stt.language.trim().to_string(),
+            history_enabled: self.config.history.enabled,
+            history_max_entries: self.config.history.max_entries as usize,
+        }
+    }
+
     /// What the Polish window shows from the applied settings.
     pub fn polish_hints(&self) -> super::polish::Hints {
         let hotkeys = &self.config.hotkeys;

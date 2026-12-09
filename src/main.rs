@@ -11,6 +11,7 @@ macro_rules! display_name {
 }
 
 mod audio;
+mod audio_file;
 mod autostart;
 mod capture;
 mod config;

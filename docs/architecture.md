@@ -14,6 +14,38 @@ no JavaScript, no Tauri.
 | Images | Hotkey → the built-in screen selector (or macOS `screencapture`) selects an area → the picture goes to the LLM → the text, a table, or a description shows in the image window (copied by itself when it is text). Pictures also come from Ctrl+V, a dropped file, or Open. Follow-ups (Text only, Describe, Translate, a typed question, or the Ask hotkey) continue one conversation about the picture |
 | Screenshots | Hotkey (`Alt+Shift+4` area, `Alt+Shift+3` full screen) → reuses the built-in capture path → copies native-resolution pixels to the clipboard and/or saves a PNG to the configured folder, optionally opening the file or folder (selecting the new file, skipping duplicate windows, and optionally raising an already-open folder window) and offering one-click Open/Folder buttons on the status pill |
 | Read aloud | Hotkey → the selected text (else the clipboard) → split into pieces → each piece rendered by the voice model while the one before it plays. Also from the Read aloud window, the Ask and image windows, and Ask answers as they arrive |
+| Transcribe | Open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server → the transcript shows in the window and is copied |
+
+### Transcribe
+
+The Transcribe window (`src/ui/transcribe.rs`, 620x520) sends one audio file
+to the speech model's `/audio/transcriptions` endpoint and shows the transcript
+in a selectable, scrollable card with Copy. The transcript is also copied when
+it arrives; an empty one shows "No speech found in this file.". The window
+shows "Uploading…" until the request body is sent (`on_uploaded` in
+`stt::transcribe_file_with_progress`), then "Transcribing…"; Cancel abandons
+the request (its thread may finish in the background and its result is
+dropped). A new file replaces the old result. It runs as a `ui::task::Task`
+with the configured model and language, so the engine has no job for it.
+
+`src/audio_file.rs` is the single table of accepted audio: `wav`; `mp3`,
+`mpga`, `mpeg`; `m4a`, `mp4`, `aac`; `ogg`, `oga`, `opus`; `flac`; `webm`
+(any case), each with its content type. Anything else is refused. Nothing is
+decoded: the server reads the format. The file is read with a 100 MB limit
+(one byte past it is read, so the size is never trusted from metadata); empty
+files and anything that is not a regular file are refused. The server gets the
+neutral name `audio.<ext>`, never the file's own name. Voice cloning uses the
+same table with its own 25 MB limit.
+
+The duration is unknown without decoding, so the timeout assumes 4000 bytes per
+second of audio (`Timeouts::stt_for_file`): 60 s plus the estimate, at most 30
+minutes, with a 10 s connect timeout.
+
+Privacy: the file is in memory only and goes only to the speech model; it and
+the transcript are dropped when the window closes. With history on, a finished
+transcription is stored as a Transcribe entry whose request text is only
+"MP3 file, 4.2 MB" (never the file's name) and whose result is the transcript.
+Stats count files and words only.
 
 ### Images
 
@@ -433,6 +465,12 @@ Alt-Tab MRU ordering intact.
 - **Ask window:** a regular window near the screen center (takes focus when opened, yields when you click away), with the
   question, the selectable answer in a boxed card, a Copy button with "Copied" feedback,
   Read aloud (Stop while reading), and Escape or Close to dismiss. Errors from an Ask job appear here too.
+- **Transcribe window:** 620x520 (minimum 420x320), near the screen center, opened
+  from the tray, or by an audio file dropped, pasted, or opened in the Image
+  window (`src/ui/transcribe.rs`). The top bar has Open… and Paste, and the
+  loaded file's name and size. Without a file it is a drop zone; with one it
+  shows the stage (Uploading…, Transcribing…) with Cancel, then the transcript
+  with Copy and "Copied" feedback, or the error in red.
 - **Polish window:** 780x560 (minimum 560x420), opened by the Polish hotkey
   (`src/ui/polish.rs`). It compares Before and After, or shows a word-level
   Changes view, offers tone chips (Shorter, Friendlier, More formal, Simpler)
@@ -712,6 +750,7 @@ src/capture.rs       native X11 desktop grab on Linux, `screencapture` on macOS;
 src/folder.rs        opening and revealing files and folders in the file manager
 src/picture.rs       decoding, scaling, and encoding pictures for the model
 src/pick.rs          the desktop's open-file dialog, pasted file references
+src/audio_file.rs    accepted audio extensions and content types, reading an audio file within a limit
 src/hotkeys/         spec format, press and capture logic; x11.rs, macos.rs
 src/icon.rs          logo rasterizing (assets/logo/) and the badge shape helpers
 src/tray.rs          tray icon states and menu
@@ -723,7 +762,7 @@ src/private_file.rs  user-only files written atomically
 src/ui/              mod.rs (root and viewports), focus.rs (X11 user-time window activation),
                      theme.rs, system_theme.rs, widgets.rs, task.rs, languages.rs, settings.rs
                      (settings/voice.rs: the Read aloud section), pill.rs, ask.rs, polish.rs,
-                     capture.rs (built-in screen selector overlay), image.rs, read_aloud.rs,
+                     capture.rs (built-in screen selector overlay), image.rs, transcribe.rs, read_aloud.rs,
                      history_view.rs, stats_view.rs
 ```
 
