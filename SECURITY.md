@@ -10,19 +10,19 @@ transcripts.
 
 ## Supported versions
 
-No release has been published yet; until then, fixes go to `main`. After the
-first release, only the latest release receives security fixes.
+Only the latest release receives security fixes.
 
 ## What the app stores
 
-Paths are for Linux.
-
 - **API keys** live in the operating system keychain (the Secret Service, such
-  as GNOME Keyring), service `my-ai-buddy`, never in the configuration file.
-- **Settings** are stored in `~/.config/my-ai-buddy/config.json`. The file
+  as GNOME Keyring, on Linux; Keychain on macOS), service `my-ai-buddy`, never
+  in the configuration file.
+- **Settings** are stored in `~/.config/my-ai-buddy/config.json` (Linux) or
+  `~/Library/Application Support/my-ai-buddy/config.json` (macOS). The file
   holds server URLs, model names, and preferences, but no keys.
 - **History** is off by default. When you turn it on, finished jobs are written
-  to `~/.local/share/my-ai-buddy/history.jsonl`: what you said and the
+  to `history.jsonl` in `~/.local/share/my-ai-buddy/` (Linux) or
+  `~/Library/Application Support/my-ai-buddy/` (macOS): what you said and the
   resulting text, Ask questions and answers, the original and polished text
   you applied, image requests and results, and screenshot file names. Pictures
   and screenshots get a 1280 px JPEG preview in `history-images/` next to it.

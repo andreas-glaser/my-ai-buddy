@@ -1,17 +1,21 @@
 # Contributing
 
 Thanks for helping. Bug reports, feature ideas, fixes, docs, and testing on
-more desktops are all welcome. For a bug, say which distribution and X11
-desktop you use. Never paste API keys, transcripts, or audio into an issue.
+more desktops are all welcome. For a bug, say which OS and desktop you use
+(Linux distribution and X11 desktop, or macOS version). Never paste API keys,
+transcripts, or audio into an issue.
 
 ## Build from source
 
-MyAIBuddy targets Linux on X11 for now. Install the build packages (the
-`apt-get install` line in `docker/toolchain/install.sh` has the exact list for
-Ubuntu 24.04 or Debian), then install Rust with [rustup](https://rustup.rs);
-the pinned toolchain in `rust-toolchain.toml` is picked up automatically. To
-build in a container instead, see
-[docs/development.md](docs/development.md#testing).
+MyAIBuddy targets Linux (X11) and macOS.
+
+- **Linux:** install the build packages (the `apt-get install` line in
+  `docker/toolchain/install.sh` has the exact list for Ubuntu 24.04 or Debian),
+  then install Rust with [rustup](https://rustup.rs); the pinned toolchain in
+  `rust-toolchain.toml` is picked up automatically. To build in a container
+  instead, see [docs/development.md](docs/development.md#testing).
+- **macOS:** install the Xcode Command Line Tools (`xcode-select --install`)
+  and Rust with [rustup](https://rustup.rs).
 
 ```sh
 cargo run
@@ -28,6 +32,7 @@ cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 python3 -m unittest discover -s packaging/linux -p 'test_*.py'
+python3 -m unittest discover -s packaging/macos -p 'test_*.py'
 ```
 
 These are the checks CI runs.

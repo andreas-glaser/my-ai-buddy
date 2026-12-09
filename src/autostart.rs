@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use directories::BaseDirs;
 
 const LABEL: &str = "my-ai-buddy";
+const MACOS_BUNDLE_ID: &str = "io.github.andreas-glaser.MyAIBuddy";
 
 /// Quotes one argument of a Desktop Entry `Exec` line.
 fn exec_quote(arg: &str) -> String {
@@ -45,7 +46,7 @@ fn xml_escape(text: &str) -> String {
 
 pub fn launch_agent_plist(exe: &Path) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>{LABEL}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{}</string>\n\t\t<string>--hidden</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>{LABEL}</string>\n\t<key>AssociatedBundleIdentifiers</key>\n\t<string>{MACOS_BUNDLE_ID}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{}</string>\n\t\t<string>--hidden</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>\n",
         xml_escape(&exe.to_string_lossy())
     )
 }
@@ -169,6 +170,9 @@ mod tests {
     fn plist_content() {
         let text = launch_agent_plist(Path::new("/Applications/My & App/my-ai-buddy"));
         assert!(text.contains("<key>Label</key>\n\t<string>my-ai-buddy</string>"));
+        assert!(text.contains(
+            "<key>AssociatedBundleIdentifiers</key>\n\t<string>io.github.andreas-glaser.MyAIBuddy</string>"
+        ));
         assert!(text.contains("<string>/Applications/My &amp; App/my-ai-buddy</string>"));
         assert!(text.contains("<string>--hidden</string>"));
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));

@@ -124,6 +124,7 @@ pub enum Command {
     Notice(String),
     /// The hotkeys that could not be registered, after the set changed on its own
     /// (a hotkey another program held became free, or the keyboard layout changed).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     HotkeyErrors(Vec<(Role, String)>),
     JobStage(u64, Stage),
     JobDone(u64, Result<Outcome, JobError>),
@@ -407,6 +408,7 @@ pub enum UiRequest {
     /// Open the Polish window (for pasting/typing text when opened from Settings/tray).
     ShowPolish,
     /// Open the built-in screen region selector overlay (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     StartCapture(CaptureTarget),
     /// Open the Read aloud window, to paste text to read.
     ShowReader,
@@ -790,10 +792,16 @@ fn record_screenshot_history(
     }
 }
 
-/// The audio file named by the clipboard text, if it names one that is accepted.
-fn audio_path_to_transcribe(clipboard: Option<&str>) -> Option<PathBuf> {
-    let path = pick::path_from_text(clipboard?)?;
+/// The audio file named by a copied path, if accepted.
+fn accepted_audio_path(path: Option<PathBuf>) -> Option<PathBuf> {
+    let path = path?;
     audio_file::is_audio_path(&path).then_some(path)
+}
+
+/// The audio file named by the clipboard text, if it names one that is accepted.
+#[cfg_attr(not(test), allow(dead_code))]
+fn audio_path_to_transcribe(clipboard: Option<&str>) -> Option<PathBuf> {
+    accepted_audio_path(pick::path_from_text(clipboard?))
 }
 
 fn llm_server<'a>(config: &'a Config, keys: &'a Keys) -> llm::Server<'a> {
@@ -1048,6 +1056,8 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
         ImageSource::Picture(picture) => Arc::clone(picture),
         #[cfg(target_os = "macos")]
         ImageSource::Capture { full } => {
+            // Brief settle so the Image window / pill unmap before screencapture runs.
+            thread::sleep(Duration::from_millis(70));
             let captured = if *full {
                 capture::capture_full(&job.cancel)?
             } else {
@@ -1325,6 +1335,7 @@ impl JobLink {
 enum State {
     Idle,
     /// Built-in region selector overlay is open on Linux.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Capturing,
     Recording {
         role: Role,
@@ -1479,7 +1490,13 @@ impl Engine {
                 self.stop_reading();
             }
             Command::Config(config) => {
+                let need_keys = (self.config.llm_shares_stt_server()
+                    && !config.llm_shares_stt_server())
+                    || (self.config.tts.same_server && !config.tts.same_server);
                 self.config = *config;
+                if need_keys {
+                    self.load_keys();
+                }
                 if let Some((_, control)) = &self.reading {
                     control.set_gain(self.config.tts.volume);
                 }
@@ -1632,6 +1649,7 @@ impl Engine {
     }
 
     fn start_recording(&mut self, role: Role, pressed_at: Instant) {
+        output::remember_frontmost_app();
         // The microphone would hear the reading.
         self.stop_reading();
         let began = Instant::now();
@@ -1724,6 +1742,7 @@ impl Engine {
         work: impl FnOnce(Keys, Arc<AtomicBool>, &JobLink) -> Result<Outcome, JobError> + Send + 'static,
     ) {
         let known_keys = self.keys.clone();
+        let config_for_keys = self.config.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let job_cancel = Arc::clone(&cancel);
         let id = self.next_job;
@@ -1735,7 +1754,11 @@ impl Engine {
         };
         let spawned = thread::Builder::new().name("job".into()).spawn(move || {
             let result = catch_unwind(AssertUnwindSafe(|| {
-                work(resolve_keys(known_keys, read_keys), job_cancel, &link)
+                work(
+                    resolve_keys(known_keys, || read_keys_for(&config_for_keys)),
+                    job_cancel,
+                    &link,
+                )
             }))
             .unwrap_or_else(|_| Err("Internal error while processing".to_string().into()));
             link.send(Command::JobDone(id, result));
@@ -1759,6 +1782,7 @@ impl Engine {
 
     /// Opens the built-in area selector on Linux, or `screencapture` on macOS.
     fn start_capture(&mut self, target: CaptureTarget) {
+        output::remember_frontmost_app();
         self.shared.update(|s| s.notice = None);
         #[cfg(target_os = "macos")]
         {
@@ -2121,7 +2145,7 @@ impl Engine {
         let spawned = thread::Builder::new()
             .name("transcribe-open".into())
             .spawn(move || {
-                let path = audio_path_to_transcribe(output::clipboard_text().as_deref());
+                let path = accepted_audio_path(output::clipboard_file());
                 shared.request_ui(UiRequest::ShowTranscribe(path));
             });
         if let Err(e) = spawned {
@@ -2131,6 +2155,7 @@ impl Engine {
 
     /// Grabs the currently selected text on a worker thread, then starts a Polish session.
     fn start_polish_from_selection(&mut self) {
+        output::remember_frontmost_app();
         self.shared.update(|s| s.notice = None);
         let tx = self.tx.clone();
         let spawned = thread::Builder::new()
@@ -2649,8 +2674,9 @@ impl Engine {
 
     fn load_keys(&self) {
         let tx = self.tx.clone();
+        let config = self.config.clone();
         let spawned = thread::Builder::new().name("keys".into()).spawn(move || {
-            let _ = tx.send(Command::Keys(read_keys()));
+            let _ = tx.send(Command::Keys(read_keys_for(&config)));
         });
         if let Err(e) = spawned {
             log::warn!("could not start the key loader: {e}");
@@ -2715,8 +2741,9 @@ impl Engine {
     }
 }
 
-/// Reads both API keys from the keychain; missing or unreadable keys count as none.
-fn read_keys() -> Keys {
+/// Reads only the API keys currently in use (skipping `Llm` / `Tts` when they
+/// share the speech server so unused keychain entries are never prompted for).
+fn read_keys_for(config: &Config) -> Keys {
     let read = |account| match secrets::get(account) {
         Ok(key) => key,
         Err(e) => {
@@ -2726,8 +2753,12 @@ fn read_keys() -> Keys {
     };
     Keys {
         stt: read(Account::Stt),
-        llm: read(Account::Llm),
-        tts: read(Account::Tts),
+        llm: (!config.llm_shares_stt_server())
+            .then(|| read(Account::Llm))
+            .flatten(),
+        tts: (!config.tts.same_server)
+            .then(|| read(Account::Tts))
+            .flatten(),
     }
 }
 
@@ -2741,11 +2772,27 @@ fn read_aloud(
     control: &Arc<reader::ReadControl>,
     progress: impl FnMut(Progress),
 ) -> ReadEnd {
-    let Some(text) = text.or_else(output::selected_text) else {
+    let Some(text) = text.or_else(|| {
+        // On macOS there is no X11 PRIMARY selection, so capture the highlighted
+        // text via Cmd+C (restoring the clipboard, falling back to clipboard).
+        #[cfg(target_os = "macos")]
+        {
+            output::grab_selection()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            output::selected_text()
+        }
+    }) else {
         return ReadEnd::NothingSelected;
     };
     if keys_unknown {
-        voice.api_key = read_keys().for_tts(config);
+        let account = if config.tts.same_server {
+            Account::Stt
+        } else {
+            Account::Tts
+        };
+        voice.api_key = secrets::get(account).ok().flatten();
     }
     match reader::read(&text, &voice, control, progress) {
         Ok(summary) => ReadEnd::Finished(summary),

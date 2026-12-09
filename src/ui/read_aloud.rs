@@ -154,10 +154,8 @@ pub fn show(
         super::focus::activate(&ctx, super::READ_TITLE);
     }
     let typing = ctx.memory(|m| m.focused().is_some());
-    let mut close = ui.input(|i| {
-        ((!typing || window.text.is_empty()) && i.key_pressed(egui::Key::Escape))
-            || i.viewport().close_requested()
-    });
+    let mut close = super::close_requested(ui)
+        || ui.input(|i| (!typing || window.text.is_empty()) && i.key_pressed(egui::Key::Escape));
     if let Some(result) = window
         .save
         .poll_or(|| Err("Saving stopped unexpectedly".into()))
@@ -185,7 +183,9 @@ pub fn show(
         window.message = None;
         shared.send(Command::Read(window.text.clone()));
     } else if let Some(active) = reading {
-        if ui.input(|i| (i.modifiers.command || !typing) && i.key_pressed(egui::Key::Space)) {
+        if ui.input(|i| {
+            (i.modifiers.command || i.modifiers.ctrl || !typing) && i.key_pressed(egui::Key::Space)
+        }) {
             shared.send(Command::TogglePauseReading);
         }
         if active.parts > 1 {
@@ -217,7 +217,10 @@ pub fn show(
                 if let Some(active) = reading {
                     let pause_label = if active.paused { "Resume" } else { "Pause" };
                     if widgets::primary_button(ui, pause_label)
-                        .on_hover_text("Pause or resume reading (Ctrl+Space)")
+                        .on_hover_text(format!(
+                            "Pause or resume reading ({}+Space)",
+                            super::CTRL_LABEL
+                        ))
                         .clicked()
                     {
                         shared.send(Command::TogglePauseReading);
@@ -228,7 +231,15 @@ pub fn show(
                                 egui::Button::new("‹")
                                     .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
                             )
-                            .on_hover_text("Previous part (Alt+Left)")
+                            .on_hover_text(format!(
+                                "Previous part ({}+{})",
+                                super::ALT_LABEL,
+                                if cfg!(target_os = "macos") {
+                                    "←"
+                                } else {
+                                    "Left"
+                                }
+                            ))
                             .clicked()
                         {
                             shared.send(Command::SeekReading(reader::Seek::Prev));
@@ -239,7 +250,15 @@ pub fn show(
                                 egui::Button::new("›")
                                     .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
                             )
-                            .on_hover_text("Next part (Alt+Right)")
+                            .on_hover_text(format!(
+                                "Next part ({}+{})",
+                                super::ALT_LABEL,
+                                if cfg!(target_os = "macos") {
+                                    "→"
+                                } else {
+                                    "Right"
+                                }
+                            ))
                             .clicked()
                         {
                             shared.send(Command::SeekReading(reader::Seek::Next));
@@ -257,7 +276,7 @@ pub fn show(
                 } else if ui
                     .add_enabled_ui(has_text, |ui| widgets::primary_button(ui, "Read aloud"))
                     .inner
-                    .on_hover_text("Read this text aloud (Ctrl+Enter)")
+                    .on_hover_text(format!("Read this text aloud ({}+Enter)", super::CMD_LABEL))
                     .clicked()
                 {
                     window.message = None;

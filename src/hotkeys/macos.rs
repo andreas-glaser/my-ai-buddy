@@ -55,7 +55,7 @@ const DIGITS: [Code; 10] = [
     Code::Digit8,
     Code::Digit9,
 ];
-const FUNCTION_KEYS: [Code; 12] = [
+const FUNCTION_KEYS: [Code; 20] = [
     Code::F1,
     Code::F2,
     Code::F3,
@@ -68,13 +68,21 @@ const FUNCTION_KEYS: [Code; 12] = [
     Code::F10,
     Code::F11,
     Code::F12,
+    Code::F13,
+    Code::F14,
+    Code::F15,
+    Code::F16,
+    Code::F17,
+    Code::F18,
+    Code::F19,
+    Code::F20,
 ];
 
 fn code_for(raw: u32) -> Option<Code> {
     Some(match raw {
         0x61..=0x7a => LETTERS[(raw - 0x61) as usize],
         0x30..=0x39 => DIGITS[(raw - 0x30) as usize],
-        0xffbe..=0xffc9 => FUNCTION_KEYS[(raw - 0xffbe) as usize],
+        0xffbe..=0xffd1 => FUNCTION_KEYS[(raw - 0xffbe) as usize],
         0x2f => Code::Slash,
         0x2e => Code::Period,
         0x2c => Code::Comma,
@@ -272,5 +280,51 @@ impl Capture {
             self.ended.store(true, Ordering::Relaxed);
         }
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_supported_keys_and_rejects_linux_only_specs() {
+        for text in [
+            "Ctrl+/",
+            "Ctrl+Shift+/",
+            "Ctrl+.",
+            "Ctrl+Alt+P",
+            "Cmd+Shift+4",
+            "F1",
+            "F12",
+            "F13",
+            "F20",
+            "Ctrl+Page_Up",
+            "Ctrl+Return",
+            "Ctrl+Space",
+            "Alt+Left",
+            "Alt+Right",
+            "Alt+Up",
+            "Alt+Down",
+        ] {
+            let spec = super::super::parse(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert!(to_global_hotkey(&spec).is_ok(), "{text}");
+        }
+        assert!(super::super::parse("keycode:201").is_err());
+        assert!(super::super::parse("Shift+Super+XF86TouchpadOff").is_err());
+        assert!(super::super::parse("Super+F23").is_err());
+    }
+
+    #[test]
+    fn capture_reports_cancel_and_sent_hotkey_once() {
+        let cap = Capture::start(|| {});
+        cap.cancel();
+        assert_eq!(cap.poll(), Some(CaptureOutcome::Cancelled));
+        assert_eq!(cap.poll(), None);
+
+        let cap = Capture::start(|| {});
+        let _ = cap.sender().send(CaptureOutcome::Hotkey("Ctrl+/".into()));
+        assert_eq!(cap.poll(), Some(CaptureOutcome::Hotkey("Ctrl+/".into())));
+        assert_eq!(cap.poll(), None);
     }
 }

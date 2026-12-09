@@ -139,7 +139,7 @@ pub fn show(
 ) -> (Vec<Command>, bool) {
     let ctx = ui.ctx().clone();
     let mut commands = Vec::new();
-    let mut close = ui.input(|i| i.viewport().close_requested());
+    let mut close = super::close_requested(ui);
     let dark = theme::is_dark(ui);
     let fill = ui.visuals().panel_fill;
 
@@ -259,9 +259,9 @@ pub fn show(
                         "Insert"
                     };
                     let primary_tip = if session.from_selection {
-                        "Replace the selected text (Ctrl+Enter)"
+                        format!("Replace the selected text ({}+Enter)", super::CMD_LABEL)
                     } else {
-                        "Paste into the previous app (Ctrl+Enter)"
+                        format!("Paste into the previous app ({}+Enter)", super::CMD_LABEL)
                     };
                     if ui
                         .add_enabled_ui(!busy && has_draft, |ui| {
@@ -308,7 +308,7 @@ pub fn show(
                     if ui
                         .add_enabled_ui(can_start, |ui| widgets::primary_button(ui, "Polish"))
                         .inner
-                        .on_hover_text("Polish this text (Ctrl+Enter)")
+                        .on_hover_text(format!("Polish this text ({}+Enter)", super::CMD_LABEL))
                         .clicked()
                     {
                         commands.push(Command::PolishStart {

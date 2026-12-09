@@ -2,8 +2,8 @@
 
 MyAIBuddy is a set of lightning-fast, private, useful everyday tools for
 getting work done on a computer, with voice typing as the flagship. It is one
-native Rust binary that uses the AI servers you choose. Linux (X11) comes
-first, released as AppImages for x86_64 and arm64; macOS is next. It is
+native Rust binary that uses the AI servers you choose, released for Linux
+(X11 AppImages for x86_64 and arm64) and macOS (`.dmg` for arm64 and x86_64). It is
 licensed under the [Apache License 2.0](../LICENSE): anyone may use, change,
 and redistribute it, keeping the copyright and the [NOTICE](../NOTICE) that
 credits the project.

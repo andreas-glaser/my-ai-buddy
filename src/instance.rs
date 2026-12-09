@@ -25,15 +25,55 @@ pub struct Lock {
     _file: File,
 }
 
-fn runtime_file(name: &str, fallback_user_suffix: &str) -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-        Some(dir) => PathBuf::from(dir).join(name),
-        // Per-user temp directory on macOS; on Linux without a runtime dir, a per-user file name.
-        None => {
-            let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-            std::env::temp_dir().join(format!("my-ai-buddy-{user}.{fallback_user_suffix}"))
+/// macOS limits Unix domain socket paths (`sun_path`) to 104 bytes; keep a
+/// comfortable margin below that when choosing a fallback temp path.
+const MAX_SOCKET_PATH_BYTES: usize = 96;
+
+fn runtime_file_in(
+    xdg_runtime_dir: Option<PathBuf>,
+    temp_dir: &std::path::Path,
+    user: Option<&str>,
+    name: &str,
+    fallback_ext: &str,
+) -> PathBuf {
+    if let Some(dir) = xdg_runtime_dir {
+        return dir.join(name);
+    }
+    // On macOS, `$TMPDIR` (`/var/folders/.../T/`) is already a private per-user
+    // directory, so appending the username is unnecessary and risks exceeding
+    // the 104-byte `sun_path` limit.
+    if cfg!(target_os = "macos") && temp_dir != std::path::Path::new("/tmp") {
+        let plain = temp_dir.join(name);
+        if plain.as_os_str().len() <= MAX_SOCKET_PATH_BYTES {
+            return plain;
         }
     }
+    let user = user.filter(|u| !u.is_empty()).unwrap_or("user");
+    let candidate = temp_dir.join(format!("my-ai-buddy-{user}.{fallback_ext}"));
+    if candidate.as_os_str().len() <= MAX_SOCKET_PATH_BYTES {
+        candidate
+    } else {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in user.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        temp_dir.join(format!("mab-{hash:08x}.{fallback_ext}"))
+    }
+}
+
+fn runtime_file(name: &str, fallback_user_suffix: &str) -> PathBuf {
+    let xdg = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let user = std::env::var("USER").ok();
+    runtime_file_in(
+        xdg,
+        &std::env::temp_dir(),
+        user.as_deref(),
+        name,
+        fallback_user_suffix,
+    )
 }
 
 fn socket_path() -> PathBuf {
@@ -179,5 +219,18 @@ mod tests {
         let result = acquire_at(&lock, &socket).expect("acquire");
         assert!(matches!(result, Instance::First(..)));
         assert!(notify_running(&socket));
+    }
+
+    #[test]
+    fn runtime_socket_path_stays_within_unix_sun_path_limit() {
+        let long_tmp = PathBuf::from("/var/folders/ab/0123456789abcdefghijklmnopqrstuvwxyz/T");
+        let long_user = "very-long-macos-account-username-that-would-overflow-sun-path";
+        let path = runtime_file_in(None, &long_tmp, Some(long_user), "my-ai-buddy.sock", "sock");
+        assert!(
+            path.as_os_str().len() <= MAX_SOCKET_PATH_BYTES,
+            "path too long ({} bytes): {}",
+            path.as_os_str().len(),
+            path.display()
+        );
     }
 }

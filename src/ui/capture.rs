@@ -425,6 +425,7 @@ fn overlay_viewport(size: [f32; 2]) -> ViewportBuilder {
         .with_inner_size(size)
         .with_position([0.0, 0.0])
         .with_decorations(false)
+        .with_transparent(false)
         .with_resizable(false)
         .with_taskbar(false)
         .with_active(true)

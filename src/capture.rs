@@ -199,6 +199,7 @@ pub fn crop_rgba(
 }
 
 /// Channel layout of a raw X11 ZPixmap image.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PixelFormat {
     bytes_per_pixel: usize,
@@ -208,6 +209,7 @@ struct PixelFormat {
     blue_mask: u32,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn channel_to_u8(pixel: u32, mask: u32) -> u8 {
     if mask == 0 {
         return 0;
@@ -223,6 +225,7 @@ fn channel_to_u8(pixel: u32, mask: u32) -> u8 {
 }
 
 /// Appends decoded RGBA8 pixels from one ZPixmap band into `out`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn decode_pixels(
     raw: &[u8],
     width: u32,
@@ -401,6 +404,26 @@ pub fn capture_full(cancel: &std::sync::atomic::AtomicBool) -> Result<Captured, 
 }
 
 #[cfg(target_os = "macos")]
+fn ensure_screen_recording_permission() -> Result<(), String> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    // Without Screen Recording permission, `screencapture` either fails silently
+    // or returns an image containing only the desktop wallpaper.
+    if unsafe { CGPreflightScreenCaptureAccess() } {
+        return Ok(());
+    }
+    let _ = unsafe { CGRequestScreenCaptureAccess() };
+    Err(
+        "Screen Recording permission is required. Allow MyAIBuddy in System Settings → Privacy & Security → Screen & System Audio Recording, then try again."
+            .into(),
+    )
+}
+
+#[cfg(target_os = "macos")]
 fn run_screencapture(
     flags: &[&str],
     cancel: &std::sync::atomic::AtomicBool,
@@ -411,6 +434,8 @@ fn run_screencapture(
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use crate::private_file;
+
+    ensure_screen_recording_permission()?;
 
     const POLL: Duration = Duration::from_millis(50);
     const TIMEOUT: Duration = Duration::from_secs(5 * 60);

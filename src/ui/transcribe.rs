@@ -345,7 +345,11 @@ impl TranscribeState {
         if let Some(text) = text {
             match pick::path_from_text(&text) {
                 Some(path) => self.load_path(ctx, path),
-                None => self.error = Some(NO_FILE_ON_CLIPBOARD.into()),
+                None => self.load(ctx, || {
+                    let path =
+                        output::clipboard_file().ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
+                    read(&path)
+                }),
             }
         }
         if let Some(path) = dropped {
@@ -602,10 +606,10 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
     let ctx = ui.ctx().clone();
     // Escape and Ctrl+V while typing a question belong to the question field.
     let input_focused = ctx.memory(|m| m.focused().is_some());
-    let mut close = ui.input(|i| {
-        i.viewport().close_requested()
-            || (i.key_pressed(egui::Key::Escape) && (!input_focused || state.question.is_empty()))
-    });
+    let mut close = super::close_requested(ui)
+        || ui.input(|i| {
+            i.key_pressed(egui::Key::Escape) && (!input_focused || state.question.is_empty())
+        });
     if std::mem::take(&mut state.focus) {
         super::focus::activate(&ctx, super::TRANSCRIBE_TITLE);
     }
@@ -637,13 +641,11 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                     }
                     if ui
                         .add_enabled(idle, egui::Button::new("Paste"))
-                        .on_hover_text("Ctrl+V")
+                        .on_hover_text(format!("{}+V", super::CMD_LABEL))
                         .clicked()
                     {
                         state.load(&ctx, || {
-                            let text = output::clipboard_text()
-                                .ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
-                            let path = pick::path_from_text(&text)
+                            let path = output::clipboard_file()
                                 .ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
                             read(&path)
                         });

@@ -199,6 +199,12 @@ fn check_usable(samples: &[i16]) -> Result<(), String> {
         .max()
         .unwrap_or(0);
     if peak < SILENCE_PEAK {
+        if cfg!(target_os = "macos") {
+            return Err(
+                "The microphone captured only silence. Allow Microphone access in System Settings → Privacy & Security → Microphone, and check the input device and volume."
+                    .into(),
+            );
+        }
         return Err(
             "The microphone captured only silence. Check the input device and volume.".into(),
         );

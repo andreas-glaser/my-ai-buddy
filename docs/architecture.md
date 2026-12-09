@@ -1,6 +1,6 @@
 # Architecture
 
-MyAIBuddy is one native Rust binary for Linux (X11), with macOS next. No web view,
+MyAIBuddy is one native Rust binary for Linux (X11) and macOS. No web view,
 no JavaScript, no Tauri.
 
 ## Features
@@ -181,9 +181,10 @@ while unpaused, ends the reading with "The speakers stopped working". The
 request timeout is 240 s (`Timeouts::SPEECH`): a model on a CPU may need 2.5 s
 per second of speech.
 
-The hotkey (`hotkeys.read_aloud`, default `Ctrl+Alt+R`) reads the X11
-PRIMARY selection, or the clipboard when nothing is selected (macOS: the
-clipboard); with neither it opens the Read aloud window. Pressing it again,
+The hotkey (`hotkeys.read_aloud`, default `Ctrl+Alt+R`, shown as `⌃+⌥+R`
+on macOS) reads the selected text (X11 PRIMARY on Linux, or `Cmd+C` with
+clipboard restore on macOS), falling back to the clipboard when nothing is
+selected; with neither it opens the Read aloud window. Pressing it again,
 Stop in the pill or a window, or Cancel in the tray stops the reading; Pause /
 Resume and Previous / Next part controls live in both the Read aloud window and
 the status pill, and volume drags adjust live playback immediately. A new
@@ -253,8 +254,8 @@ with image tokens tracked separately too), and counts per translation language
 never overwritten; Reset deletes it. History and stats files share
 `src/private_file.rs` (0600 files in a 0700 directory, atomic replace).
 
-Apple Speech (on-device speech-to-text on macOS) is step 4 of the
-[plan](vision.md#plan); it needs a Mac to build and test. Nothing dictated is
+Apple Speech (on-device speech-to-text on macOS) may follow as noted in the
+[plan](vision.md#plan). Nothing dictated is
 stored unless history is enabled.
 
 ## Stack and why
@@ -271,7 +272,7 @@ the [version policy](development.md#version-policy)).
 | Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
 | HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
-| Output | `arboard` 3 (feature `image-data`) + `enigo` 0.6 | Put text on the clipboard (`image-data` also reads a pasted image), send the paste shortcut, restore the previous clipboard |
+| Output | `arboard` 3 (feature `image-data`) + `enigo` 0.6; macOS: `objc2-app-kit` 0.3 (`NSRunningApplication`, `NSWorkspace`) | Put text on the clipboard (`image-data` also reads a pasted image; `file_list` reads copied Finder / file-manager files), send the paste shortcut, restore the previous clipboard; on macOS, remember the previously frontmost external app and reactivate it before pasting after closing a window |
 | API keys | `keyring-core` 1 with `zbus-secret-service-keyring-store` (Linux) and `apple-native-keyring-store` (macOS) | OS keychain. `keyring` 4 only re-exports `keyring-core` and bundles the stores behind features, so the app depends on the core and the two stores directly. The Linux store is pure Rust (zbus, no libdbus) |
 | Images | `image` 0.25, default features off, codecs `png` `jpeg` `webp` `gif` `bmp` | Decodes what people paste or open, downscales with a text-friendly filter, and encodes the PNG or JPEG sent to the vision model. No other codecs, so fewer parsers face untrusted files |
 | Long audio files | `symphonia` 0.6, default features off, features `mp3` `aac` `isomp4` `flac` `vorbis` `ogg` `pcm` `wav` `mkv` `id3v1` `id3v2` | Pure-Rust decoder for the Transcribe fallback: a file the server refuses as too long is decoded here and sent in pieces. Only the accepted formats are enabled (no `opt-simd`, so no `rustfft`), so fewer parsers face untrusted files. MPL-2.0, used unmodified |
@@ -351,11 +352,12 @@ autostart entry, `--version`), from the `display_name!()` macro in
 sockets, the macOS LaunchAgent label, and the HTTP user agent. Renaming those
 would orphan saved settings and keys. Folder names follow each platform's
 convention: on Linux the XDG folders use the lowercase id
-(`~/.config/my-ai-buddy`, `~/.local/share/my-ai-buddy`); on macOS Application
-Support is named by the app's reverse-DNS bundle identifier, which the `.dmg`
-packaging step sets in Info.plist and the config paths must then use. It is fixed at
-packaging time; a project without a domain of its own conventionally uses its
-code host's, such as `io.github.<owner>.MyAIBuddy`.
+(`~/.config/my-ai-buddy`, `~/.local/share/my-ai-buddy`); on macOS both settings
+and data live in `~/Library/Application Support/my-ai-buddy/`, while the `.app`
+bundle's `Info.plist` carries the reverse-DNS bundle identifier
+`io.github.andreas-glaser.MyAIBuddy`. Optional `MAB_CONFIG_DIR` and
+`MAB_DATA_DIR` environment variables override those folders for isolated
+preview instances.
 
 eframe's root window is a 1x1 transparent, mouse-transparent, override-redirect
 window at the top left of the screen. It exists only to run the event loop and
@@ -728,8 +730,14 @@ keyboard for up to 10 seconds, collects the held modifiers and the one other
 key until everything is released, after at least one key went down (a stray
 release of the key that clicked Record does not end it; Escape cancels), and writes the string, using
 `keycode:NNN` when the key has no keysym. On macOS the same strings map to
-`global-hotkey` codes (printable keys, F1 to F12, and the common named keys;
-`keycode:` is a validation error), and Change reads the window's key events with the same 10 second timeout. The
+`global-hotkey` codes (printable keys, F1 to F20, and the common named keys;
+`keycode:` is a validation error), modifiers and named keys display with native
+Apple symbols (`⌃`, `⌥`, `⇧`, `⌘`, `↩`, arrows, etc.), and Change reads the
+window's key events (skipping standalone modifier presses and preferring the
+unshifted physical key so `⇧` and `⌥` chords record cleanly) with the same 10
+second timeout. The macOS
+`GlobalHotKeyManager` and tray icon are both initialized on the main thread
+inside the `eframe` creator closure once `NSApplication` is running. The
 macOS app must not show a Dock icon: the `.dmg`'s `Info.plist` sets
 `LSUIElement` to true (activation policy "accessory"); the code does not call
 AppKit for this.
@@ -788,6 +796,24 @@ default the `dist/` build) for the current user:
 its file), `~/.local/share/applications/my-ai-buddy.desktop` pointing at it, and
 the icons under `~/.local/share/icons/hicolor`, then refreshes the desktop and
 icon caches when those tools exist.
+
+On macOS, `python3 packaging/macos/dmg.py build [--target TRIPLE] [--app-only]
+[--sign IDENTITY]` builds the release binary (`aarch64-apple-darwin` or
+`x86_64-apple-darwin`, defaulting to the host), generates `AppIcon.icns` from
+`assets/logo/logo-dark.svg` with macOS icon padding using built-in `sips` and
+`iconutil`, stages `.cache/macos/MyAIBuddy.app` with `Info.plist`
+(`CFBundleIdentifier` `io.github.andreas-glaser.MyAIBuddy`, `LSUIElement`,
+`NSHighResolutionCapable`, `NSAppSleepDisabled`, `NSMicrophoneUsageDescription`,
+and `NSAppleEventsUsageDescription`), `LICENSE`, `NOTICE`, and
+`THIRD-PARTY-LICENSES.txt` (shared with `appimage.py` via `packaging/common.py`),
+signs the bundle with `codesign --force --deep --sign <identity>` (ad-hoc `-` by
+default, or `--sign` / `MAB_CODESIGN_IDENTITY`), and packs
+`dist/MyAIBuddy-<version>-<arch>.dmg` (`arm64` or `x86_64`) with an
+`/Applications` symlink via `hdiutil`. `python3 packaging/macos/dmg.py install
+[APP_BUNDLE] [--dest DIR] [--no-relaunch]` stops any running copy launched from
+that bundle before replacing it (so macOS TCC never sees an unlinked executable),
+installs `MyAIBuddy.app` into `/Applications` (or `~/Applications` when
+`/Applications` is not writable), and reopens it if it was running.
 
 ## Code layout
 

@@ -36,20 +36,32 @@ Every hotkey can be changed or switched off in Settings.
 
 ## Install
 
-Download the AppImage for your machine from the
-[latest release](https://github.com/andreas-glaser/my-ai-buddy/releases/latest):
-`x86_64` for most PCs, `aarch64` for 64-bit ARM. Each release lists SHA-256
-checksums in `SHA256SUMS`. macOS is next. Then:
+Download the package for your machine from the
+[latest release](https://github.com/andreas-glaser/my-ai-buddy/releases/latest).
+Each release lists SHA-256 checksums in `SHA256SUMS`.
+
+**Linux (X11):** download `MyAIBuddy-<version>-x86_64.AppImage` (most PCs) or
+`aarch64` (64-bit ARM), then:
 
 ```sh
 chmod +x MyAIBuddy-*.AppImage
 ./MyAIBuddy-*.AppImage
 ```
 
+**macOS:** download `MyAIBuddy-<version>-arm64.dmg` (Apple Silicon) or
+`x86_64.dmg` (Intel), open it, and drag **MyAIBuddy.app** into **Applications**.
+Because the app is ad-hoc signed rather than notarized, macOS quarantines
+downloaded copies; on first launch, open **System Settings → Privacy & Security**
+and click **Open Anyway**, or run:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/MyAIBuddy.app
+```
+
 Or [build from source](#building-from-source). The app starts at
 login by default; you can switch that off in Settings, under General.
 
-Requirements:
+Requirements on Linux:
 
 - An X11 session. Wayland is not supported, since it gives apps no global
   hotkeys or synthetic typing.
@@ -57,6 +69,14 @@ Requirements:
   desktop's GTK 3, libayatana-appindicator, ALSA, and OpenGL libraries.
 - A Secret Service keyring such as GNOME Keyring, if your servers need API keys.
 - Optional: zenity or kdialog for the Open and Save file dialogs.
+
+Requirements on macOS:
+
+- macOS 11 (Big Sur) or newer.
+- Grant **Accessibility** (for pasting, typing, and reading selected text),
+  **Microphone** (for voice recording), and **Screen & System Audio Recording**
+  (for screenshots and reading the screen) in **System Settings → Privacy & Security**
+  when prompted.
 
 ## Getting started
 
@@ -67,8 +87,8 @@ Read aloud uses any OpenAI-compatible text-to-speech server. One server can do
 it all. Then press <kbd>Ctrl</kbd>+<kbd>/</kbd> and talk.
 
 It uses open standards and common formats: OpenAI-compatible APIs, the Secret
-Service, XDG folders, plain JSON settings, PNG, and WAV, and it keeps
-dependencies to a minimum.
+Service / macOS Keychain, XDG / Application Support folders, plain JSON
+settings, PNG, and WAV, and it keeps dependencies to a minimum.
 
 Where things live on Linux:
 
@@ -76,6 +96,13 @@ Where things live on Linux:
 - API keys: your system keyring, under the service `my-ai-buddy`.
 - History and stats: `~/.local/share/my-ai-buddy/` (`history.jsonl`,
   `history-images/`, `stats.json`), readable by your user only.
+
+Where things live on macOS:
+
+- Settings, history, and stats: `~/Library/Application Support/my-ai-buddy/`
+  (`config.json`, `history.jsonl`, `history-images/`, `stats.json`).
+- API keys: macOS Keychain, under the service `my-ai-buddy`.
+- Autostart: `~/Library/LaunchAgents/my-ai-buddy.plist`.
 
 ## Privacy
 

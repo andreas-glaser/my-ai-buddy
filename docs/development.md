@@ -22,7 +22,8 @@ Use plain cargo (the Rust version is pinned in `rust-toolchain.toml`):
 | `cargo check --all-targets --locked` | Type-check everything |
 | `cargo test --locked [FILTER]` | Run tests, optionally only matching ones |
 | `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` | Format and lint |
-| `python3 -m unittest discover -s packaging/linux -p 'test_*.py'` | Packaging script tests |
+| `python3 -m unittest discover -s packaging/linux -p 'test_*.py'` | Linux packaging script tests |
+| `python3 -m unittest discover -s packaging/macos -p 'test_*.py'` | macOS packaging script tests |
 | `cargo fmt` | Format in place |
 | `cargo run` | Build and run the app on this desktop |
 
@@ -44,8 +45,9 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
 ```
 
 CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, clippy, `cargo test`,
-and the packaging tests, in that pinned Ubuntu 24.04 image, on every push to
-`main` and every pull request. A red run is fixed, never skipped.
+and the packaging tests on both Linux (in that pinned Ubuntu 24.04 image) and
+macOS (`macos-15`), on every push to `main` and every pull request. A red run is
+fixed, never skipped.
 
 Rules for tests:
 
@@ -65,6 +67,8 @@ Rules for tests:
   ```sh
   mkdir -p -m 700 /tmp/mab-preview/run
   XDG_CONFIG_HOME=/tmp/mab-preview/config XDG_DATA_HOME=/tmp/mab-preview/data \
+  MAB_CONFIG_DIR=/tmp/mab-preview/config/my-ai-buddy \
+  MAB_DATA_DIR=/tmp/mab-preview/data/my-ai-buddy \
   XDG_RUNTIME_DIR=/tmp/mab-preview/run MAB_KEYCHAIN_SERVICE=my-ai-buddy-preview \
     cargo run
   ```
@@ -80,6 +84,15 @@ Rules for tests:
 - `python3 packaging/linux/appimage.py install [APPIMAGE]` installs the build
   for the current user: `~/Applications/MyAIBuddy.AppImage`, a menu entry, and
   icons. Details: [architecture](architecture.md#packaging).
+- `python3 packaging/macos/dmg.py build [--target TRIPLE] [--app-only] [--sign IDENTITY]`
+  builds `.cache/macos/MyAIBuddy.app` and `dist/MyAIBuddy-<version>-<arch>.dmg`
+  (`arm64` or `x86_64`) natively on macOS using built-in `sips`, `iconutil`,
+  `codesign`, and `hdiutil`. Signing defaults to ad-hoc (`-`); pass `--sign` or
+  set `MAB_CODESIGN_IDENTITY` to use a stable local certificate so macOS
+  permissions and Keychain grants persist across rebuilds.
+- `python3 packaging/macos/dmg.py install [APP_BUNDLE] [--dest DIR] [--no-relaunch]`
+  stops any running copy launched from that bundle, installs `MyAIBuddy.app`
+  into `/Applications` (or `--dest`), and reopens it if it was running.
 
 To release version `X.Y.Z`:
 
@@ -89,12 +102,14 @@ To release version `X.Y.Z`:
 3. Merge to `main`, then push the tag `vX.Y.Z`.
 
 `.github/workflows/release.yml` checks that the tag equals `v` plus the
-`Cargo.toml` version, builds the AppImages natively on x86_64 and arm64
-runners, attests their build provenance, and publishes a GitHub release with
-the AppImages and `SHA256SUMS`. Every push to `main`, and a run started by
-hand, builds both AppImages too and keeps them as workflow artifacts for 14
-days without publishing anything, so packaging on both architectures is proven
-before a tag. Only tag a commit whose release run on `main` is green.
+`Cargo.toml` version, builds the Linux AppImages natively on x86_64 and arm64
+runners and the macOS `.dmg` images natively on `macos-15` (arm64) and
+`macos-15-intel` (x86_64), attests their build provenance, and publishes a
+GitHub release with all packages and `SHA256SUMS`. Every push to `main`, and a
+run started by hand, builds every package too and keeps them as workflow
+artifacts for 14 days without publishing anything, so packaging on every
+architecture is proven before a tag. Only tag a commit whose release run on
+`main` is green.
 
 ## Security
 
@@ -116,12 +131,13 @@ before a tag. Only tag a commit whose release run on `main` is green.
 ## Tech Stack
 
 - App: one native Rust binary; egui/eframe UI, tray-icon, x11rb and xkeysym
-  (Linux hotkeys and capture), global-hotkey (macOS), cpal, ureq, arboard,
-  enigo, keyring-core with the Secret Service and Apple stores, zbus, resvg,
-  image, base64, symphonia and symphonia-opus (decoding long audio files). Why each:
+  (Linux hotkeys and capture), global-hotkey and objc2-app-kit (macOS hotkeys
+  and focus handoff), cpal, ureq, arboard, enigo, keyring-core with the Secret
+  Service and Apple stores, zbus, resvg, image, base64, symphonia and
+  symphonia-opus (decoding long audio files). Why each:
   [architecture](architecture.md#stack-and-why).
-- Targets: Linux X11 (AppImage, x86_64 and arm64) today; macOS (`.dmg`, built
-  on GitHub's hosted macOS runners) is next.
+- Targets: Linux X11 (AppImage, x86_64 and arm64) and macOS (`.dmg`, arm64 and
+  x86_64).
 - Toolchain: Rust pinned in `rust-toolchain.toml`; the optional container is
   `docker/toolchain/Dockerfile` plus `docker/toolchain/install.sh`, which CI
   uses too.
@@ -134,7 +150,7 @@ before a tag. Only tag a commit whose release run on `main` is green.
   ISC, Zlib, Unicode, or similar; for a dual license, one of these). MPL-2.0
   is allowed for crates used unmodified (today `option-ext`, under
   `directories`, and `symphonia` with `symphonia-opus`); GPL, LGPL, and AGPL are not allowed in the shipped binary.
-  The AppImage (and later the `.dmg`) ships `LICENSE`, `NOTICE`, and every
+  Both the AppImage and the `.dmg` ship `LICENSE`, `NOTICE`, and every
   linked crate's license texts (`THIRD-PARTY-LICENSES.txt`).
 
 ### Version policy

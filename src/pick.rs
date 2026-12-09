@@ -8,7 +8,9 @@ use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Zenity,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Kdialog,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Osascript,
@@ -58,12 +60,29 @@ impl Purpose {
         }
     }
 
-    /// The macOS uniform type for the open panel.
-    fn mac_type(self) -> &'static str {
+    /// The macOS uniform types and extensions for the open panel.
+    fn mac_types(self) -> &'static [&'static str] {
         match self {
-            Purpose::OpenImage => "public.image",
-            Purpose::OpenAudio | Purpose::SaveAudio => "public.audio",
-            Purpose::ChooseFolder => "",
+            Purpose::OpenImage => &["public.image"],
+            // Include explicit extensions alongside public.audio so container
+            // formats such as .mp4, .webm, .opus, .ogg, and .flac are selectable.
+            Purpose::OpenAudio | Purpose::SaveAudio => &[
+                "public.audio",
+                "public.mpeg-4",
+                "wav",
+                "mp3",
+                "mpga",
+                "mpeg",
+                "m4a",
+                "mp4",
+                "aac",
+                "ogg",
+                "oga",
+                "opus",
+                "flac",
+                "webm",
+            ],
+            Purpose::ChooseFolder => &[],
         }
     }
 }
@@ -105,15 +124,20 @@ fn command(dialog: Dialog, purpose: Purpose) -> Command {
         Dialog::Osascript => {
             let mut c = Command::new("/usr/bin/osascript");
             let script = if folder {
-                format!("POSIX path of (choose folder with prompt \"{title}\")")
+                format!("activate\nPOSIX path of (choose folder with prompt \"{title}\")")
             } else if save {
                 format!(
-                    "POSIX path of (choose file name with prompt \"{title}\" default name \"speech.wav\")"
+                    "activate\nPOSIX path of (choose file name with prompt \"{title}\" default name \"speech.wav\")"
                 )
             } else {
+                let types = purpose
+                    .mac_types()
+                    .iter()
+                    .map(|t| format!("\"{t}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!(
-                    "POSIX path of (choose file with prompt \"{title}\" of type {{\"{}\"}})",
-                    purpose.mac_type()
+                    "activate\nPOSIX path of (choose file with prompt \"{title}\" of type {{{types}}})"
                 )
             };
             c.args(["-e", &script]);
@@ -262,7 +286,18 @@ mod tests {
         assert!(zenity.iter().any(|a| a == "--save"));
         assert!(zenity.iter().any(|a| a == "--confirm-overwrite"));
         assert_eq!(args(Dialog::Kdialog)[0], "--getsavefilename");
-        assert!(args(Dialog::Osascript)[1].contains("choose file name"));
+        let osascript_save = args(Dialog::Osascript);
+        assert!(osascript_save[1].starts_with("activate\n"));
+        assert!(osascript_save[1].contains("choose file name"));
+
+        let osascript_audio: Vec<String> = command(Dialog::Osascript, Purpose::OpenAudio)
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(osascript_audio[1].starts_with("activate\n"));
+        for ext in ["public.audio", "mp4", "opus", "webm", "flac", "ogg", "m4a"] {
+            assert!(osascript_audio[1].contains(ext), "{ext}");
+        }
     }
 
     #[test]

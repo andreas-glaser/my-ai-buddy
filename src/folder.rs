@@ -142,6 +142,7 @@ fn is_uri_path_unreserved(b: u8) -> bool {
 
 /// Decodes a local `file://` URI (as returned by `org.freedesktop.FileManager1`)
 /// into a local filesystem path. Rejects remote hosts and non-`file` schemes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     let path_part = if rest.starts_with('/') {
@@ -168,6 +169,7 @@ fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn percent_decode(input: &str) -> Vec<u8> {
     let raw = input.as_bytes();
     let mut out = Vec::with_capacity(raw.len());
@@ -187,6 +189,7 @@ fn percent_decode(input: &str) -> Vec<u8> {
     out
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn hex_nibble(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),

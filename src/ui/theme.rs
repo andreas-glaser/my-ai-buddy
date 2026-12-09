@@ -260,26 +260,30 @@ fn load_system_fonts() -> Vec<LoadedFont> {
 #[cfg(target_os = "macos")]
 fn load_system_fonts() -> Vec<LoadedFont> {
     let _ = FONT_LOOKUP_TIMEOUT;
-    const CANDIDATES: &[(&str, &str, u32)] = &[
-        ("system-cjk", "/System/Library/Fonts/PingFang.ttc", 0),
+    const CANDIDATES: &[(&str, &str, u32, bool)] = &[
+        (FONT_NAME, "/System/Library/Fonts/SFNS.ttf", 0, true),
+        ("system-cjk", "/System/Library/Fonts/PingFang.ttc", 0, false),
         (
             "system-cjk-alt",
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
             0,
+            false,
         ),
         (
             "system-symbols",
             "/System/Library/Fonts/Apple Symbols.ttf",
             0,
+            false,
         ),
         (
             "system-unicode",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             0,
+            false,
         ),
     ];
     let mut loaded = Vec::new();
-    for &(name, path, index) in CANDIDATES {
+    for &(name, path, index, primary) in CANDIDATES {
         let spec = FontSpec {
             path: PathBuf::from(path),
             index,
@@ -288,7 +292,7 @@ fn load_system_fonts() -> Vec<LoadedFont> {
             loaded.push(LoadedFont {
                 name: name.into(),
                 data,
-                primary: false,
+                primary,
             });
         }
     }
@@ -503,6 +507,18 @@ mod tests {
                 // ASCII digits and letters must stay available on the primary UI font.
                 for ch in ['0', '9', 'A', 'z'] {
                     assert!(fonts.has_glyph(&prop, ch));
+                }
+                // On macOS, native keycap symbols must resolve to real glyphs.
+                #[cfg(target_os = "macos")]
+                for ch in [
+                    '⌃', '⌥', '⇧', '⌘', '↩', '⌫', '⌦', '⇥', '⎋', '↑', '↓', '←', '→', '⇞', '⇟', '↖',
+                    '↘',
+                ] {
+                    assert!(
+                        fonts.has_glyph(&prop, ch),
+                        "Proportional missing macOS keycap glyph U+{:X} ({ch})",
+                        ch as u32
+                    );
                 }
             });
         });

@@ -214,9 +214,35 @@ pub fn from_clipboard() -> Result<Option<Picture>, String> {
             let (width, height) = (data.width as u32, data.height as u32);
             from_rgba(width, height, data.bytes.into_owned()).map(Some)
         }
-        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(arboard::Error::ContentNotAvailable) => {
+            if let Ok(files) = clipboard.get().file_list()
+                && let Some(path) = files.into_iter().next()
+                && is_image_path(&path)
+            {
+                return from_path(&path).map(Some);
+            }
+            if let Ok(text) = clipboard.get_text()
+                && let Some(path) = crate::pick::path_from_text(&text)
+                && is_image_path(&path)
+            {
+                return from_path(&path).map(Some);
+            }
+            Ok(None)
+        }
         Err(e) => Err(fail(e)),
     }
+}
+
+/// Whether `path` has a supported image file extension.
+pub fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+            )
+        })
 }
 
 fn check_size(width: u32, height: u32) -> Result<(), String> {

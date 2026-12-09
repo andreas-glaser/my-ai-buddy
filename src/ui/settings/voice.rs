@@ -688,6 +688,7 @@ impl Settings {
         }
         self.fill_voice_defaults();
         if !self.draft.tts.same_server {
+            self.tts_key.ensure_loaded(ctx);
             let action = widgets::group(ui, Some("Authentication"), |rows| {
                 key_row(rows, &mut self.tts_key)
             });

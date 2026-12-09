@@ -43,8 +43,7 @@ pub fn show(
     if std::mem::take(&mut state.focus) {
         super::focus::activate(ui.ctx(), super::ASK_TITLE);
     }
-    let mut close =
-        ui.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested());
+    let mut close = super::close_requested(ui) || ui.input(|i| i.key_pressed(egui::Key::Escape));
     let fill = ui.visuals().panel_fill;
     let dark = theme::is_dark(ui);
 

@@ -840,12 +840,28 @@ impl Config {
     }
 }
 
+/// Optional directory overrides for isolated preview runs (macOS ignores XDG_*).
+const CONFIG_DIR_ENV: &str = "MAB_CONFIG_DIR";
+const DATA_DIR_ENV: &str = "MAB_DATA_DIR";
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 /// Where the app keeps data other than its config (the history file).
 pub fn data_dir() -> Option<PathBuf> {
+    if let Some(dir) = env_dir(DATA_DIR_ENV) {
+        return Some(dir);
+    }
     ProjectDirs::from("", "", APP_NAME).map(|d| d.data_dir().to_path_buf())
 }
 
 pub fn config_path() -> Option<PathBuf> {
+    if let Some(dir) = env_dir(CONFIG_DIR_ENV) {
+        return Some(dir.join("config.json"));
+    }
     ProjectDirs::from("", "", APP_NAME).map(|d| d.config_dir().join("config.json"))
 }
 

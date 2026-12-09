@@ -403,11 +403,22 @@ impl KeyField {
         }
     }
 
-    fn reset(&mut self, ctx: &egui::Context) {
+    fn clear_local(&mut self) {
         self.input.clear();
         self.shown = false;
         self.revealed = None;
         self.stored = None;
+    }
+
+    fn reset(&mut self, ctx: &egui::Context) {
+        self.clear_local();
+        self.ensure_loaded(ctx);
+    }
+
+    fn ensure_loaded(&mut self, ctx: &egui::Context) {
+        if self.stored.is_some() || self.lookup.running() {
+            return;
+        }
         let account = self.account;
         self.lookup
             .spawn(ctx, move || secrets::get(account).map(|key| key.is_some()));
@@ -681,13 +692,25 @@ impl Settings {
     }
 
     /// Called whenever the window is opened: show what is applied.
+    pub fn capturing(&self) -> bool {
+        self.capture.is_some()
+    }
+
     pub fn on_open(&mut self, ctx: &egui::Context) {
         self.draft = self.config.clone();
         self.problems.clear();
         self.sync_other_flags();
         self.stt_key.reset(ctx);
-        self.llm_key.reset(ctx);
-        self.tts_key.reset(ctx);
+        if self.draft.llm_shares_stt_server() {
+            self.llm_key.clear_local();
+        } else {
+            self.llm_key.reset(ctx);
+        }
+        if self.draft.tts.same_server {
+            self.tts_key.clear_local();
+        } else {
+            self.tts_key.reset(ctx);
+        }
         self.stt_result = None;
         self.llm_result = None;
         self.tts_result = None;
@@ -719,7 +742,8 @@ impl Settings {
     }
 
     fn cancel_capture(&mut self, shared: &Shared, hotkeys: &mut Option<Hotkeys>) {
-        if self.capture.take().is_some() {
+        if let Some((_, capture)) = self.capture.take() {
+            capture.cancel();
             self.resume_hotkeys(shared, hotkeys);
         }
         self.capture_error = None;
@@ -1503,6 +1527,7 @@ impl Settings {
             });
         }
         if !shares {
+            self.llm_key.ensure_loaded(ctx);
             let action = widgets::group(ui, Some("Authentication"), |rows| {
                 key_row(rows, &mut self.llm_key)
             });
@@ -1726,9 +1751,12 @@ impl Settings {
         let mut jump_hotkeys = false;
         let ask = hotkeys::label(self.config.hotkeys.active(Role::Ask));
         let window_sub = if ask.is_empty() {
-            "Paste (Ctrl+V), drop, or open a picture.".to_string()
+            format!("Paste ({}+V), drop, or open a picture.", super::CMD_LABEL)
         } else {
-            format!("Paste (Ctrl+V), drop, or open a picture; {ask} asks about it by voice.")
+            format!(
+                "Paste ({}+V), drop, or open a picture; {ask} asks about it by voice.",
+                super::CMD_LABEL
+            )
         };
         let read_hint = shortcut_pair_hint(
             self.config.hotkeys.active(Role::Image),
@@ -2194,6 +2222,165 @@ fn key_row(rows: &mut Rows<'_>, key: &mut KeyField) -> KeyAction {
     action
 }
 
+/// Maps an `egui::Key` to a token accepted by `hotkeys::parse`.
+/// Avoids `egui::Key::symbol_or_name()`, which emits Unicode arrow glyphs (`⏷`, etc.)
+/// that the hotkey parser does not accept.
+#[cfg(target_os = "macos")]
+fn mac_key_token(key: egui::Key) -> Option<&'static str> {
+    use egui::Key;
+    Some(match key {
+        Key::ArrowDown => "Down",
+        Key::ArrowLeft => "Left",
+        Key::ArrowRight => "Right",
+        Key::ArrowUp => "Up",
+        Key::Escape => "Escape",
+        Key::Tab => "Tab",
+        Key::Backspace => "BackSpace",
+        Key::Enter => "Return",
+        Key::Space => "space",
+        Key::Insert => "Insert",
+        Key::Delete => "Delete",
+        Key::Home => "Home",
+        Key::End => "End",
+        Key::PageUp => "Page_Up",
+        Key::PageDown => "Page_Down",
+        Key::Comma => ",",
+        Key::Minus => "-",
+        Key::Period => ".",
+        Key::Semicolon => ";",
+        Key::Slash => "/",
+        Key::Backslash => "\\",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Backtick => "`",
+        Key::Quote => "'",
+        Key::Equals => "=",
+        Key::A => "a",
+        Key::B => "b",
+        Key::C => "c",
+        Key::D => "d",
+        Key::E => "e",
+        Key::F => "f",
+        Key::G => "g",
+        Key::H => "h",
+        Key::I => "i",
+        Key::J => "j",
+        Key::K => "k",
+        Key::L => "l",
+        Key::M => "m",
+        Key::N => "n",
+        Key::O => "o",
+        Key::P => "p",
+        Key::Q => "q",
+        Key::R => "r",
+        Key::S => "s",
+        Key::T => "t",
+        Key::U => "u",
+        Key::V => "v",
+        Key::W => "w",
+        Key::X => "x",
+        Key::Y => "y",
+        Key::Z => "z",
+        Key::Num0 => "0",
+        Key::Num1 => "1",
+        Key::Num2 => "2",
+        Key::Num3 => "3",
+        Key::Num4 => "4",
+        Key::Num5 => "5",
+        Key::Num6 => "6",
+        Key::Num7 => "7",
+        Key::Num8 => "8",
+        Key::Num9 => "9",
+        Key::F1 => "F1",
+        Key::F2 => "F2",
+        Key::F3 => "F3",
+        Key::F4 => "F4",
+        Key::F5 => "F5",
+        Key::F6 => "F6",
+        Key::F7 => "F7",
+        Key::F8 => "F8",
+        Key::F9 => "F9",
+        Key::F10 => "F10",
+        Key::F11 => "F11",
+        Key::F12 => "F12",
+        Key::F13 => "F13",
+        Key::F14 => "F14",
+        Key::F15 => "F15",
+        Key::F16 => "F16",
+        Key::F17 => "F17",
+        Key::F18 => "F18",
+        Key::F19 => "F19",
+        Key::F20 => "F20",
+        _ => return None,
+    })
+}
+
+/// True for standalone modifier/lock keys that egui 0.38 emits as `Event::Key`
+/// presses while the user is holding modifiers before pressing the main key.
+#[cfg(target_os = "macos")]
+fn is_mac_modifier_key(key: egui::Key) -> bool {
+    matches!(
+        key,
+        egui::Key::ShiftLeft
+            | egui::Key::ShiftRight
+            | egui::Key::ControlLeft
+            | egui::Key::ControlRight
+            | egui::Key::AltLeft
+            | egui::Key::AltRight
+            | egui::Key::SuperLeft
+            | egui::Key::SuperRight
+            | egui::Key::CapsLock
+            | egui::Key::NumLock
+            | egui::Key::ScrollLock
+            | egui::Key::Fn
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn mac_capture_event(
+    key: egui::Key,
+    physical_key: Option<egui::Key>,
+    modifiers: egui::Modifiers,
+) -> Option<CaptureOutcome> {
+    if is_mac_modifier_key(key) || physical_key.is_some_and(is_mac_modifier_key) {
+        return None;
+    }
+    if !modifiers.any() && (physical_key == Some(egui::Key::Escape) || key == egui::Key::Escape) {
+        return Some(CaptureOutcome::Cancelled);
+    }
+    // Prefer the unshifted physical key: on macOS, Shift+/ reports logical
+    // Questionmark and Option+P composes π, whereas global-hotkey registers
+    // physical Carbon virtual keycodes.
+    let Some(token) = physical_key
+        .and_then(mac_key_token)
+        .or_else(|| mac_key_token(key))
+    else {
+        return Some(CaptureOutcome::Failed(format!(
+            "{}: this key cannot be used as a hotkey on macOS",
+            key.name()
+        )));
+    };
+    let mut parts = Vec::new();
+    if modifiers.ctrl {
+        parts.push("Ctrl");
+    }
+    if modifiers.alt {
+        parts.push("Alt");
+    }
+    if modifiers.shift {
+        parts.push("Shift");
+    }
+    if modifiers.mac_cmd {
+        parts.push("Super");
+    }
+    parts.push(token);
+    let text = parts.join("+");
+    Some(match hotkeys::parse(&text) {
+        Ok(spec) => CaptureOutcome::Hotkey(spec.to_string()),
+        Err(e) => CaptureOutcome::Failed(e),
+    })
+}
+
 /// macOS captures a hotkey from the window's own key events.
 #[cfg(target_os = "macos")]
 fn mac_capture(ui: &Ui) -> Option<CaptureOutcome> {
@@ -2201,35 +2388,15 @@ fn mac_capture(ui: &Ui) -> Option<CaptureOutcome> {
         input.events.iter().find_map(|event| {
             let egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
+                repeat: false,
                 modifiers,
-                ..
             } = event
             else {
                 return None;
             };
-            if !modifiers.any() && *key == egui::Key::Escape {
-                return Some(CaptureOutcome::Cancelled);
-            }
-            let mut parts = Vec::new();
-            if modifiers.ctrl {
-                parts.push("Ctrl".to_string());
-            }
-            if modifiers.alt {
-                parts.push("Alt".to_string());
-            }
-            if modifiers.shift {
-                parts.push("Shift".to_string());
-            }
-            if modifiers.mac_cmd {
-                parts.push("Cmd".to_string());
-            }
-            parts.push(key.symbol_or_name().to_string());
-            let text = parts.join("+");
-            Some(match hotkeys::parse(&text) {
-                Ok(_) => CaptureOutcome::Hotkey(text),
-                Err(e) => CaptureOutcome::Failed(e),
-            })
+            mac_capture_event(*key, *physical_key, *modifiers)
         })
     })
 }
@@ -2554,18 +2721,97 @@ mod tests {
 
     #[test]
     fn shortcut_pair_hint_formats_active_shortcuts_and_falls_back() {
+        let (area, full) = if cfg!(target_os = "macos") {
+            ("⌃+⌥+4", "⌃+⌥+3")
+        } else {
+            ("Ctrl+Alt+4", "Ctrl+Alt+3")
+        };
         assert_eq!(
             shortcut_pair_hint("Ctrl+Alt+4", "Ctrl+Alt+3", "Fallback"),
-            "Ctrl+Alt+4 (area) · Ctrl+Alt+3 (full screen)"
+            format!("{area} (area) · {full} (full screen)")
         );
         assert_eq!(
             shortcut_pair_hint("Ctrl+Alt+4", "", "Fallback"),
-            "Ctrl+Alt+4 (area)"
+            format!("{area} (area)")
         );
         assert_eq!(
             shortcut_pair_hint("", "Ctrl+Alt+3", "Fallback"),
-            "Ctrl+Alt+3 (full screen)"
+            format!("{full} (full screen)")
         );
         assert_eq!(shortcut_pair_hint("", "", "Fallback"), "Fallback");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_hotkey_capture_ignores_modifiers_and_maps_chords() {
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctrl_shift = egui::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        let opt_shift = egui::Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        let cmd_shift = egui::Modifiers {
+            shift: true,
+            mac_cmd: true,
+            command: true,
+            ..Default::default()
+        };
+        // Pressing modifier keys first must keep capture waiting for the main key.
+        for modifier in [
+            egui::Key::ShiftLeft,
+            egui::Key::ShiftRight,
+            egui::Key::ControlLeft,
+            egui::Key::AltLeft,
+            egui::Key::SuperLeft,
+            egui::Key::SuperRight,
+            egui::Key::Fn,
+        ] {
+            assert_eq!(mac_capture_event(modifier, Some(modifier), cmd_shift), None);
+        }
+        assert_eq!(
+            mac_capture_event(egui::Key::Escape, None, egui::Modifiers::NONE),
+            Some(CaptureOutcome::Cancelled)
+        );
+        assert_eq!(
+            mac_capture_event(egui::Key::Slash, Some(egui::Key::Slash), ctrl),
+            Some(CaptureOutcome::Hotkey("Ctrl+/".into()))
+        );
+        // Shift+/ emits logical Questionmark on macOS; physical Slash must win.
+        assert_eq!(
+            mac_capture_event(egui::Key::Questionmark, Some(egui::Key::Slash), ctrl_shift),
+            Some(CaptureOutcome::Hotkey("Ctrl+Shift+/".into()))
+        );
+        assert_eq!(
+            mac_capture_event(egui::Key::Num4, Some(egui::Key::Num4), opt_shift),
+            Some(CaptureOutcome::Hotkey("Alt+Shift+4".into()))
+        );
+        assert_eq!(
+            mac_capture_event(egui::Key::ArrowUp, Some(egui::Key::ArrowUp), ctrl),
+            Some(CaptureOutcome::Hotkey("Ctrl+Up".into()))
+        );
+        assert_eq!(
+            mac_capture_event(egui::Key::ArrowDown, Some(egui::Key::ArrowDown), ctrl),
+            Some(CaptureOutcome::Hotkey("Ctrl+Down".into()))
+        );
+        assert_eq!(
+            mac_capture_event(egui::Key::PageUp, Some(egui::Key::PageUp), cmd_shift),
+            Some(CaptureOutcome::Hotkey("Shift+Super+Page_Up".into()))
+        );
+        assert_eq!(
+            mac_capture_event(egui::Key::F18, Some(egui::Key::F18), egui::Modifiers::NONE),
+            Some(CaptureOutcome::Hotkey("F18".into()))
+        );
+        assert!(matches!(
+            mac_capture_event(egui::Key::A, Some(egui::Key::A), egui::Modifiers::NONE),
+            Some(CaptureOutcome::Failed(_))
+        ));
     }
 }

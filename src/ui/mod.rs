@@ -40,6 +40,35 @@ use transcribe::TranscribeState;
 const QUIT_GRACE: Duration = Duration::from_millis(1500);
 const PILL_HOVER_GRACE: Duration = Duration::from_millis(800);
 
+/// Platform modifier labels for in-window shortcut tooltips (`⌘`/`⌥`/`⌃` on macOS).
+#[cfg(target_os = "macos")]
+pub(super) const CMD_LABEL: &str = "⌘";
+#[cfg(not(target_os = "macos"))]
+pub(super) const CMD_LABEL: &str = "Ctrl";
+
+#[cfg(target_os = "macos")]
+pub(super) const ALT_LABEL: &str = "⌥";
+#[cfg(not(target_os = "macos"))]
+pub(super) const ALT_LABEL: &str = "Alt";
+
+#[cfg(target_os = "macos")]
+pub(super) const CTRL_LABEL: &str = "⌃";
+#[cfg(not(target_os = "macos"))]
+pub(super) const CTRL_LABEL: &str = "Ctrl";
+
+/// True when the window's close button was clicked, or `Cmd+W` was pressed on macOS.
+pub(super) fn close_requested(ui: &egui::Ui) -> bool {
+    ui.input(|i| {
+        i.viewport().close_requested()
+            || (cfg!(target_os = "macos")
+                && i.modifiers.mac_cmd
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+                && !i.modifiers.shift
+                && i.key_pressed(egui::Key::W))
+    })
+}
+
 pub struct App {
     shared: Arc<Shared>,
     settings: Settings,
@@ -173,6 +202,7 @@ pub fn root_viewport() -> ViewportBuilder {
         .with_position([0.0, 0.0])
         .with_decorations(false)
         .with_transparent(true)
+        .with_has_shadow(false)
         .with_taskbar(false)
         .with_active(false)
         .with_mouse_passthrough(true)
@@ -192,6 +222,7 @@ fn pill_viewport(monitor: egui::Vec2) -> ViewportBuilder {
         .with_position([(monitor.x - width) / 2.0, monitor.y - height - 96.0])
         .with_decorations(false)
         .with_transparent(true)
+        .with_has_shadow(false)
         .with_resizable(false)
         .with_taskbar(false)
         .with_active(false)
@@ -200,80 +231,60 @@ fn pill_viewport(monitor: egui::Vec2) -> ViewportBuilder {
         .with_override_redirect(true)
 }
 
-fn ask_viewport(monitor: egui::Vec2) -> ViewportBuilder {
-    let [width, height] = ask::SIZE;
+/// Base builder for every regular managed window. Explicitly sets
+/// `transparent = false` because eframe child viewports otherwise inherit
+/// `root_viewport()`'s `transparent = true`, which makes macOS titlebars
+/// see-through.
+fn managed_viewport(title: &'static str, size: [f32; 2], min_size: [f32; 2]) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_app_id(APP_ID)
         .with_icon(crate::icon::window_icon())
-        .with_title(ASK_TITLE)
-        .with_inner_size(ask::SIZE)
-        .with_min_inner_size([380.0, 240.0])
+        .with_title(title)
+        .with_transparent(false)
+        .with_inner_size(size)
+        .with_min_inner_size(min_size)
+}
+
+fn ask_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = ask::SIZE;
+    managed_viewport(ASK_TITLE, ask::SIZE, [380.0, 240.0])
         .with_position([(monitor.x - width) / 2.0, (monitor.y - height) / 2.0 - 40.0])
 }
 
 fn image_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = image::SIZE;
-    ViewportBuilder::default()
-        .with_app_id(APP_ID)
-        .with_icon(crate::icon::window_icon())
-        .with_title(IMAGE_TITLE)
-        .with_inner_size(image::SIZE)
-        .with_min_inner_size([480.0, 420.0])
-        .with_position([
-            (monitor.x - width) / 2.0,
-            ((monitor.y - height) / 2.0).max(0.0),
-        ])
+    managed_viewport(IMAGE_TITLE, image::SIZE, [480.0, 420.0]).with_position([
+        (monitor.x - width) / 2.0,
+        ((monitor.y - height) / 2.0).max(0.0),
+    ])
 }
 
 fn transcribe_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = transcribe::SIZE;
-    ViewportBuilder::default()
-        .with_app_id(APP_ID)
-        .with_icon(crate::icon::window_icon())
-        .with_title(TRANSCRIBE_TITLE)
-        .with_inner_size(transcribe::SIZE)
-        .with_min_inner_size(transcribe::MIN_SIZE)
-        .with_position([
-            (monitor.x - width) / 2.0,
-            ((monitor.y - height) / 2.0).max(0.0),
-        ])
+    managed_viewport(TRANSCRIBE_TITLE, transcribe::SIZE, transcribe::MIN_SIZE).with_position([
+        (monitor.x - width) / 2.0,
+        ((monitor.y - height) / 2.0).max(0.0),
+    ])
 }
 
 fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = polish::SIZE;
-    ViewportBuilder::default()
-        .with_app_id(APP_ID)
-        .with_icon(crate::icon::window_icon())
-        .with_title(POLISH_TITLE)
-        .with_inner_size(polish::SIZE)
-        .with_min_inner_size(polish::MIN_SIZE)
-        .with_position([
-            (monitor.x - width) / 2.0,
-            ((monitor.y - height) / 2.0).max(0.0),
-        ])
+    managed_viewport(POLISH_TITLE, polish::SIZE, polish::MIN_SIZE).with_position([
+        (monitor.x - width) / 2.0,
+        ((monitor.y - height) / 2.0).max(0.0),
+    ])
 }
 
 fn read_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = read_aloud::SIZE;
-    ViewportBuilder::default()
-        .with_app_id(APP_ID)
-        .with_icon(crate::icon::window_icon())
-        .with_title(READ_TITLE)
-        .with_inner_size(read_aloud::SIZE)
-        .with_min_inner_size([440.0, 360.0])
-        .with_position([
-            (monitor.x - width) / 2.0,
-            ((monitor.y - height) / 2.0).max(0.0),
-        ])
+    managed_viewport(READ_TITLE, read_aloud::SIZE, [440.0, 360.0]).with_position([
+        (monitor.x - width) / 2.0,
+        ((monitor.y - height) / 2.0).max(0.0),
+    ])
 }
 
 fn settings_viewport() -> ViewportBuilder {
-    ViewportBuilder::default()
-        .with_app_id(APP_ID)
-        .with_icon(crate::icon::window_icon())
-        .with_title(SETTINGS_TITLE)
-        .with_inner_size([820.0, 620.0])
-        .with_min_inner_size([700.0, 480.0])
+    managed_viewport(SETTINGS_TITLE, [820.0, 620.0], [700.0, 480.0])
 }
 
 impl eframe::App for App {
@@ -435,7 +446,11 @@ impl eframe::App for App {
             }
         }
 
-        if self.image.open {
+        // Hide the Image window while macOS `screencapture` is running so it
+        // never appears inside a screenshot triggered from the window itself.
+        let hide_image_for_capture =
+            cfg!(target_os = "macos") && matches!(status.phase, Phase::Capturing { .. });
+        if self.image.open && !hide_image_for_capture {
             let hints = self.settings.image_hints();
             let Self { image, shared, .. } = self;
             let mut close = false;
@@ -546,7 +561,9 @@ impl eframe::App for App {
                 ViewportId::from_hash_of("settings"),
                 settings_viewport(),
                 |ui, _class| {
-                    if ui.input(|i| i.viewport().close_requested()) {
+                    let closing = ui.input(|i| i.viewport().close_requested())
+                        || (!settings.capturing() && close_requested(ui));
+                    if closing {
                         ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
                         settings.on_close(ui.ctx(), shared, hotkeys);
                         *settings_open = false;
@@ -565,4 +582,34 @@ impl eframe::App for App {
 
 pub fn new_settings(config: crate::config::Config, load_error: Option<String>) -> Settings {
     Settings::new(config, load_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_windows_override_root_transparency_so_titlebars_stay_opaque() {
+        let monitor = egui::vec2(1920.0, 1080.0);
+        let root = root_viewport();
+        let pill = pill_viewport(monitor);
+        assert_eq!(root.transparent, Some(true));
+        assert_eq!(root.has_shadow, Some(false));
+        assert_eq!(pill.transparent, Some(true));
+        assert_eq!(pill.has_shadow, Some(false));
+        for (name, builder) in [
+            ("settings", settings_viewport()),
+            ("ask", ask_viewport(monitor)),
+            ("image", image_viewport(monitor)),
+            ("transcribe", transcribe_viewport(monitor)),
+            ("polish", polish_viewport(monitor)),
+            ("read_aloud", read_viewport(monitor)),
+        ] {
+            assert_eq!(
+                builder.transparent,
+                Some(false),
+                "{name} must explicitly set transparent=false so it does not inherit the invisible root's transparency"
+            );
+        }
+    }
 }

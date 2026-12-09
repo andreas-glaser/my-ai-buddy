@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+macOS support and `.dmg` packaging.
+
+- macOS: native app bundle (`MyAIBuddy.app`) and `.dmg` builds for Apple Silicon (`arm64`) and Intel (`x86_64`), with CI checks (`macos-15`) and release builds (`macos-15`, `macos-15-intel`).
+- macOS: global hotkeys (including F1–F20), native macOS keycap labels (`⌃`, `⌥`, `⇧`, `⌘`, arrows, etc.), reliable hotkey capture in Settings, and `⌘W` window closing.
+- macOS: focus handoff back to the previous app for Polish Replace and Image Insert (even while Settings is open), Screen Recording and Microphone permission handling, Finder-copied file paste for Image and Transcribe, and opaque native titlebars.
+- Keychain: cache API key reads per process and skip reading unused keys when sharing the speech server, avoiding repeated unlock prompts on startup.
+
 ## [0.2.0] - 2026-12-09
 
 Transcribe audio files.

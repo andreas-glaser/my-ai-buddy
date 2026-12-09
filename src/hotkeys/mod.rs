@@ -71,6 +71,7 @@ pub struct HotkeySpec {
     pub key: KeySpec,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const KEYSYM_ESCAPE: u32 = 0xff1b;
 const KEYSYM_F1: u32 = 0xffbe;
 const KEYSYM_F35: u32 = 0xffe0;
@@ -204,7 +205,9 @@ fn split(text: &str) -> (Vec<&str>, &str) {
     }
 }
 
-pub fn parse(text: &str) -> Result<HotkeySpec, String> {
+/// Parses the platform-neutral hotkey syntax without checking whether the
+/// current platform can register the key.
+fn parse_syntax(text: &str) -> Result<HotkeySpec, String> {
     if text.trim().is_empty() {
         return Err("is empty".into());
     }
@@ -229,12 +232,21 @@ pub fn parse(text: &str) -> Result<HotkeySpec, String> {
         KeySpec::Sym(raw) => is_function_like(raw),
     };
     if mods.is_empty() && !standalone_ok {
+        let mod_names = if cfg!(target_os = "macos") {
+            "⌃ Control, ⌥ Option, ⇧ Shift, or ⌘ Cmd"
+        } else {
+            "Ctrl, Alt, Shift, or Super"
+        };
         return Err(format!(
-            "\"{}\" needs a modifier (Ctrl, Alt, Shift, or Super) so normal typing keeps working",
+            "\"{}\" needs a modifier ({mod_names}) so normal typing keeps working",
             text.trim()
         ));
     }
-    let spec = HotkeySpec { mods, key };
+    Ok(HotkeySpec { mods, key })
+}
+
+pub fn parse(text: &str) -> Result<HotkeySpec, String> {
+    let spec = parse_syntax(text)?;
     supported_here(&spec)?;
     Ok(spec)
 }
@@ -270,9 +282,55 @@ fn printable(raw: u32) -> Option<char> {
     (!c.is_whitespace() && !c.is_control()).then_some(c)
 }
 
+/// Formats a parsed hotkey using macOS keycap symbols (`⌃`, `⌥`, `⇧`, `⌘`,
+/// `↩`, `⌫`, `⌦`, `⇥`, arrows) separated by `+` so `widgets::key_parts` splits
+/// them into individual keycap chips.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn format_macos_label(spec: &HotkeySpec) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (flag, symbol) in [
+        (Mods::CTRL, "⌃"),
+        (Mods::ALT, "⌥"),
+        (Mods::SHIFT, "⇧"),
+        (Mods::SUPER, "⌘"),
+    ] {
+        if spec.mods.contains(flag) {
+            parts.push(symbol.to_string());
+        }
+    }
+    let key = match spec.key {
+        KeySpec::Code(n) => format!("keycode:{n}"),
+        KeySpec::Sym(raw) => match printable(raw) {
+            Some(c) => c.to_ascii_uppercase().to_string(),
+            None => match keysym_name(raw).as_deref() {
+                Some("Return") => "↩".into(),
+                Some("BackSpace") => "⌫".into(),
+                Some("Delete") => "⌦".into(),
+                Some("Tab") => "⇥".into(),
+                Some("Escape") => "⎋".into(),
+                Some("Up") => "↑".into(),
+                Some("Down") => "↓".into(),
+                Some("Left") => "←".into(),
+                Some("Right") => "→".into(),
+                Some("space") => "Space".into(),
+                Some("Page_Up") => "⇞".into(),
+                Some("Page_Down") => "⇟".into(),
+                Some("Home") => "↖".into(),
+                Some("End") => "↘".into(),
+                Some(name) => name.to_string(),
+                None => "keycode:0".into(),
+            },
+        },
+    };
+    parts.push(key);
+    parts.join("+")
+}
+
 /// A friendly name for keys users know by hardware label, else the canonical string.
+/// On macOS, modifiers and named keys render with native Apple symbols (`⌃`, `⌥`,
+/// `⇧`, `⌘`, etc.), while config files keep the portable ASCII spelling.
 pub fn label(text: &str) -> String {
-    let Ok(spec) = parse(text) else {
+    let Ok(spec) = parse_syntax(text) else {
         return text.to_string();
     };
     let copilot_mods = Mods::SHIFT | Mods::SUPER;
@@ -282,7 +340,11 @@ pub fn label(text: &str) -> String {
     {
         return "Copilot key".into();
     }
-    spec.to_string()
+    if cfg!(target_os = "macos") {
+        format_macos_label(&spec)
+    } else {
+        spec.to_string()
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -332,6 +394,7 @@ pub fn on_release(mode: HotkeyMode, held_for: Duration) -> ReleaseAction {
 
 // ---------------------------------------------------------------- capture
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureEvent {
     pub pressed: bool,
@@ -346,6 +409,7 @@ pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A capture is complete once at least one key went down and everything is up
 /// again. A release with no press (the Space or Enter that clicked Record, let go
 /// after the capture began) must not end it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn capture_finished(events: &[CaptureEvent], nothing_down: bool) -> bool {
     nothing_down && events.iter().any(|e| e.pressed)
 }
@@ -358,6 +422,7 @@ pub enum CaptureOutcome {
 }
 
 /// Turns the keys seen between the first press and the last release into a hotkey string.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn capture_result(events: &[CaptureEvent]) -> CaptureOutcome {
     let mut mods = Mods::default();
     let mut keys: Vec<(u8, Option<u32>)> = Vec::new();
@@ -447,25 +512,29 @@ mod tests {
         );
     }
 
+    fn ps(text: &str) -> HotkeySpec {
+        parse_syntax(text).unwrap_or_else(|e| panic!("{text}: {e}"))
+    }
+
     #[test]
     fn parses_keysym_names_codes_and_letters() {
-        let copilot = p("Shift+Super+XF86TouchpadOff");
+        let copilot = ps("Shift+Super+XF86TouchpadOff");
         assert_eq!(copilot.mods, Mods::SHIFT | Mods::SUPER);
         assert_eq!(copilot.key, KeySpec::Sym(0x1008_ffb1));
-        assert_eq!(p("keycode:201").key, KeySpec::Code(201));
+        assert_eq!(ps("keycode:201").key, KeySpec::Code(201));
         assert_eq!(p("Ctrl+Alt+A"), p("alt + ctrl + a"));
         assert_eq!(p("Ctrl+space").key, KeySpec::Sym(0x20));
         assert_eq!(p("Ctrl+Space"), p("ctrl+SPACE"));
-        assert_eq!(p("Super+F23").key, KeySpec::Sym(sym("F23")));
-        assert_eq!(p("Ctrl++").key, KeySpec::Sym(Keysym::from_char('+').raw()));
+        assert_eq!(ps("Super+F23").key, KeySpec::Sym(sym("F23")));
+        assert_eq!(ps("Ctrl++").key, KeySpec::Sym(Keysym::from_char('+').raw()));
         assert_eq!(p("Ctrl+Enter"), p("Ctrl+Return"));
     }
 
     #[test]
     fn function_and_unmapped_keys_may_stand_alone() {
         assert!(parse("F9").is_ok());
-        assert!(parse("XF86TouchpadOff").is_ok());
-        assert!(parse("keycode:201").is_ok());
+        assert!(parse_syntax("XF86TouchpadOff").is_ok());
+        assert!(parse_syntax("keycode:201").is_ok());
     }
 
     #[test]
@@ -497,10 +566,7 @@ mod tests {
             "Ctrl+/",
             "Ctrl+Shift+/",
             "Ctrl+.",
-            "Shift+Super+XF86TouchpadOff",
             "Ctrl+Alt+Shift+K",
-            "Super+F23",
-            "keycode:201",
             "Ctrl+0",
             "Alt+Page_Up",
             "Ctrl+Return",
@@ -508,6 +574,11 @@ mod tests {
             let spec = p(text);
             assert_eq!(spec.to_string(), text, "canonical form");
             assert_eq!(p(&spec.to_string()), spec);
+        }
+        for text in ["Shift+Super+XF86TouchpadOff", "Super+F23", "keycode:201"] {
+            let spec = ps(text);
+            assert_eq!(spec.to_string(), text, "canonical form");
+            assert_eq!(ps(&spec.to_string()), spec);
         }
         assert_eq!(p("shift+ctrl+a").to_string(), "Ctrl+Shift+A");
     }
@@ -517,7 +588,17 @@ mod tests {
         assert_eq!(label("Shift+Super+XF86TouchpadOff"), "Copilot key");
         assert_eq!(label("Shift+Super+F23"), "Copilot key");
         assert_eq!(label("super+shift+f23"), "Copilot key");
-        assert_eq!(label("ctrl+shift+a"), "Ctrl+Shift+A");
+        if cfg!(target_os = "macos") {
+            assert_eq!(label("ctrl+shift+a"), "⌃+⇧+A");
+            assert_eq!(label("Super+K"), "⌘+K");
+            assert_eq!(label("Cmd+Shift+/"), "⇧+⌘+/");
+            assert_eq!(label("Ctrl+Alt+P"), "⌃+⌥+P");
+            assert_eq!(label("Alt+Shift+4"), "⌥+⇧+4");
+            assert_eq!(label("Ctrl+Return"), "⌃+↩");
+            assert_eq!(label("Alt+Left"), "⌥+←");
+        } else {
+            assert_eq!(label("ctrl+shift+a"), "Ctrl+Shift+A");
+        }
         assert_eq!(label("garbage+"), "garbage+");
         assert_eq!(label(""), "", "an unset hotkey reads as nothing");
     }
@@ -560,6 +641,7 @@ mod tests {
         assert!(capture_finished(&both, true));
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn captures_the_copilot_sequence() {
         let events = [
@@ -589,11 +671,14 @@ mod tests {
             capture_result(&events),
             CaptureOutcome::Hotkey("Ctrl+/".into())
         );
-        let unmapped = [ev(true, 201, None), ev(false, 201, None)];
-        assert_eq!(
-            capture_result(&unmapped),
-            CaptureOutcome::Hotkey("keycode:201".into())
-        );
+        #[cfg(not(target_os = "macos"))]
+        {
+            let unmapped = [ev(true, 201, None), ev(false, 201, None)];
+            assert_eq!(
+                capture_result(&unmapped),
+                CaptureOutcome::Hotkey("keycode:201".into())
+            );
+        }
     }
 
     #[test]

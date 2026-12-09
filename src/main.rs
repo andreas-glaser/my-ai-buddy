@@ -90,6 +90,54 @@ fn main() {
     }
 }
 
+fn setup_hotkeys(
+    commands: std::sync::mpsc::Sender<engine::Command>,
+    hotkey_config: &config::HotkeyConfig,
+    shared: &Arc<Shared>,
+) -> (Option<hotkeys::Hotkeys>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut hotkeys = match hotkeys::Hotkeys::new(commands) {
+        Ok(hotkeys) => Some(hotkeys),
+        Err(e) => {
+            problems.push(e);
+            None
+        }
+    };
+    if let Some(hotkeys) = &mut hotkeys {
+        let errors = hotkeys.apply(hotkey_config);
+        // Each refusal shows under its own row in Settings; one line here is enough.
+        if !errors.is_empty() {
+            let names: Vec<&str> = errors.iter().map(|(role, _)| role.label()).collect();
+            problems.push(format!(
+                "These hotkeys could not be set up: {}. Change them under Hotkeys in Settings.",
+                names.join(", ")
+            ));
+        }
+        shared.update(|s| s.hotkey_errors = errors);
+    }
+    (hotkeys, problems)
+}
+
+fn record_startup_problems(shared: &Arc<Shared>, problems: &[String]) {
+    if let Some(first) = problems.first() {
+        let text = first.clone();
+        let joined = problems.join("; ");
+        shared.update(|s| {
+            s.last_error = Some(match &s.last_error {
+                Some(existing) if !existing.is_empty() => format!("{existing}; {joined}"),
+                _ => joined,
+            });
+            if s.notice.is_none() {
+                s.notice = Some(engine::Notice {
+                    text,
+                    at: Instant::now(),
+                    kind: engine::NoticeKind::Error,
+                });
+            }
+        });
+    }
+}
+
 fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Result<(), String> {
     let loaded = config::load();
     let config = loaded.config.clone();
@@ -109,39 +157,16 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
         }
     };
 
-    let mut hotkeys = match hotkeys::Hotkeys::new(commands) {
-        Ok(hotkeys) => Some(hotkeys),
-        Err(e) => {
-            startup_problems.push(e);
-            None
-        }
+    #[cfg(not(target_os = "macos"))]
+    let mut hotkeys = {
+        let (hotkeys, hotkey_problems) = setup_hotkeys(commands, &config.hotkeys, &shared);
+        startup_problems.extend(hotkey_problems);
+        hotkeys
     };
-    if let Some(hotkeys) = &mut hotkeys {
-        let errors = hotkeys.apply(&config.hotkeys);
-        // Each refusal shows under its own row in Settings; one line here is enough.
-        if !errors.is_empty() {
-            let names: Vec<&str> = errors.iter().map(|(role, _)| role.label()).collect();
-            startup_problems.push(format!(
-                "These hotkeys could not be set up: {}. Change them under Hotkeys in Settings.",
-                names.join(", ")
-            ));
-        }
-        shared.update(|s| s.hotkey_errors = errors);
-    }
     if let Err(e) = autostart::ensure_on_launch(config.app.autostart) {
         startup_problems.push(e);
     }
-    if let Some(first) = startup_problems.first() {
-        let text = first.clone();
-        shared.update(|s| {
-            s.last_error = Some(startup_problems.join("; "));
-            s.notice = Some(engine::Notice {
-                text,
-                at: Instant::now(),
-                kind: engine::NoticeKind::Error,
-            });
-        });
-    }
+    record_startup_problems(&shared, &startup_problems);
     // With a settings-file problem the window opens even for --hidden, so it is seen.
     let show_settings = !hidden || loaded.error.is_some();
     if loaded.error.is_some() {
@@ -152,27 +177,40 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
         viewport: ui::root_viewport(),
         ..Default::default()
     };
+    #[cfg(target_os = "macos")]
+    let hotkey_config = config.hotkeys.clone();
     let settings = ui::new_settings(config, loaded.error);
     let shared_for_app = Arc::clone(&shared);
-    #[cfg(target_os = "macos")]
-    let mut hotkeys = hotkeys;
     eframe::run_native(
         "my-ai-buddy",
         options,
         Box::new(move |cc| {
+            // On macOS, GlobalHotKeyManager and TrayIcon both need NSApplication
+            // initialized on the main thread before they are created.
             #[cfg(target_os = "macos")]
-            let tray = match tray::start(&shared_for_app) {
-                Ok(tray) => Some(tray),
-                Err(e) => {
-                    log::warn!("{e}");
-                    None
-                }
+            let (tray, hotkeys) = {
+                let mut problems = Vec::new();
+                let tray = match tray::start(&shared_for_app) {
+                    Ok(tray) => Some(tray),
+                    Err(e) => {
+                        log::warn!("{e}");
+                        problems.push(e);
+                        None
+                    }
+                };
+                let (hotkeys, hotkey_problems) =
+                    setup_hotkeys(commands, &hotkey_config, &shared_for_app);
+                problems.extend(hotkey_problems);
+                record_startup_problems(&shared_for_app, &problems);
+                (tray, hotkeys)
             };
+            #[cfg(not(target_os = "macos"))]
+            let hotkeys = hotkeys.take();
             Ok(Box::new(ui::App::new(
                 &cc.egui_ctx,
                 shared_for_app,
                 settings,
-                hotkeys.take(),
+                hotkeys,
                 tray,
                 show_settings,
             )))

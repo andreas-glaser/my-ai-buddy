@@ -5,7 +5,7 @@
 //! window shows them and sends requests. Decoding a pasted or opened image runs
 //! on a worker thread so a large file never stalls the frame.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,6 @@ pub const SIZE: [f32; 2] = [760.0, 680.0];
 const COPIED_SHOWN: Duration = Duration::from_millis(1500);
 /// The picture's height in the window until it is clicked to show in full.
 const PREVIEW_HEIGHT: f32 = 240.0;
-const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
 /// What the window needs from the settings.
 pub struct Hints {
@@ -114,12 +113,6 @@ impl ImageState {
     }
 }
 
-fn has_image_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-}
-
 /// Draws the window. Returns the commands for the engine and whether the window
 /// should close (Escape, Close, the window's close button, or Insert).
 pub fn show(
@@ -130,7 +123,7 @@ pub fn show(
 ) -> (Vec<Command>, bool) {
     let ctx = ui.ctx().clone();
     let mut commands = Vec::new();
-    let mut close = ui.input(|i| i.viewport().close_requested());
+    let mut close = super::close_requested(ui);
     state.reading = status.reading.is_some();
     let input_focused = ctx.memory(|m| m.focused().is_some());
     if ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -204,7 +197,7 @@ pub fn show(
                     }
                     if ui
                         .add_enabled(!loading, egui::Button::new("Paste"))
-                        .on_hover_text("Ctrl+V")
+                        .on_hover_text(format!("{}+V", super::CMD_LABEL))
                         .clicked()
                     {
                         state.load(&ctx, picture::from_clipboard);
@@ -305,11 +298,20 @@ fn take_input(ctx: &egui::Context, state: &mut ImageState, input_focused: bool) 
     } else if let Some(path) = text.as_deref().and_then(pick::path_from_text) {
         if audio_file::is_audio_path(&path) {
             state.audio = Some(path);
-        } else if has_image_extension(&path) {
+        } else if picture::is_image_path(&path) {
             state.load(ctx, move || picture::from_path(&path).map(Some));
         }
     } else if text.is_some() {
-        state.error = Some("The clipboard holds text, not an image".into());
+        // On macOS, copying a file in Finder puts only its filename in plain
+        // text while the actual file URL is in the clipboard file list.
+        state.load(ctx, || {
+            if let Some(path) = output::clipboard_file()
+                && picture::is_image_path(&path)
+            {
+                return picture::from_path(&path).map(Some);
+            }
+            Err("The clipboard holds text, not an image".into())
+        });
     }
     if let Some(path) = dropped {
         if audio_file::is_audio_path(&path) {
@@ -339,9 +341,10 @@ fn drop_zone(ui: &mut Ui, state: &mut ImageState, ctx: &egui::Context, dark: boo
                 ui.label(RichText::new("Drop an image here").size(18.0).strong());
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new(
-                        "or paste one with Ctrl+V, open a file, or capture an area of the screen.",
-                    )
+                    RichText::new(format!(
+                        "or paste one with {}+V, open a file, or capture an area of the screen.",
+                        super::CMD_LABEL
+                    ))
                     .color(theme::muted(ui)),
                 );
                 let hotkey_hint = match (
@@ -782,21 +785,23 @@ fn pending_card(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
     fn only_image_files_are_taken_from_pasted_paths() {
-        assert!(has_image_extension(Path::new("/tmp/Shot.PNG")));
-        assert!(has_image_extension(Path::new("/tmp/a.jpeg")));
-        assert!(!has_image_extension(Path::new("/tmp/notes.txt")));
-        assert!(!has_image_extension(Path::new("/tmp/noext")));
+        assert!(picture::is_image_path(Path::new("/tmp/Shot.PNG")));
+        assert!(picture::is_image_path(Path::new("/tmp/a.jpeg")));
+        assert!(!picture::is_image_path(Path::new("/tmp/notes.txt")));
+        assert!(!picture::is_image_path(Path::new("/tmp/noext")));
     }
 
     #[test]
     fn audio_files_are_never_decoded_as_pictures() {
         for name in ["/tmp/a.mp3", "/tmp/a.M4A", "/tmp/a.webm", "/tmp/a.mp4"] {
             assert!(audio_file::is_audio_path(Path::new(name)), "{name}");
-            assert!(!has_image_extension(Path::new(name)), "{name}");
+            assert!(!picture::is_image_path(Path::new(name)), "{name}");
         }
         assert!(!audio_file::is_audio_path(Path::new("/tmp/a.png")));
     }

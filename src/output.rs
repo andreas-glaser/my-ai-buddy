@@ -1,6 +1,8 @@
 //! Delivering text to the focused app: paste, type, or clipboard only.
 
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicI32;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -84,7 +86,72 @@ pub fn deliver(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
 /// How long the window manager gets to move focus back to the user's app.
 const FOCUS_RETURN: Duration = Duration::from_millis(1500);
 
+/// PID of the last non-MyAIBuddy app that was frontmost when a hotkey or
+/// selection capture started, so Replace / Insert can return activation to it
+/// on macOS (where `LSUIElement` apps cannot `hide()` and closing one window
+/// hands focus to Settings if Settings is open).
+#[cfg(target_os = "macos")]
+static LAST_EXTERNAL_APP_PID: AtomicI32 = AtomicI32::new(0);
+
+/// Remembers the currently frontmost external app (macOS) before a MyAIBuddy
+/// window opens and takes focus.
+pub fn remember_frontmost_app() {
+    #[cfg(target_os = "macos")]
+    {
+        let ws = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        let ours = objc2_app_kit::NSRunningApplication::currentApplication();
+        if let Some(front) = ws.frontmostApplication()
+            && front != ours
+        {
+            let pid = front.processIdentifier();
+            if pid > 0 {
+                LAST_EXTERNAL_APP_PID.store(pid, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// Whether our own app currently owns keyboard focus.
+fn focus_is_ours_now() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let ours = objc2_app_kit::NSRunningApplication::currentApplication();
+        objc2_app_kit::NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map_or_else(|| ours.isActive(), |front| front == ours)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        focused_window_class().is_some_and(|names| focus_is_ours(&names))
+    }
+}
+
+/// On macOS, `LSUIElement` accessory apps cannot be hidden via `hide()`, and
+/// closing a dialog window leaves Settings focused when Settings is open.
+/// Activating the previously frontmost external app hands focus right back to
+/// it (with its text selection still intact).
+#[cfg(target_os = "macos")]
+fn yield_focus_if_ours() {
+    if !focus_is_ours_now() {
+        return;
+    }
+    let pid = LAST_EXTERNAL_APP_PID.load(Ordering::Relaxed);
+    if pid > 0
+        && let Some(target) =
+            objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        && !target.isTerminated()
+    {
+        let _ = target.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
+        return;
+    }
+    let app = objc2_app_kit::NSRunningApplication::currentApplication();
+    if app.isActive() {
+        let _ = app.hide();
+    }
+}
+
 /// Whether the window with focus is one of this app's (its WM_CLASS).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn focus_is_ours(names: &[String]) -> bool {
     names.iter().any(|name| name == crate::config::APP_NAME)
 }
@@ -93,15 +160,32 @@ fn focus_is_ours(names: &[String]) -> bool {
 /// in the user's app, so the paste never lands in our own window. If focus
 /// does not come back in time the text is only copied.
 pub fn deliver_after_focus_leaves(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Let the closing Polish / Image / Ask viewport tear down on the next
+        // UI frame before handing activation back to the previous app, so
+        // AppKit's window-close focus change cannot pull focus back to Settings.
+        thread::sleep(Duration::from_millis(60));
+        yield_focus_if_ours();
+    }
     let deadline = std::time::Instant::now() + FOCUS_RETURN;
-    while focused_window_class().is_some_and(|names| focus_is_ours(&names)) {
+    #[cfg(target_os = "macos")]
+    let mut last_yield = std::time::Instant::now();
+    while focus_is_ours_now() {
         if std::time::Instant::now() >= deadline {
             copy_text(text)?;
             return Err("Focus did not return to an app, so the text was copied instead".into());
         }
+        #[cfg(target_os = "macos")]
+        if last_yield.elapsed() >= Duration::from_millis(180) {
+            yield_focus_if_ours();
+            last_yield = std::time::Instant::now();
+        }
         thread::sleep(Duration::from_millis(30));
     }
-    // The app that just got focus back needs a moment before it takes keys.
+    // Wait for any held shortcut keys (e.g. Cmd+Return / Ctrl+Enter) to lift,
+    // and give the newly focused app a moment before it takes keys.
+    wait_for_modifiers_release();
     thread::sleep(Duration::from_millis(120));
     deliver(text, config)
 }
@@ -153,6 +237,21 @@ pub fn clipboard_text() -> Option<String> {
     first_text([read_selection(Selection::Clipboard), None])
 }
 
+// Reuse(clipboard, files): read a copied file path from the system clipboard
+/// A file path copied onto the system clipboard (such as Cmd+C in Finder or
+/// Ctrl+C in a Linux file manager), falling back to a `file://` URI or absolute
+/// path stored as plain text.
+pub fn clipboard_file() -> Option<std::path::PathBuf> {
+    if let Ok(files) = with_clipboard(|c| c.get().file_list())
+        && let Some(first) = files.into_iter().next()
+    {
+        return Some(first);
+    }
+    clipboard_text()
+        .as_deref()
+        .and_then(crate::pick::path_from_text)
+}
+
 // Reuse(clipboard, selection): read the selected text, else the clipboard
 /// The text to read aloud: the current selection (X11 PRIMARY), else the
 /// clipboard. macOS has no PRIMARY, so there it is the clipboard. `None` when
@@ -170,6 +269,7 @@ pub fn selected_text() -> Option<String> {
 /// clipboard. In terminals we never send `Ctrl+C` (SIGINT) and read `PRIMARY`
 /// / `Clipboard` directly instead.
 pub fn grab_selection() -> Option<String> {
+    remember_frontmost_app();
     let is_terminal =
         focused_window_class().is_some_and(|n| keys_for_window(&n) != PasteKeys::CtrlV);
     if is_terminal {
@@ -285,7 +385,14 @@ fn paste(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
 
 fn new_enigo() -> Result<Enigo, String> {
     Enigo::new(&Settings::default()).map_err(|e| {
-        format!("Cannot send keystrokes ({e}). On macOS, allow Accessibility access for this app; on Linux an X11 session is required.")
+        if cfg!(target_os = "macos") {
+            format!(
+                "Cannot send keystrokes ({e}). Allow Accessibility access for {} in System Settings → Privacy & Security → Accessibility",
+                display_name!()
+            )
+        } else {
+            format!("Cannot send keystrokes ({e}). An X11 session is required")
+        }
     })
 }
 
@@ -467,7 +574,27 @@ fn wait_for_modifiers_release() {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn wait_for_modifiers_release() {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state_id: i32) -> u64;
+    }
+
+    // kCGEventSourceStateCombinedSessionState = 0.
+    // Shift (1<<17) | Control (1<<18) | Alternate/Option (1<<19) | Command (1<<20).
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const MODS: u64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
+    let deadline = std::time::Instant::now() + Duration::from_millis(450);
+    while std::time::Instant::now() < deadline {
+        if (unsafe { CGEventSourceFlagsState(COMBINED_SESSION_STATE) } & MODS) == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn wait_for_modifiers_release() {
     thread::sleep(Duration::from_millis(120));
 }
@@ -501,7 +628,7 @@ fn send_chord(modifiers: &[Key], key: Key, name: &str) -> Result<(), String> {
     result
 }
 
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -573,6 +700,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn paste_shortcuts() {
         assert_eq!(
@@ -587,5 +715,18 @@ mod tests {
             paste_keys(PasteKeys::ShiftInsert),
             (vec![Key::Shift], Key::Insert)
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_paste_and_copy_use_fixed_cmd_keycodes() {
+        for keys in [
+            PasteKeys::CtrlV,
+            PasteKeys::CtrlShiftV,
+            PasteKeys::ShiftInsert,
+        ] {
+            assert_eq!(paste_keys(keys), (vec![Key::Meta], Key::Other(0x09)));
+        }
+        assert_eq!(copy_keys(), (vec![Key::Meta], Key::Other(0x08)));
     }
 }
