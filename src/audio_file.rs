@@ -1,6 +1,7 @@
 //! Audio files the user hands to the app: which extensions are audio, the
 //! content type each is sent as, and reading one from disk within a size limit.
-//! The app never decodes these; the server reads the format. Voice cloning and
+//! The server reads the format; the app decodes a file only to split one the
+//! server refuses as too long (`audio_decode`). Voice cloning and
 //! transcription share this single table.
 
 use std::io::Read;
@@ -10,8 +11,10 @@ use std::path::Path;
 pub const TRANSCRIBE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
 /// What a refused file is told.
-pub const UNSUPPORTED: &str =
-    concat!(display_name!(), " can transcribe MP3, M4A, WAV, OGG, Opus, FLAC, and WebM files");
+pub const UNSUPPORTED: &str = concat!(
+    display_name!(),
+    " can transcribe MP3, M4A, WAV, OGG, Opus, FLAC, and WebM files"
+);
 
 /// Every accepted extension (lower case) and the content type it is sent as.
 const FORMATS: [(&str, &str); 12] = [
@@ -212,10 +215,18 @@ mod tests {
         assert_eq!(load(&none, 1000).err().as_deref(), Some(UNSUPPORTED));
         let empty = dir.join("empty.mp3");
         std::fs::write(&empty, b"").unwrap();
-        assert_eq!(load(&empty, 1000).err().as_deref(), Some("The file is empty"));
+        assert_eq!(
+            load(&empty, 1000).err().as_deref(),
+            Some("The file is empty")
+        );
         let big = dir.join("big.wav");
         std::fs::write(&big, vec![0u8; 11]).unwrap();
-        assert!(load(&big, 10).err().unwrap().starts_with("The file is over"));
+        assert!(
+            load(&big, 10)
+                .err()
+                .unwrap()
+                .starts_with("The file is over")
+        );
         assert_eq!(load(&big, 11).unwrap().bytes.len(), 11, "exactly the limit");
         let folder = dir.join("folder.mp3");
         std::fs::create_dir(&folder).unwrap();

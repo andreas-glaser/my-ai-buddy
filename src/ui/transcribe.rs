@@ -1,13 +1,15 @@
 //! The Transcribe window: an audio file goes to the speech-to-text server and
 //! the transcript comes back to read and copy.
 //!
-//! The file is read into memory on a worker thread, sent as it is (the server
-//! reads the format; nothing is decoded here), and dropped when the window
-//! closes. Only counts and, with history on, the transcript are kept.
+//! The file is read into memory on a worker thread and sent as it is (the
+//! server reads the format). Only when the server refuses it as too long is it
+//! decoded here and sent in pieces (`stt::transcribe_file_splitting`). It is
+//! dropped when the window closes. Only counts and, with history on, the
+//! transcript are kept.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin, RichText, Ui};
@@ -46,12 +48,16 @@ struct Loaded {
 struct Done {
     result: Result<String, String>,
     elapsed_ms: u64,
+    /// The decoded length when the file was split, else 0.
+    audio_ms: u64,
 }
 
 /// The request in flight.
 struct Run {
-    /// Set once the request body has been sent.
-    uploaded: Arc<AtomicBool>,
+    /// What the window says while it works.
+    stage: Arc<Mutex<String>>,
+    /// Set to stop sending pieces.
+    cancel: Arc<AtomicBool>,
     /// "MP3 file, 4.2 MB": what history keeps instead of the file's name.
     description: String,
 }
@@ -89,6 +95,7 @@ impl TranscribeState {
     /// Forgets the file and the transcript with the closed window; a request
     /// still in flight is abandoned and its result dropped.
     pub fn closed(&mut self) {
+        self.abandon();
         *self = Self::default();
     }
 
@@ -112,6 +119,9 @@ impl TranscribeState {
 
     /// Drops the request in flight and everything shown from the last file.
     fn abandon(&mut self) {
+        if let Some(run) = &self.run {
+            run.cancel.store(true, Ordering::Release);
+        }
         self.running = Task::idle();
         self.run = None;
         self.file = None;
@@ -124,9 +134,11 @@ impl TranscribeState {
     fn begin(&mut self, ctx: &egui::Context, hints: &Hints, loaded: Loaded) {
         let Loaded { audio, name } = loaded;
         self.file = Some((name, audio_file::format_size(audio.bytes.len() as u64)));
-        let uploaded = Arc::new(AtomicBool::new(false));
+        let stage = Arc::new(Mutex::new(UPLOADING.to_string()));
+        let cancel = Arc::new(AtomicBool::new(false));
         self.run = Some(Run {
-            uploaded: Arc::clone(&uploaded),
+            stage: Arc::clone(&stage),
+            cancel: Arc::clone(&cancel),
             description: audio.describe(),
         });
         let hints = hints.clone();
@@ -146,35 +158,42 @@ impl TranscribeState {
                 content_type: audio.content_type,
                 bytes: &audio.bytes,
             };
-            let result = stt::transcribe_file_with_progress(
+            let result = stt::transcribe_file_splitting(
                 &server,
                 &file,
+                &audio.extension,
                 Timeouts::stt_for_file(audio.bytes.len()),
-                || {
-                    uploaded.store(true, Ordering::Release);
+                &cancel,
+                |progress| {
+                    *stage.lock().unwrap_or_else(|p| p.into_inner()) = stage_text(progress);
                     wake.request_repaint();
                 },
             );
+            let (result, audio_ms) = match result {
+                Ok(t) => (Ok(t.text), t.audio_ms),
+                Err(e) => (Err(e), 0),
+            };
             Done {
                 result,
                 elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                audio_ms,
             }
         });
     }
 
     fn finish(&mut self, done: Done, hints: &Hints, shared: &Shared) {
         let run = self.run.take();
-        match done.result {
+        match &done.result {
             Ok(text) => {
                 if !text.is_empty() {
-                    self.copy(&text);
+                    self.copy(text);
                     if let Some(run) = &run {
-                        record(hints, &run.description, &text, done.elapsed_ms, shared);
+                        record(hints, &run.description, text, &done, shared);
                     }
                 }
-                self.result = Some(text);
+                self.result = Some(text.clone());
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => self.error = Some(e.clone()),
         }
     }
 
@@ -215,6 +234,7 @@ impl TranscribeState {
         if let Some(done) = self.running.poll_or(|| Done {
             result: Err("The transcription stopped unexpectedly".into()),
             elapsed_ms: 0,
+            audio_ms: 0,
         }) {
             self.finish(done, hints, shared);
         }
@@ -242,6 +262,21 @@ impl TranscribeState {
     }
 }
 
+const UPLOADING: &str = "Uploading\u{2026}";
+
+fn stage_text(progress: stt::Progress) -> String {
+    match progress {
+        stt::Progress::Transcribing => "Transcribing\u{2026}".into(),
+        stt::Progress::Splitting => {
+            "The file is too long for the server; splitting it\u{2026}".into()
+        }
+        stt::Progress::Part { n, of: Some(of) } if n <= of => {
+            format!("Transcribing part {n} of {of}\u{2026}")
+        }
+        stt::Progress::Part { n, .. } => format!("Transcribing part {n}\u{2026}"),
+    }
+}
+
 const NO_FILE_ON_CLIPBOARD: &str = "The clipboard holds no copied file";
 
 /// Reads the file for transcription, up to the size limit.
@@ -255,7 +290,8 @@ fn read(path: &std::path::Path) -> Result<Loaded, String> {
 
 /// Keeps what a finished transcription leaves behind: a history entry when
 /// history is on (the file's description, never its name), and counts.
-fn record(hints: &Hints, description: &str, text: &str, elapsed_ms: u64, shared: &Shared) {
+fn record(hints: &Hints, description: &str, text: &str, done: &Done, shared: &Shared) {
+    let elapsed_ms = done.elapsed_ms;
     if hints.history_enabled {
         let entry = history::Entry::now(
             history::Kind::Transcribe,
@@ -264,7 +300,7 @@ fn record(hints: &Hints, description: &str, text: &str, elapsed_ms: u64, shared:
         )
         .with_models(&hints.model, None)
         .with_timings(history::Timings {
-            audio_ms: 0,
+            audio_ms: done.audio_ms,
             transcribe_ms: elapsed_ms,
             llm_ms: None,
             total_ms: elapsed_ms,
@@ -378,7 +414,8 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
                     }
                 }
                 if running && ui.button("Cancel").clicked() {
-                    // The request thread may finish in the background; its result is dropped.
+                    // Stops the pieces still to send; a request in flight may finish in the
+                    // background, and its result is dropped.
                     state.abandon();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -405,11 +442,11 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
             if loading {
                 widgets::busy_label(ui, "Reading the file…");
             } else if state.running.running() {
-                let uploaded = state
-                    .run
-                    .as_ref()
-                    .is_some_and(|run| run.uploaded.load(Ordering::Acquire));
-                widgets::busy_label(ui, if uploaded { "Transcribing…" } else { "Uploading…" });
+                let stage = state.run.as_ref().map_or_else(
+                    || UPLOADING.to_string(),
+                    |run| run.stage.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+                );
+                widgets::busy_label(ui, &stage);
             } else if let Some(text) = &state.result {
                 transcript_card(ui, text, dark);
             } else if !state.busy() {

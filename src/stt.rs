@@ -1,9 +1,11 @@
 //! Speech-to-text through any OpenAI-compatible `/audio/transcriptions` server.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde_json::Value;
 
-use crate::audio;
 use crate::http::{self, Timeouts};
+use crate::{audio, audio_decode};
 
 /// How errors name this server; the UI calls it the speech model.
 pub const SERVICE: &str = "Speech model server";
@@ -111,16 +113,164 @@ pub fn transcribe_file_with_progress(
     timeouts: Timeouts,
     on_uploaded: impl FnOnce(),
 ) -> Result<String, String> {
-    let reply = send_with_progress(server, audio, timeouts, on_uploaded)?;
-    let text = http::expect_success(SERVICE, reply)?;
+    transcribe_detailed(server, audio, timeouts, on_uploaded).map_err(|f| f.message)
+}
+
+/// A failed request: the message to show, and the HTTP status when the
+/// server answered at all.
+pub struct Failure {
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+/// Servers answer 413 for audio that is too long or too large.
+pub fn is_too_long(status: Option<u16>) -> bool {
+    status == Some(413)
+}
+
+fn transcribe_detailed(
+    server: &Server,
+    audio: &AudioFile,
+    timeouts: Timeouts,
+    on_uploaded: impl FnOnce(),
+) -> Result<String, Failure> {
+    let unanswered = |message: String| Failure {
+        status: None,
+        message,
+    };
+    let reply = send_with_progress(server, audio, timeouts, on_uploaded).map_err(unanswered)?;
+    let status = reply.status;
+    let text = http::expect_success(SERVICE, reply).map_err(|message| Failure {
+        status: Some(status),
+        message,
+    })?;
     let json: Value = serde_json::from_str(&text).map_err(|_| {
-        format!("{SERVICE} sent a reply that is not JSON; is the URL an OpenAI-style /v1 endpoint?")
+        unanswered(format!(
+            "{SERVICE} sent a reply that is not JSON; is the URL an OpenAI-style /v1 endpoint?"
+        ))
     })?;
     json["text"]
         .as_str()
         .map(|t| t.trim().to_string())
-        .ok_or_else(|| format!("{SERVICE} reply has no \"text\" field"))
+        .ok_or_else(|| unanswered(format!("{SERVICE} reply has no \"text\" field")))
 }
+
+/// Where a transcription of a long file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// The whole file was sent; the server is working.
+    Transcribing,
+    /// The server refused the file as too long; it is being split.
+    Splitting,
+    /// Sending piece `n`, of about `of` when the file's length is known.
+    Part { n: usize, of: Option<usize> },
+}
+
+/// A finished transcription.
+pub struct Transcript {
+    pub text: String,
+    /// The decoded length when the file was split, otherwise 0 (not known
+    /// without decoding).
+    pub audio_ms: u64,
+}
+
+/// Why splitting a file did not give a transcript.
+enum SplitError {
+    /// The file could not be decoded, or is too long to split.
+    Unsplittable(String),
+    /// A request failed, or the work was cancelled.
+    Failed(String),
+}
+
+/// Sends the whole file; when the server refuses it as too long (HTTP 413),
+/// decodes it here and sends pieces of at most a minute one after another,
+/// joining the transcripts. `cancel` is checked between pieces.
+pub fn transcribe_file_splitting(
+    server: &Server,
+    file: &AudioFile,
+    extension: &str,
+    timeouts: Timeouts,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(Progress),
+) -> Result<Transcript, String> {
+    let failure = match transcribe_detailed(server, file, timeouts, || {
+        on_progress(Progress::Transcribing);
+    }) {
+        Ok(text) => return Ok(Transcript { text, audio_ms: 0 }),
+        Err(failure) => failure,
+    };
+    if !is_too_long(failure.status) {
+        return Err(failure.message);
+    }
+    on_progress(Progress::Splitting);
+    match transcribe_pieces(server, file.bytes, extension, cancel, &mut on_progress) {
+        Ok(transcript) => Ok(transcript),
+        Err(SplitError::Unsplittable(why)) => {
+            Err(format!("{}; splitting it failed: {why}", failure.message))
+        }
+        Err(SplitError::Failed(message)) => Err(message),
+    }
+}
+
+fn transcribe_pieces(
+    server: &Server,
+    bytes: &[u8],
+    extension: &str,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(Progress),
+) -> Result<Transcript, SplitError> {
+    let mut decoder =
+        audio_decode::Decoder::open(bytes, extension).map_err(SplitError::Unsplittable)?;
+    let of = decoder.estimated_pieces();
+    let mut texts: Vec<String> = Vec::new();
+    let mut n = 0;
+    loop {
+        let piece = match decoder.next_piece(cancel) {
+            Ok(Some(piece)) => piece,
+            Ok(None) => break,
+            Err(audio_decode::Error::Cancelled) => {
+                return Err(SplitError::Failed(CANCELLED.into()));
+            }
+            Err(audio_decode::Error::Failed(why)) => return Err(SplitError::Unsplittable(why)),
+        };
+        if cancel.load(Ordering::Acquire) {
+            return Err(SplitError::Failed(CANCELLED.into()));
+        }
+        n += 1;
+        if audio_decode::is_silent(&piece) {
+            continue;
+        }
+        on_progress(Progress::Part { n, of });
+        let wav = audio::encode_wav(&piece, audio::TARGET_RATE);
+        drop(piece);
+        let clip = AudioFile {
+            filename: "audio.wav",
+            content_type: "audio/wav",
+            bytes: &wav,
+        };
+        match transcribe_detailed(server, &clip, timeouts_for_wav(wav.len()), || {}) {
+            Ok(text) if text.is_empty() => {}
+            Ok(text) => texts.push(text),
+            Err(failure) if is_too_long(failure.status) => {
+                return Err(SplitError::Failed(format!(
+                    "{SERVICE} refused even a piece of under a minute as too long, so it \
+                     cannot transcribe this file ({})",
+                    failure.message
+                )));
+            }
+            Err(failure) => {
+                return Err(SplitError::Failed(format!("Part {n}: {}", failure.message)));
+            }
+        }
+    }
+    Ok(Transcript {
+        text: texts.join(" "),
+        audio_ms: decoder.decoded_ms(),
+    })
+}
+
+/// The message of a transcription stopped by Cancel.
+pub const CANCELLED: &str = "Cancelled";
 
 fn models_endpoint(base_url: &str) -> String {
     http::models_endpoint(base_url, "/audio/transcriptions")
@@ -386,6 +536,177 @@ mod tests {
         };
         let err = test(&server(&base, None)).unwrap_err();
         assert!(err.contains("connection refused"), "{err}");
+    }
+
+    const TOO_LONG: &str = r#"{"error": {"message": "Audio exceeds the length limit"}}"#;
+
+    fn tone_wav(seconds: usize) -> Vec<u8> {
+        let samples: Vec<i16> = (0..seconds * 16_000)
+            .map(|i| (8000.0 * (i as f32 * 0.17).sin()) as i16)
+            .collect();
+        audio::encode_wav(&samples, 16_000)
+    }
+
+    fn split(
+        base_url: &str,
+        bytes: &[u8],
+        extension: &str,
+        cancel: &AtomicBool,
+    ) -> (Result<Transcript, String>, Vec<Progress>) {
+        let file = AudioFile {
+            filename: "audio.wav",
+            content_type: "audio/wav",
+            bytes,
+        };
+        let mut seen = Vec::new();
+        let result = transcribe_file_splitting(
+            &server(base_url, None),
+            &file,
+            extension,
+            Timeouts::PROBE,
+            cancel,
+            |p| seen.push(p),
+        );
+        (result, seen)
+    }
+
+    #[test]
+    fn only_413_means_too_long() {
+        assert!(is_too_long(Some(413)));
+        assert!(!is_too_long(Some(400)));
+        assert!(!is_too_long(Some(500)));
+        assert!(!is_too_long(None));
+    }
+
+    #[test]
+    fn a_file_the_server_takes_is_not_split() {
+        let fake = serve(respond(200, r#"{"text": " whole "}"#));
+        let (result, seen) = split(&fake.base_url, &tone_wav(1), "wav", &AtomicBool::new(false));
+        let transcript = result.unwrap();
+        assert_eq!(
+            (transcript.text.as_str(), transcript.audio_ms),
+            ("whole", 0)
+        );
+        assert_eq!(seen, vec![Progress::Transcribing]);
+    }
+
+    #[test]
+    fn a_too_long_file_is_split_and_the_transcripts_joined() {
+        let fake = serve_sequence(vec![
+            respond(413, TOO_LONG),
+            respond(200, r#"{"text": "one"}"#),
+            respond(200, r#"{"text": "  "}"#),
+            respond(200, r#"{"text": "three"}"#),
+        ]);
+        let (result, seen) = split(
+            &fake.base_url,
+            &tone_wav(130),
+            "wav",
+            &AtomicBool::new(false),
+        );
+        let transcript = result.unwrap();
+        assert_eq!(transcript.text, "one three", "empty parts add nothing");
+        assert_eq!(transcript.audio_ms, 130_000);
+        let part = |n| Progress::Part { n, of: Some(3) };
+        assert_eq!(
+            seen,
+            vec![
+                Progress::Transcribing,
+                Progress::Splitting,
+                part(1),
+                part(2),
+                part(3)
+            ]
+        );
+        let whole = fake.request.recv_timeout(Duration::from_secs(5)).unwrap();
+        let first = fake.request.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(whole.len() > 4_000_000, "the whole file goes first");
+        assert!(
+            (1_900_000..2_000_000).contains(&first.len()),
+            "a piece is a minute of 16 kHz WAV, got {} bytes",
+            first.len()
+        );
+    }
+
+    #[test]
+    fn a_silent_file_sends_no_pieces() {
+        let fake = serve(respond(413, TOO_LONG));
+        let silence = audio::encode_wav(&vec![0i16; 16_000 * 90], 16_000);
+        let (result, seen) = split(&fake.base_url, &silence, "wav", &AtomicBool::new(false));
+        assert_eq!(result.unwrap().text, "");
+        assert_eq!(seen, vec![Progress::Transcribing, Progress::Splitting]);
+    }
+
+    #[test]
+    fn a_piece_the_server_still_refuses_is_explained() {
+        let fake = serve_sequence(vec![respond(413, TOO_LONG), respond(413, TOO_LONG)]);
+        let (result, _) = split(
+            &fake.base_url,
+            &tone_wav(70),
+            "wav",
+            &AtomicBool::new(false),
+        );
+        let err = result.err().unwrap();
+        assert!(err.contains("under a minute"), "{err}");
+    }
+
+    #[test]
+    fn a_failing_piece_names_its_number() {
+        let fake = serve_sequence(vec![
+            respond(413, TOO_LONG),
+            respond(200, r#"{"text": "one"}"#),
+            respond(500, "boom"),
+        ]);
+        let (result, _) = split(
+            &fake.base_url,
+            &tone_wav(130),
+            "wav",
+            &AtomicBool::new(false),
+        );
+        let err = result.err().unwrap();
+        assert!(err.starts_with("Part 2: "), "{err}");
+        assert!(err.contains("HTTP 500"), "{err}");
+    }
+
+    #[test]
+    fn an_undecodable_file_keeps_the_servers_message_and_says_why() {
+        let fake = serve(respond(413, TOO_LONG));
+        let (result, seen) = split(
+            &fake.base_url,
+            &[9u8; 2048],
+            "opus",
+            &AtomicBool::new(false),
+        );
+        let err = result.err().unwrap();
+        assert!(
+            err.starts_with(
+                "Speech model server returned HTTP 413: Audio exceeds the length limit; \
+                 splitting it failed: "
+            ),
+            "{err}"
+        );
+        assert!(err.contains("OPUS"), "{err}");
+        assert_eq!(seen, vec![Progress::Transcribing, Progress::Splitting]);
+    }
+
+    #[test]
+    fn other_errors_are_not_split_and_keep_their_text() {
+        let fake = serve(respond(500, "boom"));
+        let (result, seen) = split(&fake.base_url, &tone_wav(1), "wav", &AtomicBool::new(false));
+        let err = result.err().unwrap();
+        assert!(
+            err.contains("HTTP 500") && !err.contains("splitting"),
+            "{err}"
+        );
+        assert_eq!(seen, vec![Progress::Transcribing]);
+    }
+
+    #[test]
+    fn cancelling_stops_before_the_first_piece() {
+        let fake = serve(respond(413, TOO_LONG));
+        let (result, seen) = split(&fake.base_url, &tone_wav(70), "wav", &AtomicBool::new(true));
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert_eq!(seen, vec![Progress::Transcribing, Progress::Splitting]);
     }
 
     #[test]

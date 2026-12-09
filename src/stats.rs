@@ -432,11 +432,7 @@ impl Store {
         self.update(|stats| stats.add_saved_audio(saved, now))
     }
 
-    pub fn record_transcription(
-        &self,
-        file: &Transcription<'_>,
-        now: u64,
-    ) -> Result<(), String> {
+    pub fn record_transcription(&self, file: &Transcription<'_>, now: u64) -> Result<(), String> {
         self.update(|stats| stats.add_transcription(file, now))
     }
 
