@@ -359,6 +359,7 @@ impl HistoryView {
                     (KindFilter::Only(Kind::Polish), "Polish".to_string()),
                     (KindFilter::Only(Kind::Image), "Image".to_string()),
                     (KindFilter::Only(Kind::Screenshot), "Screenshot".to_string()),
+                    (KindFilter::Only(Kind::Transcribe), "Transcribe".to_string()),
                 ];
                 widgets::choice_width(ui, "history-kind", &mut self.kind, &kinds, 118.0);
                 ui.add(
@@ -656,6 +657,7 @@ pub fn kind_color(kind: Kind, dark: bool) -> Color32 {
         Kind::Polish => Tint::Rose,
         Kind::Image => Tint::Amber,
         Kind::Screenshot => Tint::Teal,
+        Kind::Transcribe => Tint::Purple,
     };
     theme::tint(tint, dark)
 }
@@ -683,7 +685,7 @@ fn had_speech(timings: &Timings) -> bool {
 /// The muted header metadata: "0:07 · 0.9 s" (recording length, processing
 /// time), or only the processing time when nothing was recorded.
 pub fn meta_text(timings: &Timings) -> String {
-    if !had_speech(timings) {
+    if timings.audio_ms == 0 {
         return format_duration(timings.total_ms, 1);
     }
     format!(
@@ -702,10 +704,13 @@ pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
     };
     let mut parts = Vec::new();
     if had_speech(timings) {
-        parts.push(format!(
-            "Recording {}",
-            format_duration(timings.audio_ms, 1)
-        ));
+        // A transcribed file has no recording: only the request's time.
+        if timings.audio_ms > 0 {
+            parts.push(format!(
+                "Recording {}",
+                format_duration(timings.audio_ms, 1)
+            ));
+        }
         parts.push(step(
             "Transcription",
             timings.transcribe_ms,
@@ -719,6 +724,7 @@ pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
             Kind::Ask => "Answer",
             Kind::Image => "Reading",
             Kind::Screenshot => "Screenshot",
+            Kind::Transcribe => "Transcript",
         };
         parts.push(step(label, llm, &entry.llm_model));
     }
@@ -860,6 +866,7 @@ fn blocks(entry: &Entry) -> Vec<(String, &str)> {
         Kind::Ask => ("Question".to_string(), "Answer".to_string()),
         Kind::Polish => ("Original".to_string(), "Polished".to_string()),
         Kind::Image => ("Request".to_string(), "Result".to_string()),
+        Kind::Transcribe => ("File".to_string(), "Transcript".to_string()),
         Kind::Screenshot => return Vec::new(),
     };
     if said.trim().is_empty() {

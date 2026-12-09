@@ -17,6 +17,7 @@ mod stats_view;
 mod system_theme;
 mod task;
 pub mod theme;
+mod transcribe;
 mod widgets;
 
 use std::sync::Arc;
@@ -34,6 +35,7 @@ use image::ImageState;
 use polish::PolishState;
 use read_aloud::ReadWindow;
 use settings::Settings;
+use transcribe::TranscribeState;
 
 const QUIT_GRACE: Duration = Duration::from_millis(1500);
 const PILL_HOVER_GRACE: Duration = Duration::from_millis(800);
@@ -48,6 +50,7 @@ pub struct App {
     ask: AskState,
     image: ImageState,
     polish: PolishState,
+    transcribe: TranscribeState,
     capture: CaptureOverlay,
     read_window: ReadWindow,
     waveform: pill::Waveform,
@@ -79,6 +82,7 @@ impl App {
             ask: AskState::default(),
             image: ImageState::default(),
             polish: PolishState::default(),
+            transcribe: TranscribeState::default(),
             capture: CaptureOverlay::default(),
             read_window: ReadWindow::default(),
             waveform: pill::Waveform::default(),
@@ -151,6 +155,7 @@ impl App {
 const APP_ID: &str = "my-ai-buddy";
 pub(super) const ASK_TITLE: &str = concat!(display_name!(), ": Ask");
 pub(super) const IMAGE_TITLE: &str = concat!(display_name!(), ": Image");
+pub(super) const TRANSCRIBE_TITLE: &str = concat!(display_name!(), ": Transcribe");
 pub(super) const POLISH_TITLE: &str = concat!(display_name!(), ": Polish");
 pub(super) const READ_TITLE: &str = concat!(display_name!(), ": Read aloud");
 const SETTINGS_TITLE: &str = concat!(display_name!(), " Settings");
@@ -220,6 +225,20 @@ fn image_viewport(monitor: egui::Vec2) -> ViewportBuilder {
         ])
 }
 
+fn transcribe_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = transcribe::SIZE;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(TRANSCRIBE_TITLE)
+        .with_inner_size(transcribe::SIZE)
+        .with_min_inner_size(transcribe::MIN_SIZE)
+        .with_position([
+            (monitor.x - width) / 2.0,
+            ((monitor.y - height) / 2.0).max(0.0),
+        ])
+}
+
 fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = polish::SIZE;
     ViewportBuilder::default()
@@ -274,6 +293,7 @@ impl eframe::App for App {
                     let seq = self.image.seen_seq;
                     self.image.reopen(seq);
                 }
+                UiRequest::ShowTranscribe(path) => self.transcribe.open_with(path),
                 UiRequest::ShowPolish => self.polish.open_empty(),
                 UiRequest::StartCapture(target) => {
                     let hide_image = self.image.open
@@ -430,9 +450,34 @@ impl eframe::App for App {
                     close = closing;
                 },
             );
+            // An audio file dropped or pasted here belongs in the Transcribe window.
+            if let Some(path) = image.take_audio() {
+                shared.request_ui(UiRequest::ShowTranscribe(Some(path)));
+                close |= status.image.is_none();
+                ctx.request_repaint();
+            }
             if close {
                 image.closed();
                 shared.send(Command::ImageClosed);
+                ctx.request_repaint();
+            }
+        }
+
+        if self.transcribe.open {
+            let hints = self.settings.transcribe_hints();
+            let Self {
+                transcribe, shared, ..
+            } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("transcribe"),
+                transcribe_viewport(monitor),
+                |ui, _class| {
+                    close = transcribe::show(ui, transcribe, &hints, shared);
+                },
+            );
+            if close {
+                transcribe.closed();
                 ctx.request_repaint();
             }
         }

@@ -31,6 +31,7 @@ pub enum Kind {
     Polish,
     Image,
     Screenshot,
+    Transcribe,
 }
 
 impl Kind {
@@ -55,6 +56,7 @@ impl Kind {
             Kind::Polish => "Polish",
             Kind::Image => "Image",
             Kind::Screenshot => "Screenshot",
+            Kind::Transcribe => "Transcribe",
         }
     }
 }
@@ -499,5 +501,15 @@ mod tests {
             Some("/tmp/Screenshot-2026-12-02-140000.png")
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn transcribe_entries_serialize_with_a_lowercase_kind() {
+        let entry = Entry::now(Kind::Transcribe, "MP3 file, 4.2 MB".into(), "hello".into());
+        let json = serde_json::to_string(&entry).unwrap();
+        assert!(json.contains("\"kind\":\"transcribe\""), "{json}");
+        let back: Entry = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, entry);
+        assert_eq!(back.kind.label(), "Transcribe");
     }
 }

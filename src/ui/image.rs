@@ -17,7 +17,7 @@ use super::widgets;
 use crate::engine::{Command, ImageSession, ImageTurn, Phase, Role, Status};
 use crate::llm::{ImageRequest, ReplyKind};
 use crate::picture::{self, Picture};
-use crate::{output, pick};
+use crate::{audio_file, output, pick};
 
 pub const SIZE: [f32; 2] = [760.0, 680.0];
 const COPIED_SHOWN: Duration = Duration::from_millis(1500);
@@ -54,6 +54,8 @@ pub struct ImageState {
     shown_turns: usize,
     /// Something is being read aloud, so the cards offer Stop.
     reading: bool,
+    /// An audio file that arrived here; the Transcribe window takes it instead.
+    audio: Option<PathBuf>,
 }
 
 impl ImageState {
@@ -75,6 +77,7 @@ impl ImageState {
         self.copied = None;
         self.synced_session = 0;
         self.shown_turns = 0;
+        self.audio = None;
     }
 
     /// Syncs `synced_session` and `shown_turns` with `session`. Returns true
@@ -94,6 +97,11 @@ impl ImageState {
             self.question.clear();
         }
         grew
+    }
+
+    /// The audio file that arrived in this window, for the Transcribe window.
+    pub fn take_audio(&mut self) -> Option<PathBuf> {
+        self.audio.take()
     }
 
     fn load(
@@ -140,6 +148,7 @@ pub fn show(
         .poll_or(|| Err("The file dialog stopped".into()))
     {
         match result {
+            Ok(Some(path)) if audio_file::is_audio_path(&path) => state.audio = Some(path),
             Ok(Some(path)) => state.load(&ctx, move || picture::from_path(&path).map(Some)),
             Ok(None) => {}
             Err(e) => state.error = Some(e),
@@ -294,14 +303,20 @@ fn take_input(ctx: &egui::Context, state: &mut ImageState, input_focused: bool) 
             picture::from_rgba(width as u32, height as u32, rgba).map(Some)
         });
     } else if let Some(path) = text.as_deref().and_then(pick::path_from_text) {
-        if has_image_extension(&path) {
+        if audio_file::is_audio_path(&path) {
+            state.audio = Some(path);
+        } else if has_image_extension(&path) {
             state.load(ctx, move || picture::from_path(&path).map(Some));
         }
     } else if text.is_some() {
         state.error = Some("The clipboard holds text, not an image".into());
     }
     if let Some(path) = dropped {
-        state.load(ctx, move || picture::from_path(&path).map(Some));
+        if audio_file::is_audio_path(&path) {
+            state.audio = Some(path);
+        } else {
+            state.load(ctx, move || picture::from_path(&path).map(Some));
+        }
     }
 }
 
@@ -775,6 +790,15 @@ mod tests {
         assert!(has_image_extension(Path::new("/tmp/a.jpeg")));
         assert!(!has_image_extension(Path::new("/tmp/notes.txt")));
         assert!(!has_image_extension(Path::new("/tmp/noext")));
+    }
+
+    #[test]
+    fn audio_files_are_never_decoded_as_pictures() {
+        for name in ["/tmp/a.mp3", "/tmp/a.M4A", "/tmp/a.webm", "/tmp/a.mp4"] {
+            assert!(audio_file::is_audio_path(Path::new(name)), "{name}");
+            assert!(!has_image_extension(Path::new(name)), "{name}");
+        }
+        assert!(!audio_file::is_audio_path(Path::new("/tmp/a.png")));
     }
 
     #[test]

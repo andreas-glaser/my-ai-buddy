@@ -21,7 +21,7 @@ use crate::secrets::Account;
 use crate::ui::task::Task;
 use crate::ui::theme::{self, ERROR};
 use crate::ui::widgets::{self, Rows};
-use crate::{pick, reader, stt, tts};
+use crate::{audio_file, pick, reader, stt, tts};
 
 /// What "Try it" reads.
 pub(super) const SAMPLE_TEXT: &str =
@@ -124,33 +124,17 @@ pub(super) fn voice_options(
     options
 }
 
-fn extension(filename: &str) -> String {
-    filename
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default()
-}
-
 /// "voice" plus the file's extension when it is a known audio type.
 fn upload_name(filename: &str) -> String {
-    let ext = extension(filename);
-    if content_type_for(filename) == "application/octet-stream" {
+    if audio_file::content_type_for(filename).is_none() {
         "voice".into()
     } else {
-        format!("voice.{ext}")
+        format!("voice.{}", audio_file::extension(filename))
     }
 }
 
 fn content_type_for(filename: &str) -> &'static str {
-    match extension(filename).as_str() {
-        "wav" => "audio/wav",
-        "mp3" => "audio/mpeg",
-        "m4a" | "mp4" => "audio/mp4",
-        "ogg" | "opus" => "audio/ogg",
-        "flac" => "audio/flac",
-        "webm" => "audio/webm",
-        _ => "application/octet-stream",
-    }
+    audio_file::content_type_for(filename).unwrap_or("application/octet-stream")
 }
 
 /// A voice recording for cloning, in memory only.
@@ -183,20 +167,9 @@ impl Sample {
     }
 
     fn from_file(path: &std::path::Path) -> Result<Self, String> {
-        use std::io::Read;
-        let file =
-            std::fs::File::open(path).map_err(|e| format!("Could not open the file: {e}"))?;
-        if !file.metadata().is_ok_and(|m| m.is_file()) {
-            return Err("Choose an audio file".into());
-        }
-        let mut bytes = Vec::new();
-        // One byte past the limit tells "too big" without trusting the size.
-        file.take(MAX_SAMPLE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("Could not read the file: {e}"))?;
-        if bytes.len() as u64 > MAX_SAMPLE_BYTES {
+        let Some(bytes) = audio_file::read_capped(path, MAX_SAMPLE_BYTES)? else {
             return Err("The file is over 25 MB; use a recording of under a minute".into());
-        }
+        };
         let shown = path
             .file_name()
             .map_or_else(|| "voice".into(), |n| n.to_string_lossy().into_owned());

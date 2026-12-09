@@ -105,7 +105,7 @@ pub fn transcribe_file(
     transcribe_file_with_progress(server, audio, timeouts, || {})
 }
 
-fn transcribe_file_with_progress(
+pub fn transcribe_file_with_progress(
     server: &Server,
     audio: &AudioFile,
     timeouts: Timeouts,

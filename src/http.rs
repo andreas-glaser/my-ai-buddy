@@ -7,6 +7,10 @@ use serde_json::Value;
 
 const STT_BASE_TOTAL: Duration = Duration::from_secs(60);
 const STT_MAX_TOTAL: Duration = Duration::from_secs(900);
+/// The longest a transcription of an audio file may take.
+const STT_FILE_MAX_TOTAL: Duration = Duration::from_secs(1800);
+/// A conservative low bitrate (32 kbps), so a file's duration is not overestimated.
+const STT_FILE_BYTES_PER_SECOND: u64 = 4000;
 const MAX_BINARY_BODY: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +37,16 @@ impl Timeouts {
         Self {
             connect: Duration::from_secs(10),
             total,
+        }
+    }
+
+    /// Speech-to-text for a file of unknown duration: assume 4000 bytes per second
+    /// (32 kbps, a low bitrate, so long files get enough time), capped at 30 minutes.
+    pub fn stt_for_file(bytes: usize) -> Self {
+        let estimate = Duration::from_secs(bytes as u64 / STT_FILE_BYTES_PER_SECOND);
+        Self {
+            connect: Duration::from_secs(10),
+            total: (STT_BASE_TOTAL + estimate).min(STT_FILE_MAX_TOTAL),
         }
     }
 
@@ -713,5 +727,14 @@ mod timeout_tests {
         assert_eq!(longest.total, Duration::from_secs(660));
         let absurd = Timeouts::stt_for_audio(Duration::from_secs(100_000));
         assert_eq!(absurd.total, Duration::from_secs(900));
+    }
+
+    #[test]
+    fn file_total_estimates_from_size_and_is_capped() {
+        let small = Timeouts::stt_for_file(4_000 * 120);
+        assert_eq!(small.total, Duration::from_secs(60 + 120));
+        assert_eq!(small.connect, Duration::from_secs(10));
+        let huge = Timeouts::stt_for_file(100 * 1024 * 1024);
+        assert_eq!(huge.total, Duration::from_secs(1800));
     }
 }

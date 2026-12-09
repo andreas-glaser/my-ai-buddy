@@ -395,6 +395,8 @@ pub enum UiRequest {
     ShowSettings,
     /// Open the image window without a picture, to paste, drop, or open one.
     ShowImage,
+    /// Open the Transcribe window, with an audio file to transcribe when one is given.
+    ShowTranscribe(Option<PathBuf>),
     /// Open the Polish window (for pasting/typing text when opened from Settings/tray).
     ShowPolish,
     /// Open the built-in screen region selector overlay (Linux).

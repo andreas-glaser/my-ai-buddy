@@ -80,6 +80,9 @@ pub struct Stats {
     /// Audio files rendered and saved from Read aloud, and their total duration.
     pub audio_saved: u64,
     pub audio_saved_ms: u64,
+    /// Audio files transcribed from the Transcribe window, and the words in them.
+    pub transcriptions: u64,
+    pub transcription_words: u64,
     /// General screenshots taken (area and full screen) and saved to disk.
     pub screenshots: u64,
     pub screenshot_areas: u64,
@@ -107,6 +110,12 @@ pub struct ImageInfo {
 pub struct Reading<'a> {
     pub words: u64,
     pub played_ms: u64,
+    pub model: &'a str,
+}
+
+/// One audio file transcribed: counts only.
+pub struct Transcription<'a> {
+    pub words: u64,
     pub model: &'a str,
 }
 
@@ -255,6 +264,15 @@ impl Stats {
         bump(&mut self.tts_models, saved.model);
     }
 
+    pub fn add_transcription(&mut self, file: &Transcription<'_>, now: u64) {
+        if self.since == 0 {
+            self.since = now;
+        }
+        self.transcriptions += 1;
+        self.transcription_words += file.words;
+        bump(&mut self.stt_models, file.model);
+    }
+
     pub fn add_screenshot(&mut self, full: bool, saved: bool, now: u64) {
         if self.since == 0 {
             self.since = now;
@@ -279,9 +297,10 @@ impl Stats {
             + self.readings
             + self.audio_saved
             + self.screenshots
+            + self.transcriptions
     }
 
-    /// How many distinct features have been used at least once (out of 7).
+    /// How many distinct features have been used at least once (out of 8).
     pub fn active_features(&self) -> u64 {
         [
             self.dictations > 0,
@@ -291,6 +310,7 @@ impl Stats {
             self.images > 0,
             self.screenshots > 0,
             self.readings + self.audio_saved > 0,
+            self.transcriptions > 0,
         ]
         .into_iter()
         .filter(|&used| used)
@@ -410,6 +430,14 @@ impl Store {
 
     pub fn record_saved_audio(&self, saved: &SavedAudio<'_>, now: u64) -> Result<(), String> {
         self.update(|stats| stats.add_saved_audio(saved, now))
+    }
+
+    pub fn record_transcription(
+        &self,
+        file: &Transcription<'_>,
+        now: u64,
+    ) -> Result<(), String> {
+        self.update(|stats| stats.add_transcription(file, now))
     }
 
     pub fn record_screenshot(&self, full: bool, saved: bool, now: u64) -> Result<(), String> {
@@ -747,5 +775,24 @@ mod tests {
             stats.words_written, 0,
             "reading aloud writes nothing for you"
         );
+    }
+
+    #[test]
+    fn transcribed_files_count_words_and_model_but_no_text() {
+        let mut stats = Stats::default();
+        let file = Transcription {
+            words: 40,
+            model: "whisper",
+        };
+        stats.add_transcription(&file, 5);
+        stats.add_transcription(&file, 6);
+        assert_eq!(stats.since, 5);
+        assert_eq!((stats.transcriptions, stats.transcription_words), (2, 80));
+        assert_eq!(favorite(&stats.stt_models), Some(("whisper", 2)));
+        assert_eq!(stats.jobs(), 2);
+        assert_eq!(stats.active_features(), 1);
+        assert_eq!(stats.words_written, 0);
+        let old: Stats = serde_json::from_str(r#"{"since":10,"dictations":5}"#).unwrap();
+        assert_eq!(old.transcriptions, 0);
     }
 }
