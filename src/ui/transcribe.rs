@@ -198,7 +198,7 @@ impl TranscribeState {
         });
     }
 
-    fn finish_follow_up(&mut self, done: FollowUpDone, hints: &Hints, shared: &Shared) {
+    fn finish_follow_up(&mut self, done: FollowUpDone, hints: &Hints, shared: &Arc<Shared>) {
         let Some(action) = self.follow_up_action.take() else {
             return;
         };
@@ -266,7 +266,7 @@ impl TranscribeState {
         });
     }
 
-    fn finish(&mut self, done: Done, hints: &Hints, shared: &Shared) {
+    fn finish(&mut self, done: Done, hints: &Hints, shared: &Arc<Shared>) {
         let run = self.run.take();
         match &done.result {
             Ok(text) => {
@@ -294,7 +294,7 @@ impl TranscribeState {
     }
 
     /// Collects finished work: the dialog, the file read, and the request.
-    fn poll(&mut self, ctx: &egui::Context, hints: &Hints, shared: &Shared) {
+    fn poll(&mut self, ctx: &egui::Context, hints: &Hints, shared: &Arc<Shared>) {
         if let Some(path) = self.pending.take() {
             self.load_path(ctx, path);
         }
@@ -333,10 +333,10 @@ impl TranscribeState {
     }
 
     /// Pasted file references and dropped files.
-    fn take_input(&mut self, ctx: &egui::Context) {
+    fn take_input(&mut self, ctx: &egui::Context, input_focused: bool) {
         let (text, dropped) = ctx.input(|i| {
             let text = i.events.iter().find_map(|event| match event {
-                egui::Event::Paste(t) => Some(t.clone()),
+                egui::Event::Paste(t) if !input_focused => Some(t.clone()),
                 _ => None,
             });
             let dropped = i.raw.dropped_files.first().map(|f| f.path().to_path_buf());
@@ -455,11 +455,8 @@ fn record_follow_up(
     description: &str,
     text: &str,
     done: &FollowUpDone,
-    shared: &Shared,
+    shared: &Arc<Shared>,
 ) {
-    if !hints.history_enabled {
-        return;
-    }
     let entry = history::Entry::now(
         history::Kind::Transcribe,
         action.history_request(description),
@@ -472,13 +469,7 @@ fn record_follow_up(
         llm_ms: Some(done.elapsed_ms),
         total_ms: done.elapsed_ms,
     });
-    if history::Store::open()
-        .and_then(|store| store.append(&entry, hints.history_max_entries))
-        .is_err()
-    {
-        log::warn!("history write failed");
-    }
-    shared.bump_data_rev();
+    save(hints, shared, entry, None);
 }
 
 /// The Translate dropdown's choices: every language name, plus the current
@@ -550,50 +541,75 @@ fn read(path: &std::path::Path) -> Result<Loaded, String> {
 
 /// Keeps what a finished transcription leaves behind: a history entry when
 /// history is on (the file's description, never its name), and counts.
-fn record(hints: &Hints, description: &str, text: &str, done: &Done, shared: &Shared) {
-    let elapsed_ms = done.elapsed_ms;
-    if hints.history_enabled {
-        let entry = history::Entry::now(
-            history::Kind::Transcribe,
-            description.to_string(),
-            text.to_string(),
-        )
-        .with_models(&hints.model, None)
-        .with_timings(history::Timings {
-            audio_ms: done.audio_ms,
-            transcribe_ms: elapsed_ms,
-            llm_ms: None,
-            total_ms: elapsed_ms,
+fn record(hints: &Hints, description: &str, text: &str, done: &Done, shared: &Arc<Shared>) {
+    let entry = history::Entry::now(
+        history::Kind::Transcribe,
+        description.to_string(),
+        text.to_string(),
+    )
+    .with_models(&hints.model, None)
+    .with_timings(history::Timings {
+        audio_ms: done.audio_ms,
+        transcribe_ms: done.elapsed_ms,
+        llm_ms: None,
+        total_ms: done.elapsed_ms,
+    });
+    let words = text.split_whitespace().count() as u64;
+    save(hints, shared, entry, Some(words));
+}
+
+/// Writes `entry` to History (when on) and, for a transcription, its word
+/// count to the stats, on a short-lived thread: the history file is rewritten
+/// when it is trimmed, which must not stall the window.
+fn save(hints: &Hints, shared: &Arc<Shared>, entry: history::Entry, words: Option<u64>) {
+    let history_max = hints.history_enabled.then_some(hints.history_max_entries);
+    if history_max.is_none() && words.is_none() {
+        return;
+    }
+    let model = hints.model.clone();
+    let shared = Arc::clone(shared);
+    let spawned = std::thread::Builder::new()
+        .name("transcribe-save".into())
+        .spawn(move || {
+            if let Some(max) = history_max
+                && history::Store::open()
+                    .and_then(|store| store.append(&entry, max))
+                    .is_err()
+            {
+                log::warn!("history write failed");
+            }
+            if let Some(words) = words {
+                let file = stats::Transcription {
+                    words,
+                    model: &model,
+                };
+                if stats::Store::open()
+                    .and_then(|store| store.record_transcription(&file, history::unix_now()))
+                    .is_err()
+                {
+                    log::warn!("stats write failed");
+                }
+            }
+            shared.bump_data_rev();
         });
-        if history::Store::open()
-            .and_then(|store| store.append(&entry, hints.history_max_entries))
-            .is_err()
-        {
-            log::warn!("history write failed");
-        }
+    if spawned.is_err() {
+        log::warn!("history write failed");
     }
-    let file = stats::Transcription {
-        words: text.split_whitespace().count() as u64,
-        model: &hints.model,
-    };
-    if stats::Store::open()
-        .and_then(|store| store.record_transcription(&file, history::unix_now()))
-        .is_err()
-    {
-        log::warn!("stats write failed");
-    }
-    shared.bump_data_rev();
 }
 
 /// Draws the window; returns true when it should close.
-pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Shared) -> bool {
+pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Arc<Shared>) -> bool {
     let ctx = ui.ctx().clone();
-    let mut close =
-        ui.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested());
+    // Escape and Ctrl+V while typing a question belong to the question field.
+    let input_focused = ctx.memory(|m| m.focused().is_some());
+    let mut close = ui.input(|i| {
+        i.viewport().close_requested()
+            || (i.key_pressed(egui::Key::Escape) && (!input_focused || state.question.is_empty()))
+    });
     if std::mem::take(&mut state.focus) {
         super::focus::activate(&ctx, super::TRANSCRIBE_TITLE);
     }
-    state.take_input(&ctx);
+    state.take_input(&ctx, input_focused);
     state.poll(&ctx, hints, shared);
 
     let fill = ui.visuals().panel_fill;
@@ -675,14 +691,7 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Sh
                     if widgets::primary_button(ui, "Copy").clicked() {
                         state.copy(text);
                     }
-                    if let Some(at) = state.copied_at {
-                        if at.elapsed() < COPIED_SHOWN {
-                            ui.colored_label(OK, "Copied");
-                            ui.ctx().request_repaint_after(COPIED_SHOWN);
-                        } else {
-                            state.copied_at = None;
-                        }
-                    }
+                    copied_label(ui, &mut state.copied_at);
                     if let Some(e) = &state.copy_error {
                         ui.colored_label(ERROR, e);
                     }
@@ -773,15 +782,8 @@ fn follow_up_bar(
                 Command::Read(transcript.clone())
             });
         }
-        let chips = [(
-            Action::Polish,
-            "Polish".to_string(),
-            "Clean it up in your dictation style",
-        )];
-        for (chip, label, help) in chips {
-            if chip_when_idle(ui, busy, &label, help) {
-                action = Some(chip);
-            }
+        if chip_when_idle(ui, busy, "Polish", "Clean it up in your dictation style") {
+            action = Some(Action::Polish);
         }
         let mut target = target_current(state.target.as_deref().unwrap_or(&hints.translate_to));
         let label = format!("Translate to {target}");
@@ -923,14 +925,7 @@ fn result_card(ui: &mut Ui, card: &mut Card, dark: bool, reading: bool, shared: 
                                 Command::Read(text.clone())
                             });
                         }
-                        if let Some(at) = card.copied_at {
-                            if at.elapsed() < COPIED_SHOWN {
-                                ui.colored_label(OK, "Copied");
-                                ui.ctx().request_repaint_after(COPIED_SHOWN);
-                            } else {
-                                card.copied_at = None;
-                            }
-                        }
+                        copied_label(ui, &mut card.copied_at);
                     });
                 }
                 Err(e) => {
@@ -938,6 +933,18 @@ fn result_card(ui: &mut Ui, card: &mut Card, dark: bool, reading: bool, shared: 
                 }
             }
         });
+}
+
+/// "Copied" for a moment after a copy.
+fn copied_label(ui: &mut Ui, copied_at: &mut Option<Instant>) {
+    if let Some(at) = *copied_at {
+        if at.elapsed() < COPIED_SHOWN {
+            ui.colored_label(OK, "Copied");
+            ui.ctx().request_repaint_after(COPIED_SHOWN);
+        } else {
+            *copied_at = None;
+        }
+    }
 }
 
 fn drop_zone(ui: &mut Ui, ctx: &egui::Context, dark: bool) {

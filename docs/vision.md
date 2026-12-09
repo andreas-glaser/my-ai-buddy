@@ -10,8 +10,8 @@ AppImages for x86_64 and arm64, built by GitHub Actions; macOS is next (see
 MyAIBuddy is a set of lightning-fast, private, useful everyday tools for
 getting work done on a computer. Each tool sits behind a global hotkey and
 works in whatever app you are using: voice typing, Ask, Translate, Polish
-selected text, reading text from the screen or an image, screenshots, and read
-aloud, with an optional local history and usage stats.
+selected text, reading text from the screen or an image, screenshots, read
+aloud, and transcribing audio files, with an optional local history and usage stats.
 
 Voice typing is the flagship: press a hotkey, speak, and clean, polished text
 appears at the cursor. The other tools follow the same pattern of one hotkey
@@ -69,7 +69,7 @@ binary with no account, no cloud service of its own, and no telemetry.
 | Read screen and images | Hotkeys capture a screen area (`Ctrl+Alt+4`) or the full screen (`Ctrl+Alt+3`) with the built-in capture, or you paste, drop, or open a picture; the language model returns its text, a table, or a description, and answers typed or spoken questions about it. Needs a model that reads images |
 | Screenshots | Area (`Alt+Shift+4`) and full-screen (`Alt+Shift+3`) screenshots without AI: copy to the clipboard and/or save as PNG (by default to `~/Pictures/Screenshots`), optionally opening the file or folder |
 | Read aloud | A hotkey (`Ctrl+Alt+R`) reads the selected text aloud (or the clipboard), a window reads pasted text and saves it as WAV, and Ask answers, image results, and polished text can be read too, through a text-to-speech model with preset or cloned voices |
-| Transcribe | The Transcribe window (tray) sends an audio file you open, paste, or drop to the speech-to-text server and shows the transcript to copy; the server reads the format, and only a file it refuses as too long is decoded locally and sent in pieces |
+| Transcribe | A hotkey (`Ctrl+Alt+F`) or the tray opens a window that sends an audio file you open, paste, or drop to the speech-to-text server and shows the transcript to copy, read aloud, polish, translate, summarize, or ask about; only a file the server refuses as too long is decoded locally and sent in pieces |
 | History | Optional, off by default: a local, searchable list of dictations, translations, questions and answers, polished text, image results, transcribed files, and screenshots (with previews), stored only on the device |
 | Stats | Running totals, never text: words written, time saved, time talked, jobs per feature, tokens, top languages and models; stored only on the device, with Reset |
 | Hotkeys | Global and configurable, and each can be switched off; recording hotkeys work as toggle, hold, or auto (tap toggles, hold talks); any key, including a laptop's Copilot key |
@@ -136,10 +136,12 @@ app's default, and any OpenAI-compatible server works.
    lint, and tests on every push to `main` and every pull request
    ([testing](development.md#testing)).
 3. **Done: first release.** `v0.1.0` for Linux.
-4. **Next: macOS.** Keychain storage and a `.dmg` built on GitHub's hosted
+4. **Done: transcribe audio files.** `v0.2.0`: the Transcribe window, with
+   follow-up actions on the transcript.
+5. **Next: macOS.** Keychain storage and a `.dmg` built on GitHub's hosted
    macOS runners and tested on a Mac; on-device Apple Speech as an alternative
    to the Whisper server may follow.
-5. **Later: Windows.** A Windows backend for hotkeys, typing, capture, tray,
+6. **Later: Windows.** A Windows backend for hotkeys, typing, capture, tray,
    credential storage, and autostart, plus an installer.
 
 ## Open questions

@@ -22,9 +22,9 @@ use crate::audio::TARGET_RATE;
 
 const RATE: usize = TARGET_RATE as usize;
 /// The longest piece sent to the server.
-pub const MAX_PIECE_SECS: usize = 60;
+const MAX_PIECE_SECS: usize = 60;
 /// A piece is never cut before this.
-pub const MIN_PIECE_SECS: usize = 40;
+const MIN_PIECE_SECS: usize = 40;
 /// The cut is looked for in frames of this length.
 const FRAME: usize = RATE / 10;
 const MAX_PIECE: usize = MAX_PIECE_SECS * RATE;
@@ -35,7 +35,7 @@ const SILENT_RMS: f64 = 20.0;
 /// Pieces shorter than this are not worth a request.
 const MIN_SENT: usize = RATE / 10;
 /// The most audio that is split.
-pub const MAX_AUDIO_SECS: u64 = 3 * 3600;
+const MAX_AUDIO_SECS: u64 = 3 * 3600;
 const MAX_SAMPLES: u64 = MAX_AUDIO_SECS * TARGET_RATE as u64;
 /// Pieces are about this long on average, for estimating how many there are.
 const TYPICAL_PIECE_SECS: f64 = 50.0;
@@ -91,19 +91,6 @@ impl Splitter {
     }
 }
 
-/// All pieces of a finished signal.
-#[cfg(test)]
-pub fn split_all(samples: &[i16]) -> Vec<Vec<i16>> {
-    let mut splitter = Splitter::default();
-    splitter.push(samples);
-    let mut pieces = Vec::new();
-    while let Some(piece) = splitter.next_piece() {
-        pieces.push(piece);
-    }
-    pieces.extend(splitter.finish());
-    pieces
-}
-
 /// Where to cut inside `window` (the span from the minimum to the maximum
 /// piece length): the middle of the quietest run of frames, or the end when no
 /// frame is clearly quieter than the rest.
@@ -154,8 +141,9 @@ pub fn is_silent(piece: &[i16]) -> bool {
 const KERNEL_CROSSINGS: f64 = 16.0;
 /// The low-pass sits at this fraction of the output's Nyquist frequency.
 const CUTOFF: f64 = 0.95;
-/// A resampling table larger than this (in samples) is refused.
-const MAX_TABLE: usize = 16_000_000;
+/// A resampling table larger than this (in samples, 16 MB) is refused. Common
+/// rates need a few thousand; only odd rates with no common factor get near it.
+const MAX_TABLE: usize = 4_000_000;
 
 /// Streaming mono resampler to 16 kHz: a polyphase windowed-sinc (Blackman)
 /// low-pass, so frequencies above 8 kHz are removed before decimation
@@ -500,6 +488,18 @@ mod tests {
                     as f32
             })
             .collect()
+    }
+
+    /// All pieces of a finished signal.
+    fn split_all(samples: &[i16]) -> Vec<Vec<i16>> {
+        let mut splitter = Splitter::default();
+        splitter.push(samples);
+        let mut pieces = Vec::new();
+        while let Some(piece) = splitter.next_piece() {
+            pieces.push(piece);
+        }
+        pieces.extend(splitter.finish());
+        pieces
     }
 
     fn pcm(samples: &[f32]) -> Vec<i16> {

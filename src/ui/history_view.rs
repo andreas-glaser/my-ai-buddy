@@ -724,7 +724,7 @@ pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
             Kind::Ask => "Answer",
             Kind::Image => "Reading",
             Kind::Screenshot => "Screenshot",
-            Kind::Transcribe => "Transcript",
+            Kind::Transcribe => "Result",
         };
         parts.push(step(label, llm, &entry.llm_model));
     }
@@ -866,6 +866,10 @@ fn blocks(entry: &Entry) -> Vec<(String, &str)> {
         Kind::Ask => ("Question".to_string(), "Answer".to_string()),
         Kind::Polish => ("Original".to_string(), "Polished".to_string()),
         Kind::Image => ("Request".to_string(), "Result".to_string()),
+        // A follow-up (Summary, a question, ...) ran the language model.
+        Kind::Transcribe if entry.timings.is_some_and(|t| t.llm_ms.is_some()) => {
+            ("Request".to_string(), "Result".to_string())
+        }
         Kind::Transcribe => ("File".to_string(), "Transcript".to_string()),
         Kind::Screenshot => return Vec::new(),
     };
@@ -1282,6 +1286,18 @@ mod tests {
         let ask = entry(Kind::Ask, "why?", "Because.");
         assert_eq!(titles(&ask), ["Question", "Answer"]);
         assert_eq!(badge_text(&ask), "Ask");
+
+        let timings = |llm_ms| Timings {
+            audio_ms: 0,
+            transcribe_ms: 0,
+            llm_ms,
+            total_ms: 900,
+        };
+        let file = entry(Kind::Transcribe, "MP3 file, 4.2 MB", "hello").with_timings(timings(None));
+        assert_eq!(titles(&file), ["File", "Transcript"]);
+        let summary = entry(Kind::Transcribe, "Summary of MP3 file, 4.2 MB", "- hi")
+            .with_timings(timings(Some(900)));
+        assert_eq!(titles(&summary), ["Request", "Result"]);
     }
 
     #[test]

@@ -42,6 +42,7 @@ fn send_with_progress(
     server: &Server,
     audio: &AudioFile,
     timeouts: Timeouts,
+    cancel: Option<&AtomicBool>,
     on_uploaded: impl FnOnce(),
 ) -> Result<http::Reply, String> {
     let mut fields = vec![("model", server.model), ("response_format", "json")];
@@ -63,6 +64,7 @@ fn send_with_progress(
         &format!("multipart/form-data; boundary={boundary}"),
         &body,
         timeouts,
+        cancel,
         on_uploaded,
     )
     .map_err(|e| format!("{SERVICE} at {url}: {e}"))
@@ -107,24 +109,24 @@ pub fn transcribe_file(
     transcribe_file_with_progress(server, audio, timeouts, || {})
 }
 
-pub fn transcribe_file_with_progress(
+fn transcribe_file_with_progress(
     server: &Server,
     audio: &AudioFile,
     timeouts: Timeouts,
     on_uploaded: impl FnOnce(),
 ) -> Result<String, String> {
-    transcribe_detailed(server, audio, timeouts, on_uploaded).map_err(|f| f.message)
+    transcribe_detailed(server, audio, timeouts, None, on_uploaded).map_err(|f| f.message)
 }
 
 /// A failed request: the message to show, and the HTTP status when the
 /// server answered at all.
-pub struct Failure {
-    pub status: Option<u16>,
-    pub message: String,
+struct Failure {
+    status: Option<u16>,
+    message: String,
 }
 
 /// Servers answer 413 for audio that is too long or too large.
-pub fn is_too_long(status: Option<u16>) -> bool {
+fn is_too_long(status: Option<u16>) -> bool {
     status == Some(413)
 }
 
@@ -132,13 +134,15 @@ fn transcribe_detailed(
     server: &Server,
     audio: &AudioFile,
     timeouts: Timeouts,
+    cancel: Option<&AtomicBool>,
     on_uploaded: impl FnOnce(),
 ) -> Result<String, Failure> {
     let unanswered = |message: String| Failure {
         status: None,
         message,
     };
-    let reply = send_with_progress(server, audio, timeouts, on_uploaded).map_err(unanswered)?;
+    let reply =
+        send_with_progress(server, audio, timeouts, cancel, on_uploaded).map_err(unanswered)?;
     let status = reply.status;
     let text = http::expect_success(SERVICE, reply).map_err(|message| Failure {
         status: Some(status),
@@ -184,7 +188,8 @@ enum SplitError {
 
 /// Sends the whole file; when the server refuses it as too long (HTTP 413),
 /// decodes it here and sends pieces of at most a minute one after another,
-/// joining the transcripts. `cancel` is checked between pieces.
+/// joining the transcripts. `cancel` stops an upload and the pieces still to
+/// send; a request already waiting for its reply finishes in the background.
 pub fn transcribe_file_splitting(
     server: &Server,
     file: &AudioFile,
@@ -193,12 +198,15 @@ pub fn transcribe_file_splitting(
     cancel: &AtomicBool,
     mut on_progress: impl FnMut(Progress),
 ) -> Result<Transcript, String> {
-    let failure = match transcribe_detailed(server, file, timeouts, || {
+    let failure = match transcribe_detailed(server, file, timeouts, Some(cancel), || {
         on_progress(Progress::Transcribing);
     }) {
         Ok(text) => return Ok(Transcript { text, audio_ms: 0 }),
         Err(failure) => failure,
     };
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.into());
+    }
     if !is_too_long(failure.status) {
         return Err(failure.message);
     }
@@ -248,9 +256,18 @@ fn transcribe_pieces(
             content_type: "audio/wav",
             bytes: &wav,
         };
-        match transcribe_detailed(server, &clip, timeouts_for_wav(wav.len()), || {}) {
+        match transcribe_detailed(
+            server,
+            &clip,
+            timeouts_for_wav(wav.len()),
+            Some(cancel),
+            || {},
+        ) {
             Ok(text) if text.is_empty() => {}
             Ok(text) => texts.push(text),
+            Err(_) if cancel.load(Ordering::Acquire) => {
+                return Err(SplitError::Failed(CANCELLED.into()));
+            }
             Err(failure) if is_too_long(failure.status) => {
                 return Err(SplitError::Failed(format!(
                     "{SERVICE} refused even a piece of under a minute as too long, so it \
@@ -316,7 +333,7 @@ pub fn test(server: &Server) -> Result<String, String> {
         content_type: "audio/wav",
         bytes: &wav,
     };
-    let reply = send_with_progress(server, &clip, Timeouts::PROBE, || {})?;
+    let reply = send_with_progress(server, &clip, Timeouts::PROBE, None, || {})?;
     match judge_clip_status(reply.status) {
         Some(Ok(message)) => Ok(message.into()),
         Some(Err(message)) => Err(message.into()),
@@ -702,9 +719,36 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_stops_before_the_first_piece() {
-        let fake = serve(respond(413, TOO_LONG));
+    fn cancelling_stops_the_upload() {
+        let fake = serve(respond(200, r#"{"text": "never"}"#));
         let (result, seen) = split(&fake.base_url, &tone_wav(70), "wav", &AtomicBool::new(true));
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert!(seen.is_empty(), "the upload never finished: {seen:?}");
+    }
+
+    #[test]
+    fn cancelling_while_splitting_sends_no_piece() {
+        let fake = serve(respond(413, TOO_LONG));
+        let file = AudioFile {
+            filename: "audio.wav",
+            content_type: "audio/wav",
+            bytes: &tone_wav(70),
+        };
+        let cancel = AtomicBool::new(false);
+        let mut seen = Vec::new();
+        let result = transcribe_file_splitting(
+            &server(&fake.base_url, None),
+            &file,
+            "wav",
+            Timeouts::PROBE,
+            &cancel,
+            |p| {
+                if p == Progress::Splitting {
+                    cancel.store(true, Ordering::Release);
+                }
+                seen.push(p);
+            },
+        );
         assert_eq!(result.err().as_deref(), Some(CANCELLED));
         assert_eq!(seen, vec![Progress::Transcribing, Progress::Splitting]);
     }
