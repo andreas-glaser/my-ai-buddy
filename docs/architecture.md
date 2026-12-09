@@ -14,7 +14,7 @@ no JavaScript, no Tauri.
 | Images | Hotkey → the built-in screen selector (or macOS `screencapture`) selects an area → the picture goes to the LLM → the text, a table, or a description shows in the image window (copied by itself when it is text). Pictures also come from Ctrl+V, a dropped file, or Open. Follow-ups (Text only, Describe, Translate, a typed question, or the Ask hotkey) continue one conversation about the picture |
 | Screenshots | Hotkey (`Alt+Shift+4` area, `Alt+Shift+3` full screen) → reuses the built-in capture path → copies native-resolution pixels to the clipboard and/or saves a PNG to the configured folder, optionally opening the file or folder (selecting the new file, skipping duplicate windows, and optionally raising an already-open folder window) and offering one-click Open/Folder buttons on the status pill |
 | Read aloud | Hotkey → the selected text (else the clipboard) → split into pieces → each piece rendered by the voice model while the one before it plays. Also from the Read aloud window, the Ask and image windows, and Ask answers as they arrive |
-| Transcribe | Open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server (a file the server refuses as too long is decoded here and sent in pieces) → the transcript shows in the window and is copied; chips under it read it aloud, polish, translate, summarize, or answer questions about it with the language model |
+| Transcribe | Hotkey (`Ctrl+Alt+F`) or tray opens the window (a copied audio file starts at once); open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server (a file the server refuses as too long is decoded here and sent in pieces) → the transcript shows in the window and is copied; chips under it read it aloud, polish, translate, summarize, or answer questions about it with the language model |
 
 ### Transcribe
 
@@ -29,6 +29,15 @@ the window's own language (see below), so the engine has no job for it. The stag
 string the worker sets and the window reads each frame, and Cancel sets an
 `AtomicBool` the worker checks (see below) and drops the result (a request in
 flight may finish in the background).
+
+**Hotkey.** `hotkeys.transcribe` (default `Ctrl+Alt+F`; `Ctrl+Alt+T` opens a
+terminal on Ubuntu and Mint) is the role `Role::Transcribe`, which runs no job.
+The engine reads the clipboard on a short-lived thread
+(`audio_path_to_transcribe`: a copied file reference to an accepted audio file
+gives its path, anything else none) and requests `UiRequest::ShowTranscribe`
+with it, so the UI thread never waits for the clipboard. The window always
+comes forward; a path is ignored while a file is being read or transcribed, so
+a running transcription is never replaced silently.
 
 **Language.** Files come in any language, so the window does not use the
 dictation language (`stt.language`). Its header has a Language dropdown
@@ -605,7 +614,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "transcribe": { "language": "" },
   "screenshot": { "copy_to_clipboard": true, "save_to_file": true, "save_dir": "", "after_save": "nothing", "open_folder_only_if_closed": true, "bring_folder_to_front": true },
   "tts": { "same_server": true, "base_url": "http://localhost:8000/v1", "model": "", "voice": "", "speed": 1.0, "volume": 1.0, "normalize": true, "pause_ms": 300, "clean_text": true, "voices_url": "", "read_answers": false, "read_image_results": false, "read_polish_results": false },
-  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "mode": "auto", "off": [] },
+  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "mode": "auto", "off": [] },
   "output": { "method": "paste", "paste_shortcut": "auto", "restore_clipboard": true },
   "recording": { "max_seconds": 120 },
   "history": { "enabled": false, "max_entries": 1000 },
@@ -628,12 +637,12 @@ Settings window and replaced only when the user saves. It holds no secrets.
 - `hotkeys.mode`: `auto` (tap to toggle, hold to talk; the default), `toggle`, or `hold`.
 - `hotkeys.polish`, `hotkeys.image` (read a screen area), `hotkeys.image_full`
   (read the full screen), `hotkeys.screenshot_area`, `hotkeys.screenshot_full`,
-  and `hotkeys.read_aloud`: added after the first three. A file from before one
+  `hotkeys.read_aloud`, and `hotkeys.transcribe`: added after the first three. A file from before one
   existed whose other hotkeys already use its default loads with it empty
   (off).
 - `hotkeys.off`: the hotkeys switched off, by name (`dictation`, `ask`,
   `translate`, `polish`, `image`, `image_full`, `screenshot_area`,
-  `screenshot_full`, `read_aloud`); their keys stay set so switching on restores them.
+  `screenshot_full`, `read_aloud`, `transcribe`); their keys stay set so switching on restores them.
   An empty hotkey is off too, and switching it on gives it its default. An
   off hotkey is neither registered nor checked for conflicts. Older builds
   ignore this field and keep every hotkey on.

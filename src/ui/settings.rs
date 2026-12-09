@@ -589,6 +589,7 @@ fn copy_field(dst: &mut Config, src: &Config, field: Field) {
         Field::HotkeyScreenshotArea => dst.hotkeys.copy_role(&src.hotkeys, Role::ScreenshotArea),
         Field::HotkeyScreenshotFull => dst.hotkeys.copy_role(&src.hotkeys, Role::ScreenshotFull),
         Field::HotkeyReadAloud => dst.hotkeys.copy_role(&src.hotkeys, Role::ReadAloud),
+        Field::HotkeyTranscribe => dst.hotkeys.copy_role(&src.hotkeys, Role::Transcribe),
         Field::TtsUrl => dst.tts.base_url.clone_from(&src.tts.base_url),
         Field::TtsSpeed => dst.tts.speed = src.tts.speed,
         Field::TtsVolume => dst.tts.volume = src.tts.volume,
@@ -2027,6 +2028,7 @@ const HOTKEY_GROUPS: &[(&str, &[Role])] = &[
     ("Selected text", &[Role::Polish, Role::ReadAloud]),
     ("Read screen (AI)", &[Role::ImageFull, Role::Image]),
     ("Screenshots", &[Role::ScreenshotFull, Role::ScreenshotArea]),
+    ("Audio files", &[Role::Transcribe]),
 ];
 
 /// Display name and placeholder flag for one connected model row.

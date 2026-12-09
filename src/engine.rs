@@ -14,9 +14,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::audio::{self, Recorder};
+use crate::audio_file;
 use crate::config::{Config, HotkeyMode};
 use crate::http::Timeouts;
 use crate::output::{self, Delivery};
+use crate::pick;
 #[cfg(target_os = "macos")]
 use crate::picture;
 use crate::picture::Picture;
@@ -43,11 +45,13 @@ pub enum Role {
     ScreenshotFull,
     /// Reads the selected text aloud. Runs no job: the reader plays alongside them.
     ReadAloud,
+    /// Opens the Transcribe window. Runs no job.
+    Transcribe,
 }
 
 impl Role {
     /// Every role with a hotkey, in the order Settings lists them.
-    pub const ALL: [Role; 9] = [
+    pub const ALL: [Role; 10] = [
         Role::Dictation,
         Role::Ask,
         Role::Translate,
@@ -57,6 +61,7 @@ impl Role {
         Role::ScreenshotArea,
         Role::ScreenshotFull,
         Role::ReadAloud,
+        Role::Transcribe,
     ];
 
     pub fn label(self) -> &'static str {
@@ -70,6 +75,7 @@ impl Role {
             Role::ScreenshotArea => "Screenshot area",
             Role::ScreenshotFull => "Full screen screenshot",
             Role::ReadAloud => "Read aloud",
+            Role::Transcribe => "Transcribe an audio file",
         }
     }
 
@@ -86,6 +92,7 @@ impl Role {
             Role::Image | Role::ImageFull => "Reading the image",
             Role::ScreenshotArea | Role::ScreenshotFull => "Saving screenshot",
             Role::ReadAloud => "Reading aloud",
+            Role::Transcribe => "Transcribing",
         }
     }
 }
@@ -783,6 +790,12 @@ fn record_screenshot_history(
     }
 }
 
+/// The audio file named by the clipboard text, if it names one that is accepted.
+fn audio_path_to_transcribe(clipboard: Option<&str>) -> Option<PathBuf> {
+    let path = pick::path_from_text(clipboard?)?;
+    audio_file::is_audio_path(&path).then_some(path)
+}
+
 fn llm_server<'a>(config: &'a Config, keys: &'a Keys) -> llm::Server<'a> {
     let key = if config.llm_shares_stt_server() {
         &keys.stt
@@ -872,7 +885,11 @@ fn run_job(
             usage = completion.usage;
             completion.text
         }
-        Role::ReadAloud | Role::ScreenshotArea | Role::ScreenshotFull | Role::Polish => {
+        Role::ReadAloud
+        | Role::Transcribe
+        | Role::ScreenshotArea
+        | Role::ScreenshotFull
+        | Role::Polish => {
             return Err("Internal error: this role runs no voice job"
                 .to_string()
                 .into());
@@ -1437,7 +1454,8 @@ impl Engine {
                 | Role::Polish
                 | Role::ScreenshotArea
                 | Role::ScreenshotFull
-                | Role::ReadAloud,
+                | Role::ReadAloud
+                | Role::Transcribe,
             ) => {}
             Command::Toggle(Role::ReadAloud) | Command::Press(Role::ReadAloud) => {
                 if self.reading.is_some() {
@@ -1445,6 +1463,9 @@ impl Engine {
                 } else {
                     self.start_reading(None, None);
                 }
+            }
+            Command::Toggle(Role::Transcribe) | Command::Press(Role::Transcribe) => {
+                self.open_transcribe();
             }
             Command::Press(role) => self.on_press(role),
             Command::Release(role) => self.on_release(role),
@@ -2091,6 +2112,21 @@ impl Engine {
                 change(session);
             }
         });
+    }
+
+    /// Opens the Transcribe window; an audio file copied to the clipboard
+    /// starts at once. The clipboard is read off the engine thread.
+    fn open_transcribe(&mut self) {
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("transcribe-open".into())
+            .spawn(move || {
+                let path = audio_path_to_transcribe(output::clipboard_text().as_deref());
+                shared.request_ui(UiRequest::ShowTranscribe(path));
+            });
+        if let Err(e) = spawned {
+            self.fail(format!("Could not open the Transcribe window: {e}"));
+        }
     }
 
     /// Grabs the currently selected text on a worker thread, then starts a Polish session.
@@ -2742,6 +2778,19 @@ pub fn notice_is_fresh(notice: &Notice) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_transcribe_hotkey_starts_only_a_copied_audio_file() {
+        use super::audio_path_to_transcribe;
+        use std::path::PathBuf;
+        assert_eq!(
+            audio_path_to_transcribe(Some("/tmp/talk.mp3")),
+            Some(PathBuf::from("/tmp/talk.mp3"))
+        );
+        assert_eq!(audio_path_to_transcribe(Some("/tmp/notes.txt")), None);
+        assert_eq!(audio_path_to_transcribe(Some("just some words")), None);
+        assert_eq!(audio_path_to_transcribe(None), None);
+    }
+
     use super::*;
 
     #[test]
