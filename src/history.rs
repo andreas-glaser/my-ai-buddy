@@ -44,7 +44,7 @@ impl Kind {
             Role::Polish => Some(Kind::Polish),
             Role::Image | Role::ImageFull => Some(Kind::Image),
             Role::ScreenshotArea | Role::ScreenshotFull => Some(Kind::Screenshot),
-            Role::ReadAloud => None,
+            Role::ReadAloud | Role::Transcribe => None,
         }
     }
 

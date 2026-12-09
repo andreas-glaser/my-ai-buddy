@@ -163,9 +163,11 @@ pub struct HotkeyConfig {
     pub screenshot_full: String,
     /// Reads the selected text aloud.
     pub read_aloud: String,
+    /// Opens the Transcribe window (and transcribes an audio file copied to the clipboard).
+    pub transcribe: String,
     pub mode: HotkeyMode,
     /// Hotkeys switched off, by name ("dictation", "ask", "translate", "polish",
-    /// "image", "image_full", "screenshot_area", "screenshot_full", "read_aloud").
+    /// "image", "image_full", "screenshot_area", "screenshot_full", "read_aloud", "transcribe").
     /// Their keys stay above, so switching one back on restores it.
     /// An empty key is off too.
     pub off: Vec<String>,
@@ -183,6 +185,7 @@ impl HotkeyConfig {
             Role::ScreenshotArea => "screenshot_area",
             Role::ScreenshotFull => "screenshot_full",
             Role::ReadAloud => "read_aloud",
+            Role::Transcribe => "transcribe",
         }
     }
 
@@ -232,6 +235,7 @@ impl HotkeyConfig {
             Role::ScreenshotArea => &self.screenshot_area,
             Role::ScreenshotFull => &self.screenshot_full,
             Role::ReadAloud => &self.read_aloud,
+            Role::Transcribe => &self.transcribe,
         }
     }
 
@@ -246,6 +250,7 @@ impl HotkeyConfig {
             Role::ScreenshotArea => &mut self.screenshot_area,
             Role::ScreenshotFull => &mut self.screenshot_full,
             Role::ReadAloud => &mut self.read_aloud,
+            Role::Transcribe => &mut self.transcribe,
         }
     }
 }
@@ -445,6 +450,7 @@ impl Default for HotkeyConfig {
             screenshot_area: "Alt+Shift+4".into(),
             screenshot_full: "Alt+Shift+3".into(),
             read_aloud: "Ctrl+Alt+R".into(),
+            transcribe: "Ctrl+Alt+F".into(),
             mode: HotkeyMode::Auto,
             off: Vec::new(),
         }
@@ -493,6 +499,7 @@ impl Config {
             &mut self.hotkeys.screenshot_area,
             &mut self.hotkeys.screenshot_full,
             &mut self.hotkeys.read_aloud,
+            &mut self.hotkeys.transcribe,
             &mut self.screenshot.save_dir,
             &mut self.tts.base_url,
             &mut self.tts.model,
@@ -668,14 +675,16 @@ impl Config {
                 | Field::HotkeyImageFull
                 | Field::HotkeyScreenshotArea
                 | Field::HotkeyScreenshotFull
-                | Field::HotkeyReadAloud) => {
+                | Field::HotkeyReadAloud
+                | Field::HotkeyTranscribe) => {
                     let role = match field {
                         Field::HotkeyPolish => Role::Polish,
                         Field::HotkeyImage => Role::Image,
                         Field::HotkeyImageFull => Role::ImageFull,
                         Field::HotkeyScreenshotArea => Role::ScreenshotArea,
                         Field::HotkeyScreenshotFull => Role::ScreenshotFull,
-                        _ => Role::ReadAloud,
+                        Field::HotkeyReadAloud => Role::ReadAloud,
+                        _ => Role::Transcribe,
                     };
                     *self.hotkeys.get_mut(role) = defaults.hotkeys.keys(role).to_string();
                     if problem_for(&self.validate(), field).is_some() {
@@ -715,6 +724,7 @@ impl Field {
             Field::HotkeyScreenshotArea => "Screenshot area hotkey",
             Field::HotkeyScreenshotFull => "Full screen screenshot hotkey",
             Field::HotkeyReadAloud => "Read aloud hotkey",
+            Field::HotkeyTranscribe => "Transcribe hotkey",
             Field::TtsUrl => "Voice model URL",
             Field::TtsSpeed => "Reading speed",
             Field::TtsVolume => "Reading volume",
@@ -734,6 +744,7 @@ impl Field {
             Role::ScreenshotArea => Field::HotkeyScreenshotArea,
             Role::ScreenshotFull => Field::HotkeyScreenshotFull,
             Role::ReadAloud => Field::HotkeyReadAloud,
+            Role::Transcribe => Field::HotkeyTranscribe,
         }
     }
 }
@@ -758,6 +769,7 @@ pub enum Field {
     HotkeyScreenshotArea,
     HotkeyScreenshotFull,
     HotkeyReadAloud,
+    HotkeyTranscribe,
     TtsUrl,
     TtsSpeed,
     TtsVolume,
@@ -956,6 +968,31 @@ mod tests {
         assert!(!taken.hotkeys.is_on(Role::ReadAloud));
         assert_eq!(notes.len(), 1);
         assert!(taken.validate().is_empty());
+    }
+
+    #[test]
+    fn transcribe_hotkey_defaults_and_old_files_get_it() {
+        assert_eq!(HotkeyConfig::default().transcribe, "Ctrl+Alt+F");
+        let old = parse(r#"{"hotkeys": {"ask": "Ctrl+Alt+K"}}"#).unwrap();
+        assert_eq!(old.hotkeys.transcribe, "Ctrl+Alt+F");
+        assert!(old.hotkeys.is_on(Role::Transcribe));
+        let mut off = HotkeyConfig::default();
+        off.set_on(Role::Transcribe, false);
+        assert_eq!(off.off, ["transcribe"]);
+    }
+
+    #[test]
+    fn no_default_hotkey_collides_with_another() {
+        let defaults = HotkeyConfig::default();
+        let keys: Vec<String> = Role::ALL
+            .iter()
+            .map(|r| defaults.keys(*r).to_ascii_lowercase())
+            .collect();
+        for (i, key) in keys.iter().enumerate() {
+            assert!(!key.is_empty());
+            assert!(!keys[i + 1..].contains(key), "{key} is a default twice");
+        }
+        assert!(Config::default().validate().is_empty());
     }
 
     #[test]

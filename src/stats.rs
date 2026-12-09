@@ -163,7 +163,7 @@ impl Stats {
             Role::Polish => self.polishes += 1,
             Role::Image | Role::ImageFull => self.images += 1,
             // Reading aloud and general screenshots use their own counters.
-            Role::ReadAloud | Role::ScreenshotArea | Role::ScreenshotFull => {}
+            Role::ReadAloud | Role::Transcribe | Role::ScreenshotArea | Role::ScreenshotFull => {}
         }
         let t = job.timings;
         if let Some(llm_ms) = t.llm_ms {
@@ -216,7 +216,7 @@ impl Stats {
                     }
                 }
             }
-            Role::ReadAloud | Role::ScreenshotArea | Role::ScreenshotFull => {}
+            Role::ReadAloud | Role::Transcribe | Role::ScreenshotArea | Role::ScreenshotFull => {}
             Role::Dictation => {
                 self.words_written += written;
                 self.dictation_words += written;

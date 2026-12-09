@@ -117,7 +117,8 @@ impl TranscribeState {
     pub fn open_with(&mut self, path: Option<PathBuf>) {
         self.open = true;
         self.focus = true;
-        if path.is_some() {
+        // A file in progress is never replaced silently: the window only comes forward.
+        if path.is_some() && !self.busy() {
             self.pending = path;
         }
     }
