@@ -14,117 +14,88 @@ no JavaScript, no Tauri.
 | Images | Hotkey → the built-in screen selector (or macOS `screencapture`) selects an area → the picture goes to the LLM → the text, a table, or a description shows in the image window (copied by itself when it is text). Pictures also come from Ctrl+V, a dropped file, or Open. Follow-ups (Text only, Describe, Translate, a typed question, or the Ask hotkey) continue one conversation about the picture |
 | Screenshots | Hotkey (`Alt+Shift+4` area, `Alt+Shift+3` full screen) → reuses the built-in capture path → copies native-resolution pixels to the clipboard and/or saves a PNG to the configured folder, optionally opening the file or folder (selecting the new file, skipping duplicate windows, and optionally raising an already-open folder window) and offering one-click Open/Folder buttons on the status pill |
 | Read aloud | Hotkey → the selected text (else the clipboard) → split into pieces → each piece rendered by the voice model while the one before it plays. Also from the Read aloud window, the Ask and image windows, and Ask answers as they arrive |
-| Transcribe | Hotkey (`Ctrl+Alt+F`) or tray opens the window (a copied audio file starts at once); open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server (a file the server refuses as too long is decoded here and sent in pieces) → the transcript shows in the window and is copied; chips under it read it aloud, polish, translate, summarize, or answer questions about it with the language model |
+| Transcribe | Hotkey (`Ctrl+Alt+F`) or tray opens the window (a copied audio file starts at once); open, paste, or drop an audio file (also onto the Image window) → the file goes unchanged to the speech-to-text server (one refused as too long is decoded here and sent in pieces) → the transcript shows and is copied; chips under it read it aloud, polish, translate, summarize, or answer questions about it |
 
 ### Transcribe
 
-The Transcribe window (`src/ui/transcribe.rs`, 620x520) sends one audio file
-to the speech model's `/audio/transcriptions` endpoint and shows the transcript
-in a selectable, scrollable card with Copy. The transcript is also copied when
-it arrives; an empty one shows "No speech found in this file.". The window
-shows "Uploading…" until the request body is sent (`on_uploaded` in
-`stt::transcribe_detailed`), then "Transcribing…". A new file replaces the
-old result. It runs as a `ui::task::Task` with the configured model and
-the window's own language (see below), so the engine has no job for it. The stage text is a mutex-guarded
-string the worker sets and the window reads each frame, and Cancel sets an
-`AtomicBool` the worker checks (see below) and drops the result (a request in
-flight may finish in the background).
+The Transcribe window (`src/ui/transcribe.rs`) sends one audio file to the
+speech model's `/audio/transcriptions` endpoint and shows the transcript in a
+selectable card with Copy; the transcript is also copied when it arrives. It
+runs on a `ui::task::Task` with the configured model, so the engine has no job
+for it. The stage ("Uploading…" until the body is sent, then
+"Transcribing…") is a mutex-guarded string the worker sets. Cancel, a new
+file, or closing the window sets an `AtomicBool` that stops an upload in
+progress and the pieces still to send, and drops the result; a request already
+waiting for its reply finishes in the background.
 
 **Hotkey.** `hotkeys.transcribe` (default `Ctrl+Alt+F`; `Ctrl+Alt+T` opens a
-terminal on Ubuntu and Mint) is the role `Role::Transcribe`, which runs no job.
-The engine reads the clipboard on a short-lived thread
-(`audio_path_to_transcribe`: a copied file reference to an accepted audio file
-gives its path, anything else none) and requests `UiRequest::ShowTranscribe`
-with it, so the UI thread never waits for the clipboard. The window always
-comes forward; a path is ignored while a file is being read or transcribed, so
-a running transcription is never replaced silently.
+terminal on Ubuntu and Mint) is `Role::Transcribe`, which runs no job and
+ignores Release. The engine reads the clipboard on a short-lived thread
+(`audio_path_to_transcribe`: a copied reference to an accepted audio file) and
+requests `UiRequest::ShowTranscribe` with the path, if any. The window always
+comes forward; a path is ignored while a file is being read or transcribed.
 
-**Language.** Files come in any language, so the window does not use the
-dictation language (`stt.language`). Its header has a Language dropdown
-(`transcribe.language`): "Detect automatically" (empty, no `language` field
-sent) first, then the languages of Settings' speech-language list, with no
-free-text option. A choice is saved at once through
-`Settings::set_transcribe_language` (config file plus `Command::Config`) and
-applies to the next file; a file already sent keeps the language it started
-with, and every piece of a split file uses it too. Dictation, Ask, and
-Translate keep using `stt.language`.
+**Language.** The header's Language dropdown (`transcribe.language`) offers
+"Detect automatically" (no `language` field sent) and the languages of
+Settings' speech-language list. A choice is saved at once
+(`Settings::set_transcribe_language`) and applies to the next file. Dictation,
+Ask, and Translate keep using `stt.language`.
 
-**Follow-up actions.** Once a transcript shows, chips under it act on it, with
-the language model from the config (`llm.*`, using the speech key when the model
-shares that server) and `Timeouts::LLM`, on a `ui::task::Task`, one request at
-a time (the chips are disabled while one runs; a busy card has Cancel, which
-drops the result). Read aloud/Stop sends `Command::Read` or `Command::StopReading`.
-Polish uses the dictation style (`Config::polish_style`, empty when polish is
-off), Translate the same with a target (the configured `translate.target_language`,
-or another name from the dropdown beside it, not saved), Summarize its own
-prompt (`llm::summary_system_prompt`: bullet points in the transcript's own
-language). Ask is a conversation: `llm::transcript_question_turns` puts the
-transcript, wrapped as content, once in the first user turn, then each earlier
-question and answer, then the new question, sent with `llm::complete_turns`.
-The other actions are one-shot and do not join it. Each result is a card (title
-"Polished", "Translated to German", "Summary", or the question) with Copy and
-Read aloud; errors show in the card. A new file clears the cards and the
-conversation. With history on, each finished action adds a Transcribe entry:
-the request is the action and the file's description ("Summary of MP3 file,
-4.2 MB"; the question for Ask), the output the result, with the model. Stats
-count transcriptions only, not these follow-ups.
+**Follow-up actions.** Chips under a transcript act on it with the language
+model (`llm.*`, `Timeouts::LLM`), one request at a time; a busy card has
+Cancel, which drops the result. Read aloud sends `Command::Read`. Polish uses
+the dictation style (`Config::polish_style`), Translate the same with a target
+(the configured one or another picked beside it, not saved), Summarize
+`llm::summary_system_prompt` (bullet points in the transcript's language). Ask
+is a conversation: `llm::transcript_question_turns` puts the wrapped
+transcript once in the first user turn, then the earlier questions and
+answers, then the new question. Each result is a card with Copy and Read
+aloud. A new file clears the cards and the conversation.
 
-**Files too long for the server.** The whole file is always sent first. When
-that request fails with HTTP 413 (what servers answer for audio that is too
-long or too large; `stt::is_too_long`, from `stt::Failure.status`), the app
-decodes the file itself (`stt::transcribe_file_splitting`, `src/audio_decode.rs`)
-and sends it in pieces, one after another (the server may run one request at
-a time):
+**Files too long for the server.** The whole file is always sent first. Only
+when the server answers HTTP 413 does the app decode it
+(`stt::transcribe_file_splitting`, `src/audio_decode.rs`) and send pieces one
+after another:
 
-- Decoding is Symphonia 0.6 (MP3, AAC in ADTS or MP4/M4A, FLAC, Vorbis and
-  Opus in Ogg, WAV/PCM, WebM/MKV) plus `symphonia-opus`, registered in the
-  codec registry for Ogg/Opus and WebM/Opus. It streams packet by packet; only
-  the piece being built is in memory, never the decoded file.
+- Symphonia 0.6 decodes (MP3, AAC in ADTS or MP4/M4A, FLAC, Vorbis, WAV/PCM,
+  Ogg, WebM/MKV), with `symphonia-opus` registered for Opus. It streams packet
+  by packet; only the piece being built is in memory.
 - The audio is mixed to mono and resampled to 16 kHz (`audio::TARGET_RATE`)
   with a streaming windowed-sinc low-pass (Blackman, 16 zero crossings, cutoff
-  at 95% of 8 kHz), so frequencies above 8 kHz are removed instead of aliasing
-  into speech. (Microphone capture keeps its cheaper averaging in
-  `audio::resample_to_16k`.)
-- A piece is at most 60 s. It is cut in the middle of the quietest stretch of
-  100 ms frames (by RMS) between 40 s and 60 s so words are not split; with no
-  clearly quiet stretch (the quietest frame has over half the average energy)
-  it is cut at exactly 60 s. The last piece takes the remainder.
-  `audio_decode::Splitter` is pure and separate from the decoding.
-- Pieces with an RMS below 20 (of 32767), or under 0.1 s, are skipped, so
-  silence cannot produce invented text. Each other piece is encoded with
-  `audio::encode_wav`, sent with `stt::timeouts_for_wav`, and the non-empty
-  transcripts are joined with a space.
-- The window shows "The file is too long for the server; splitting it…", then
-  "Transcribing part N of M…" (M is estimated from the duration the container
-  reports at about 50 s per piece; "part N" alone when unknown or passed).
-  Cancel stops the loop between pieces.
+  at 95% of 8 kHz), so nothing above 8 kHz aliases into speech. Input rates
+  above 384 kHz, or odd rates whose filter table would exceed 16 MB, are
+  refused.
+- A piece is at most 60 s, cut in the middle of the quietest run of 100 ms
+  frames between 40 s and 60 s; with no clearly quiet stretch (the quietest
+  frame has over half the average energy) it is cut at 60 s
+  (`audio_decode::Splitter`, pure and separate from decoding).
+- Pieces under 0.1 s or with an RMS below 20 (of 32767) are skipped, so
+  silence cannot produce invented text. The others go out as WAV with
+  `stt::timeouts_for_wav`; non-empty transcripts are joined with a space.
+- The window shows the splitting, then "Transcribing part N of M…" (M
+  estimated from the container's duration at about 50 s per piece).
 - A piece that gets 413 itself fails with a message that the server's limit
-  is under a minute. If the file cannot be decoded (an unsupported codec, a
-  corrupt file) the error is the server's original message followed by
-  "; splitting it failed: " and why, naming formats, never content. More than
-  3 hours of audio is refused the same way.
-- With history on, `timings.audio_ms` is the decoded duration for a split
-  file, otherwise 0.
+  is under a minute. An undecodable file, or more than 3 hours of audio, fails
+  with the server's message plus "; splitting it failed: " and why, naming the
+  format, never content.
 
-`src/audio_file.rs` is the single table of accepted audio: `wav`; `mp3`,
-`mpga`, `mpeg`; `m4a`, `mp4`, `aac`; `ogg`, `oga`, `opus`; `flac`; `webm`
-(any case), each with its content type. Anything else is refused. Normally
-nothing is decoded: the server reads the format; only the too-long fallback
-decodes. The file is read with a 100 MB limit
-(one byte past it is read, so the size is never trusted from metadata); empty
-files and anything that is not a regular file are refused. The server gets the
-neutral name `audio.<ext>`, never the file's own name. Voice cloning uses the
-same table with its own 25 MB limit.
+`src/audio_file.rs` is the single table of accepted audio (`wav`; `mp3`,
+`mpga`, `mpeg`; `m4a`, `mp4`, `aac`; `ogg`, `oga`, `opus`; `flac`; `webm`, any
+case) with each content type; voice cloning shares it with its own 25 MB
+limit. A file is read up to 100 MB (one byte past the limit is read, so
+metadata is never trusted); empty files and anything that is not a regular
+file are refused, the latter before it is opened. The timeout assumes 4000
+bytes per second of audio (`Timeouts::stt_for_file`): 60 s plus the estimate,
+at most 30 minutes, with a 10 s connect timeout.
 
-The duration is unknown without decoding, so the timeout assumes 4000 bytes per
-second of audio (`Timeouts::stt_for_file`): 60 s plus the estimate, at most 30
-minutes, with a 10 s connect timeout.
-
-Privacy: the file is in memory only and goes only to the speech model; it and
-the transcript are dropped when the window closes. With history on, a finished
-transcription is stored as a Transcribe entry whose request text is only
-"MP3 file, 4.2 MB" (never the file's name) and whose result is the transcript.
-Stats count files and words only.
+Privacy: the file stays in memory, goes only to the speech model as
+`audio.<ext>` (never its own name), and is dropped with the window. With
+history on, a transcription is stored as a Transcribe entry whose request is
+only "MP3 file, 4.2 MB" and whose result is the transcript (`timings.audio_ms`
+is the decoded length of a split file, else 0); each finished follow-up adds
+one too ("Summary of MP3 file, 4.2 MB", or the question). History and stats
+are written on a short-lived thread. Stats count transcribed files and their
+words only, not the follow-ups.
 
 ### Images
 
@@ -252,8 +223,9 @@ In `auto` mode the hold is measured from the moment the engine receives the
 press, so the time the microphone takes to open counts toward it.
 
 History is off by default (`history.enabled`). When on, each successful
-Dictation, Translate, Ask, Image, and Screenshot job, and each applied Polish
-result, appends an entry: the raw transcript (for Polish the original text,
+Dictation, Translate, Ask, Image, and Screenshot job, each applied Polish
+result, and each transcribed file and Transcribe follow-up
+([Transcribe](#transcribe)) appends an entry: the raw transcript (for Polish the original text,
 for Image the request, for Screenshot its size), the final text (pasted,
 translated, polished, the answer, or the image result), for Translate the
 target language, for Image and Screenshot the preview's file name in
@@ -266,10 +238,10 @@ entries have no timings or models. A failed history write is logged as a
 category only and never fails the job.
 
 Stats are always on and hold counts only, never text: every successful job,
-reading aloud, and saved audio file adds to `stats.json` beside the history
-(`src/stats.rs`, mode 0600, written atomically). It keeps jobs per kind
-(Dictation, Translate, Ask, Polish, Images, Screenshots, Read aloud, saved
-audio), distinct pictures
+reading aloud, saved audio file, and transcribed file adds to `stats.json`
+beside the history (`src/stats.rs`, mode 0600, written atomically). It keeps
+jobs per kind (Dictation, Translate, Ask, Polish, Images, Screenshots, Read
+aloud, saved audio, Transcribe), words transcribed from files, distinct pictures
 and image results by kind (text, table, description, answer), spoken image
 questions and auto-copies, recording, transcription, text and image language
 model time, the longest recording, the fastest turnaround, words spoken,
@@ -518,7 +490,7 @@ Alt-Tab MRU ordering intact.
   against typing at 40 words a minute, time talked, jobs done with daily rate
   and feature count), a "By feature" breakdown card (a static proportional bar
   and one row for each of Dictation, Translate, Ask, Polish, Images,
-  Screenshots, and Read aloud),
+  Screenshots, Read aloud, and Transcribe),
   and dedicated groups for Images (pictures, requests, text/table/description/answer
   results, words, spoken questions, auto-copies, average image model time, and
   image tokens), Screenshots (taken, area and full screen, saved), Read aloud (texts, listening time and pace, words, saved audio
@@ -546,15 +518,14 @@ Alt-Tab MRU ordering intact.
 - **Ask window:** a regular window near the screen center (takes focus when opened, yields when you click away), with the
   question, the selectable answer in a boxed card, a Copy button with "Copied" feedback,
   Read aloud (Stop while reading), and Escape or Close to dismiss. Errors from an Ask job appear here too.
-- **Transcribe window:** 620x520 (minimum 460x420), near the screen center, opened
-  from the tray, or by an audio file dropped, pasted, or opened in the Image
-  window (`src/ui/transcribe.rs`). The top bar has a Language dropdown, Open… and Paste, and the
-  loaded file's name and size. Without a file it is a drop zone; with one it
-  shows the stage (Uploading…, Transcribing…, or for a too-long file the
-  splitting and "Transcribing part N of M…") with Cancel, then the transcript
-  with Copy and "Copied" feedback, or the error in red. Under the transcript
-  card's text, in the same scroll area, come the follow-up result cards; the
-  chips and the question field stay pinned above Copy and Close.
+- **Transcribe window:** 620x520 (minimum 460x420), near the screen center,
+  opened by its hotkey, the tray, or an audio file dropped, pasted, or opened in
+  the Image window (`src/ui/transcribe.rs`). The top bar has the Language
+  dropdown, Open…, Paste, and the file's name and size. Without a file it is a
+  drop zone; with one it shows the stage with Cancel, then the transcript with
+  Copy, or the error in red. The follow-up result cards scroll under the
+  transcript; the chips and the question field stay pinned above Copy and
+  Close. Escape closes it, except while a typed question is in the field.
 - **Polish window:** 780x560 (minimum 560x420), opened by the Polish hotkey
   (`src/ui/polish.rs`). It compares Before and After, or shows a word-level
   Changes view, offers tone chips (Shorter, Friendlier, More formal, Simpler)

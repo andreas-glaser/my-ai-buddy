@@ -1,6 +1,6 @@
 //! Shared HTTP plumbing: agents with explicit timeouts and readable errors.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -122,10 +122,15 @@ struct UploadReader<'a, F: FnOnce()> {
     body: &'a [u8],
     pos: usize,
     on_uploaded: Option<F>,
+    cancel: Option<&'a AtomicBool>,
 }
 
 impl<F: FnOnce()> std::io::Read for UploadReader<'_, F> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // Failing the read aborts the request, so a cancelled upload stops sending.
+        if self.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            return Err(std::io::Error::other("cancelled"));
+        }
         let remaining = &self.body[self.pos..];
         if remaining.is_empty() {
             if let Some(done) = self.on_uploaded.take() {
@@ -172,13 +177,15 @@ pub fn post(
 
 /// Sends a POST request with an explicit `Content-Length` while streaming
 /// `body` in chunks, calling `on_uploaded` once all bytes have been handed off
-/// to the connection and the client is waiting for the server's reply.
+/// to the connection and the client is waiting for the server's reply. Setting
+/// `cancel` stops the upload; the wait for the reply cannot be interrupted.
 pub fn post_with_upload_done(
     url: &str,
     headers: &[(&str, String)],
     content_type: &str,
     body: &[u8],
     timeouts: Timeouts,
+    cancel: Option<&AtomicBool>,
     on_uploaded: impl FnOnce(),
 ) -> Result<Reply, String> {
     let mut request = agent(timeouts)
@@ -192,6 +199,7 @@ pub fn post_with_upload_done(
         body,
         pos: 0,
         on_uploaded: Some(on_uploaded),
+        cancel,
     };
     read(
         request
@@ -683,6 +691,7 @@ mod tests {
             "application/octet-stream",
             &payload,
             Timeouts::PROBE,
+            None,
             move || {
                 uploaded_flag.store(true, Ordering::SeqCst);
                 *uploaded_time.lock().unwrap() = Some(Instant::now());
@@ -711,6 +720,27 @@ mod tests {
             "must not fall back to chunked encoding:\n{head}"
         );
         assert_eq!(&raw[head_end + 4..], payload.as_slice());
+    }
+
+    #[test]
+    fn a_cancelled_upload_stops_sending() {
+        // Never accepted: the connection still opens, and nothing is replied.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cancel = AtomicBool::new(true);
+        let mut uploaded = false;
+        let result = post_with_upload_done(
+            &format!("http://{addr}/v1/audio/transcriptions"),
+            &[],
+            "application/octet-stream",
+            &[b'a'; 40_000],
+            Timeouts::PROBE,
+            Some(&cancel),
+            || uploaded = true,
+        );
+        assert!(result.is_err());
+        assert!(!uploaded);
+        drop(listener);
     }
 }
 

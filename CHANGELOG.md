@@ -6,7 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-- Transcribe: a new window (tray: "Transcribe an audio file") sends an audio file you open, paste, or drop (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB) to your speech-to-text server and shows the transcript to copy. Audio files dropped on the Image window open it too. A file too long for the server (HTTP 413) is decoded locally and transcribed in pieces of up to a minute, cut at pauses, with progress and Cancel. Finished transcriptions appear in History (when on) and in the stats. The Transcribe hotkey (default Ctrl+Alt+F, changeable or off in Settings) opens the window, and starts at once on an audio file copied to the clipboard. A Language dropdown in the window (default: Detect automatically) sets the audio's language, independent of the dictation language. Under a transcript, one-click chips read it aloud, polish it (your dictation style), translate it (to your target or another language from a dropdown), summarize it as bullet points, or answer questions about it in a running conversation. Each result is a card with Copy and Read aloud, and finished actions appear in History (when on).
+## [0.2.0] - 2026-12-09
+
+Transcribe audio files.
+
+- Transcribe: open, paste, or drop an audio file (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB) in the new Transcribe window (hotkey Ctrl+Alt+F, or the tray) to get its transcript from your speech-to-text server. A file copied in your file manager starts at once; audio dropped on the Image window goes there too.
+- Transcribe: a file too long for the server is decoded locally and sent in pieces of up to a minute, cut at pauses, with progress and Cancel.
+- Transcribe: a Language dropdown (default: detect automatically), separate from the dictation language.
+- Transcribe: under a transcript, read it aloud, polish, translate, or summarize it, or ask questions about it in a running conversation; each result has Copy and Read aloud.
+- Transcriptions and their follow-ups appear in History (when on); transcribed files and words in the stats.
 
 ## [0.1.0] - 2026-12-08
 
@@ -24,5 +32,6 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/andreas-glaser/my-ai-buddy/releases/tag/v0.1.0

@@ -61,11 +61,6 @@ pub fn is_audio_path(path: &Path) -> bool {
         .is_some_and(|e| content_type_for_extension(e).is_some())
 }
 
-/// The neutral name the server gets instead of the user's file name.
-pub fn upload_name(ext: &str) -> String {
-    format!("audio.{}", ext.to_ascii_lowercase())
-}
-
 /// "4.2 MB", "310 KB", "12 B".
 pub fn format_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -85,6 +80,10 @@ pub fn format_size(bytes: u64) -> String {
 // Reuse(files, audio): read a file within a byte limit without trusting its size
 /// Reads a regular file; `Ok(None)` when it holds more than `limit` bytes.
 pub fn read_capped(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+    // Checked before opening too: opening a FIFO or a device can block.
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err("Choose an audio file".into());
+    }
     let file = std::fs::File::open(path).map_err(|e| format!("Could not open the file: {e}"))?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err("Choose an audio file".into());
@@ -106,9 +105,9 @@ pub struct AudioFile {
 }
 
 impl AudioFile {
-    /// The name the server gets: `audio.<ext>`.
+    /// The neutral name the server gets instead of the user's: `audio.<ext>`.
     pub fn upload_name(&self) -> String {
-        upload_name(&self.extension)
+        format!("audio.{}", self.extension)
     }
 
     /// "MP3 file, 4.2 MB": what is shown and kept, never the file's name.
@@ -193,7 +192,6 @@ mod tests {
 
     #[test]
     fn the_server_gets_a_neutral_name() {
-        assert_eq!(upload_name("MP3"), "audio.mp3");
         let dir = temp_dir("name");
         let path = dir.join("Grandma's birthday.FLAC");
         std::fs::write(&path, b"data").unwrap();
