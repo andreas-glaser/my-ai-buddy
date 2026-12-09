@@ -14,7 +14,7 @@ no JavaScript, no Tauri.
 | Images | Hotkey → the built-in screen selector (or macOS `screencapture`) selects an area → the picture goes to the LLM → the text, a table, or a description shows in the image window (copied by itself when it is text). Pictures also come from Ctrl+V, a dropped file, or Open. Follow-ups (Text only, Describe, Translate, a typed question, or the Ask hotkey) continue one conversation about the picture |
 | Screenshots | Hotkey (`Alt+Shift+4` area, `Alt+Shift+3` full screen) → reuses the built-in capture path → copies native-resolution pixels to the clipboard and/or saves a PNG to the configured folder, optionally opening the file or folder (selecting the new file, skipping duplicate windows, and optionally raising an already-open folder window) and offering one-click Open/Folder buttons on the status pill |
 | Read aloud | Hotkey → the selected text (else the clipboard) → split into pieces → each piece rendered by the voice model while the one before it plays. Also from the Read aloud window, the Ask and image windows, and Ask answers as they arrive |
-| Transcribe | Open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server → the transcript shows in the window and is copied |
+| Transcribe | Open, paste (Ctrl+V or Paste of a copied file), or drop an audio file on the Transcribe window (tray: "Transcribe an audio file"; an audio file dropped on the Image window opens it there too) → the file goes unchanged to the speech-to-text server (a file the server refuses as too long is decoded here and sent in pieces) → the transcript shows in the window and is copied |
 
 ### Transcribe
 
@@ -23,15 +23,55 @@ to the speech model's `/audio/transcriptions` endpoint and shows the transcript
 in a selectable, scrollable card with Copy. The transcript is also copied when
 it arrives; an empty one shows "No speech found in this file.". The window
 shows "Uploading…" until the request body is sent (`on_uploaded` in
-`stt::transcribe_file_with_progress`), then "Transcribing…"; Cancel abandons
-the request (its thread may finish in the background and its result is
-dropped). A new file replaces the old result. It runs as a `ui::task::Task`
-with the configured model and language, so the engine has no job for it.
+`stt::transcribe_detailed`), then "Transcribing…". A new file replaces the
+old result. It runs as a `ui::task::Task` with the configured model and
+language, so the engine has no job for it. The stage text is a mutex-guarded
+string the worker sets and the window reads each frame, and Cancel sets an
+`AtomicBool` the worker checks (see below) and drops the result (a request in
+flight may finish in the background).
+
+**Files too long for the server.** The whole file is always sent first. When
+that request fails with HTTP 413 (what servers answer for audio that is too
+long or too large; `stt::is_too_long`, from `stt::Failure.status`), the app
+decodes the file itself (`stt::transcribe_file_splitting`, `src/audio_decode.rs`)
+and sends it in pieces, one after another (the server may run one request at
+a time):
+
+- Decoding is Symphonia 0.6 (MP3, AAC in ADTS or MP4/M4A, FLAC, Vorbis and
+  Opus in Ogg, WAV/PCM, WebM/MKV) plus `symphonia-opus`, registered in the
+  codec registry for Ogg/Opus and WebM/Opus. It streams packet by packet; only
+  the piece being built is in memory, never the decoded file.
+- The audio is mixed to mono and resampled to 16 kHz (`audio::TARGET_RATE`)
+  with a streaming windowed-sinc low-pass (Blackman, 16 zero crossings, cutoff
+  at 95% of 8 kHz), so frequencies above 8 kHz are removed instead of aliasing
+  into speech. (Microphone capture keeps its cheaper averaging in
+  `audio::resample_to_16k`.)
+- A piece is at most 60 s. It is cut in the middle of the quietest stretch of
+  100 ms frames (by RMS) between 40 s and 60 s so words are not split; with no
+  clearly quiet stretch (the quietest frame has over half the average energy)
+  it is cut at exactly 60 s. The last piece takes the remainder.
+  `audio_decode::Splitter` is pure and separate from the decoding.
+- Pieces with an RMS below 20 (of 32767), or under 0.1 s, are skipped, so
+  silence cannot produce invented text. Each other piece is encoded with
+  `audio::encode_wav`, sent with `stt::timeouts_for_wav`, and the non-empty
+  transcripts are joined with a space.
+- The window shows "The file is too long for the server; splitting it…", then
+  "Transcribing part N of M…" (M is estimated from the duration the container
+  reports at about 50 s per piece; "part N" alone when unknown or passed).
+  Cancel stops the loop between pieces.
+- A piece that gets 413 itself fails with a message that the server's limit
+  is under a minute. If the file cannot be decoded (an unsupported codec, a
+  corrupt file) the error is the server's original message followed by
+  "; splitting it failed: " and why, naming formats, never content. More than
+  3 hours of audio is refused the same way.
+- With history on, `timings.audio_ms` is the decoded duration for a split
+  file, otherwise 0.
 
 `src/audio_file.rs` is the single table of accepted audio: `wav`; `mp3`,
 `mpga`, `mpeg`; `m4a`, `mp4`, `aac`; `ogg`, `oga`, `opus`; `flac`; `webm`
-(any case), each with its content type. Anything else is refused. Nothing is
-decoded: the server reads the format. The file is read with a 100 MB limit
+(any case), each with its content type. Anything else is refused. Normally
+nothing is decoded: the server reads the format; only the too-long fallback
+decodes. The file is read with a 100 MB limit
 (one byte past it is read, so the size is never trusted from metadata); empty
 files and anything that is not a regular file are refused. The server gets the
 neutral name `audio.<ext>`, never the file's own name. Voice cloning uses the
@@ -217,12 +257,14 @@ the [version policy](development.md#version-policy)).
 | Logo | `resvg` 0.50, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
 | Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
 | Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
-| Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crates) |
-| Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crates) |
+| Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate) |
+| Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
 | HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
 | Output | `arboard` 3 (feature `image-data`) + `enigo` 0.6 | Put text on the clipboard (`image-data` also reads a pasted image), send the paste shortcut, restore the previous clipboard |
 | API keys | `keyring-core` 1 with `zbus-secret-service-keyring-store` (Linux) and `apple-native-keyring-store` (macOS) | OS keychain. `keyring` 4 only re-exports `keyring-core` and bundles the stores behind features, so the app depends on the core and the two stores directly. The Linux store is pure Rust (zbus, no libdbus) |
 | Images | `image` 0.25, default features off, codecs `png` `jpeg` `webp` `gif` `bmp` | Decodes what people paste or open, downscales with a text-friendly filter, and encodes the PNG or JPEG sent to the vision model. No other codecs, so fewer parsers face untrusted files |
+| Long audio files | `symphonia` 0.6, default features off, features `mp3` `aac` `isomp4` `flac` `vorbis` `ogg` `pcm` `wav` `mkv` `id3v1` `id3v2` | Pure-Rust decoder for the Transcribe fallback: a file the server refuses as too long is decoded here and sent in pieces. Only the accepted formats are enabled (no `opt-simd`, so no `rustfft`), so fewer parsers face untrusted files. MPL-2.0, used unmodified |
+| Opus | `symphonia-opus` 0.1 | Symphonia 0.6 has no Opus decoder; this pure-Rust one (no libopus, no C toolchain) is registered at fallback tier for Ogg/Opus and WebM/Opus. MPL-2.0, used unmodified |
 | Base64 | `base64` 0.23 | Embeds the encoded image in the JSON request body; the maintained standard encoder |
 | Config | `serde`, `serde_json`, `directories` | One JSON file |
 | Autostart | in-house | A `~/.config/autostart/my-ai-buddy.desktop` file on Linux, a LaunchAgent plist on macOS, both starting with `--hidden` |
@@ -469,7 +511,8 @@ Alt-Tab MRU ordering intact.
   from the tray, or by an audio file dropped, pasted, or opened in the Image
   window (`src/ui/transcribe.rs`). The top bar has Open… and Paste, and the
   loaded file's name and size. Without a file it is a drop zone; with one it
-  shows the stage (Uploading…, Transcribing…) with Cancel, then the transcript
+  shows the stage (Uploading…, Transcribing…, or for a too-long file the
+  splitting and "Transcribing part N of M…") with Cancel, then the transcript
   with Copy and "Copied" feedback, or the error in red.
 - **Polish window:** 780x560 (minimum 560x420), opened by the Polish hotkey
   (`src/ui/polish.rs`). It compares Before and After, or shows a word-level
@@ -738,6 +781,7 @@ src/config.rs        Config, defaults, load and save, validation
 src/secrets.rs       keychain access
 src/engine.rs        the state machine, shared status, jobs (Role)
 src/audio.rs         recording, resampling, WAV encoding
+src/audio_decode.rs  decoding a long audio file, resampling to 16 kHz, cutting it into pieces
 src/http.rs          timeouts, error text, a fake server for tests
 src/stt.rs           Whisper client
 src/llm.rs           OpenAI and Anthropic chat clients, prompts

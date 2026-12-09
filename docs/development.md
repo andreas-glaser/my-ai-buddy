@@ -118,7 +118,7 @@ before a tag. Only tag a commit whose release run on `main` is green.
 - App: one native Rust binary; egui/eframe UI, tray-icon, x11rb and xkeysym
   (Linux hotkeys and capture), global-hotkey (macOS), cpal, ureq, arboard,
   enigo, keyring-core with the Secret Service and Apple stores, zbus, resvg,
-  image, base64. Why each:
+  image, base64, symphonia and symphonia-opus (decoding long audio files). Why each:
   [architecture](architecture.md#stack-and-why).
 - Targets: Linux X11 (AppImage, x86_64 and arm64) today; macOS (`.dmg`, built
   on GitHub's hosted macOS runners) is next.
@@ -133,7 +133,7 @@ before a tag. Only tag a commit whose release run on `main` is green.
   dependency must carry a license compatible with it (MIT, Apache-2.0, BSD,
   ISC, Zlib, Unicode, or similar; for a dual license, one of these). MPL-2.0
   is allowed for crates used unmodified (today `option-ext`, under
-  `directories`); GPL, LGPL, and AGPL are not allowed in the shipped binary.
+  `directories`, and `symphonia` with `symphonia-opus`); GPL, LGPL, and AGPL are not allowed in the shipped binary.
   The AppImage (and later the `.dmg`) ships `LICENSE`, `NOTICE`, and every
   linked crate's license texts (`THIRD-PARTY-LICENSES.txt`).
 
