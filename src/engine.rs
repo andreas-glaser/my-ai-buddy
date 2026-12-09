@@ -851,11 +851,7 @@ fn run_job(
         return Err("Cancelled".to_string().into());
     }
     let server = llm_server(&job.config, &job.keys);
-    let style = if job.config.polish.enabled {
-        job.config.polish.prompt.as_str()
-    } else {
-        ""
-    };
+    let style = job.config.polish_style();
     let mut llm_took = None;
     let mut usage = llm::Usage::default();
     let text = match job.role {

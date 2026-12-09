@@ -29,7 +29,7 @@
 - **Read the screen**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>4</kbd> (area) or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>3</kbd> (full screen) reads text or tables, or describes a picture. Pasted, dropped, or opened images work too. Needs a model that reads images.
 - **Screenshots**: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>4</kbd> (area) or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> (full screen) to the clipboard and/or a PNG in `~/Pictures/Screenshots`.
 - **Read aloud**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> reads the selection or the clipboard, with preset or cloned voices, and can save the speech as a WAV file. Needs an OpenAI-compatible text-to-speech model.
-- **Transcribe**: open, paste, or drop an audio file (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB) in the Transcribe window (tray) to get the text from your speech-to-text server, ready to copy.
+- **Transcribe**: open, paste, or drop an audio file (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB) in the Transcribe window (tray) to get the text from your speech-to-text server, ready to copy. Then read it aloud, polish it, translate it, summarize it, or ask questions about it, right in the window.
 - **History and stats**: optional local history (off by default), plus counts such as words written, time saved, and tokens.
 
 Every hotkey can be changed or switched off in Settings.

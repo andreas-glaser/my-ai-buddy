@@ -466,7 +466,10 @@ impl eframe::App for App {
         if self.transcribe.open {
             let hints = self.settings.transcribe_hints();
             let Self {
-                transcribe, shared, ..
+                transcribe,
+                shared,
+                settings,
+                ..
             } = self;
             let mut close = false;
             ctx.show_viewport_immediate(
@@ -476,6 +479,10 @@ impl eframe::App for App {
                     close = transcribe::show(ui, transcribe, &hints, shared);
                 },
             );
+            if let Some(language) = transcribe.take_language_choice() {
+                settings.set_transcribe_language(&language, shared);
+                ctx.request_repaint();
+            }
             if close {
                 transcribe.closed();
                 ctx.request_repaint();
