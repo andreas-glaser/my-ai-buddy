@@ -8,10 +8,12 @@ mod focus;
 mod history_view;
 mod image;
 mod languages;
+mod launcher;
 mod pill;
 mod polish;
 mod read_aloud;
 mod settings;
+mod shortcuts;
 mod stats_view;
 #[cfg(target_os = "linux")]
 mod system_theme;
@@ -32,9 +34,11 @@ use crate::tray::Tray;
 use ask::AskState;
 use capture::CaptureOverlay;
 use image::ImageState;
+use launcher::LauncherState;
 use polish::PolishState;
 use read_aloud::ReadWindow;
 use settings::Settings;
+use shortcuts::ShortcutsWindow;
 use transcribe::TranscribeState;
 
 const QUIT_GRACE: Duration = Duration::from_millis(1500);
@@ -82,6 +86,8 @@ pub struct App {
     transcribe: TranscribeState,
     capture: CaptureOverlay,
     read_window: ReadWindow,
+    launcher: LauncherState,
+    shortcuts: ShortcutsWindow,
     waveform: pill::Waveform,
     pill_hold_until: Option<Instant>,
     quitting: Option<Instant>,
@@ -96,7 +102,7 @@ impl App {
         tray: Option<Tray>,
         show_settings: bool,
     ) -> Self {
-        theme::apply(ctx);
+        theme::apply(ctx, settings.applied().app.theme);
         #[cfg(target_os = "linux")]
         system_theme::start(ctx);
         let wake = ctx.clone();
@@ -114,6 +120,8 @@ impl App {
             transcribe: TranscribeState::default(),
             capture: CaptureOverlay::default(),
             read_window: ReadWindow::default(),
+            launcher: LauncherState::default(),
+            shortcuts: ShortcutsWindow::default(),
             waveform: pill::Waveform::default(),
             pill_hold_until: None,
             quitting: None,
@@ -187,6 +195,8 @@ pub(super) const IMAGE_TITLE: &str = concat!(display_name!(), ": Image");
 pub(super) const TRANSCRIBE_TITLE: &str = concat!(display_name!(), ": Transcribe");
 pub(super) const POLISH_TITLE: &str = concat!(display_name!(), ": Polish");
 pub(super) const READ_TITLE: &str = concat!(display_name!(), ": Read aloud");
+pub(super) const LAUNCHER_TITLE: &str = concat!(display_name!(), ": Launcher");
+pub(super) const SHORTCUTS_TITLE: &str = concat!(display_name!(), ": Shortcuts");
 const SETTINGS_TITLE: &str = concat!(display_name!(), " Settings");
 
 /// The options for the root window: invisible to the user and to the window manager.
@@ -245,42 +255,127 @@ fn managed_viewport(title: &'static str, size: [f32; 2], min_size: [f32; 2]) -> 
         .with_min_inner_size(min_size)
 }
 
+/// Base builder for every borderless floating tool overlay (Ask, Polish, Image,
+/// Transcribe, Read aloud). Uses transparent corners and no OS titlebar so the
+/// rounded glass shell from `widgets::overlay_window` floats cleanly.
+fn overlay_viewport(
+    title: &'static str,
+    size: [f32; 2],
+    min_size: [f32; 2],
+    position: [f32; 2],
+) -> ViewportBuilder {
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(title)
+        .with_inner_size(size)
+        .with_min_inner_size(min_size)
+        .with_position(position)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_has_shadow(false)
+}
+
 fn ask_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = ask::SIZE;
-    managed_viewport(ASK_TITLE, ask::SIZE, [380.0, 240.0])
-        .with_position([(monitor.x - width) / 2.0, (monitor.y - height) / 2.0 - 40.0])
+    overlay_viewport(
+        ASK_TITLE,
+        ask::SIZE,
+        [380.0, 240.0],
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0 - 40.0).max(0.0),
+        ],
+    )
 }
 
 fn image_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = image::SIZE;
-    managed_viewport(IMAGE_TITLE, image::SIZE, [480.0, 420.0]).with_position([
-        (monitor.x - width) / 2.0,
-        ((monitor.y - height) / 2.0).max(0.0),
-    ])
+    overlay_viewport(
+        IMAGE_TITLE,
+        image::SIZE,
+        [480.0, 420.0],
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0).max(0.0),
+        ],
+    )
 }
 
 fn transcribe_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = transcribe::SIZE;
-    managed_viewport(TRANSCRIBE_TITLE, transcribe::SIZE, transcribe::MIN_SIZE).with_position([
-        (monitor.x - width) / 2.0,
-        ((monitor.y - height) / 2.0).max(0.0),
-    ])
+    overlay_viewport(
+        TRANSCRIBE_TITLE,
+        transcribe::SIZE,
+        transcribe::MIN_SIZE,
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0).max(0.0),
+        ],
+    )
 }
 
 fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = polish::SIZE;
-    managed_viewport(POLISH_TITLE, polish::SIZE, polish::MIN_SIZE).with_position([
-        (monitor.x - width) / 2.0,
-        ((monitor.y - height) / 2.0).max(0.0),
-    ])
+    overlay_viewport(
+        POLISH_TITLE,
+        polish::SIZE,
+        polish::MIN_SIZE,
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0).max(0.0),
+        ],
+    )
 }
 
 fn read_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = read_aloud::SIZE;
-    managed_viewport(READ_TITLE, read_aloud::SIZE, [440.0, 360.0]).with_position([
-        (monitor.x - width) / 2.0,
-        ((monitor.y - height) / 2.0).max(0.0),
-    ])
+    overlay_viewport(
+        READ_TITLE,
+        read_aloud::SIZE,
+        [440.0, 360.0],
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0).max(0.0),
+        ],
+    )
+}
+
+/// Floating dark-glass launcher overlay, styled like the dictation status pill
+/// (`transparent = true`, `has_shadow = false`, borderless) while remaining
+/// WM-managed so it receives keyboard focus cleanly.
+fn launcher_viewport(monitor: egui::Vec2, size: [f32; 2]) -> ViewportBuilder {
+    let [width, height] = size;
+    ViewportBuilder::default()
+        .with_app_id(APP_ID)
+        .with_icon(crate::icon::window_icon())
+        .with_title(LAUNCHER_TITLE)
+        .with_inner_size(size)
+        .with_position([
+            ((monitor.x - width) / 2.0).max(0.0),
+            (monitor.y * 0.20)
+                .max(48.0)
+                .min((monitor.y - height).max(0.0)),
+        ])
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_has_shadow(false)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_always_on_top()
+}
+
+fn shortcuts_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = shortcuts::SIZE;
+    overlay_viewport(
+        SHORTCUTS_TITLE,
+        shortcuts::SIZE,
+        shortcuts::MIN_SIZE,
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0).max(0.0),
+        ],
+    )
 }
 
 fn settings_viewport() -> ViewportBuilder {
@@ -300,6 +395,16 @@ impl eframe::App for App {
         for request in self.shared.take_ui_requests() {
             match request {
                 UiRequest::ShowSettings => self.open_settings(ctx),
+                UiRequest::ShowHotkeysSettings => {
+                    self.settings.open_hotkeys_section();
+                    self.open_settings(ctx);
+                }
+                UiRequest::ToggleShortcuts => {
+                    self.shortcuts.toggle();
+                    if self.shortcuts.open {
+                        self.shared.send(Command::RecordShortcutsOpened);
+                    }
+                }
                 UiRequest::ShowImage => {
                     let seq = self.image.seen_seq;
                     self.image.reopen(seq);
@@ -320,6 +425,20 @@ impl eframe::App for App {
                         .start(ctx, target, hide_image, hide_image || pill_visible);
                 }
                 UiRequest::ShowReader => self.read_window.show_window(),
+                UiRequest::ToggleLauncher => {
+                    let cfg = self.settings.launcher_hints().config;
+                    self.launcher.toggle(ctx, &cfg);
+                }
+                UiRequest::OpenLauncherConfirm { action, spoken } => {
+                    self.launcher.open_confirm(action, spoken);
+                }
+                UiRequest::OpenLauncherClarify {
+                    spoken,
+                    question,
+                    candidates,
+                } => {
+                    self.launcher.open_clarify(spoken, question, candidates);
+                }
                 UiRequest::Quit => {
                     self.shared.send(Command::Shutdown);
                     self.quitting = Some(Instant::now());
@@ -548,6 +667,45 @@ impl eframe::App for App {
             }
         }
 
+        if self.launcher.open {
+            let hints = self.settings.launcher_hints();
+            let size = self.launcher.initial_size();
+            let Self {
+                launcher, shared, ..
+            } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("launcher"),
+                launcher_viewport(monitor, size),
+                |ui, _class| {
+                    close = launcher::show(ui, launcher, &hints, status.reading.is_some(), shared);
+                },
+            );
+            if close {
+                launcher.close();
+                ctx.request_repaint();
+            }
+        }
+
+        if self.shortcuts.open {
+            let hotkeys_cfg = self.settings.applied().hotkeys.clone();
+            let Self {
+                shortcuts, shared, ..
+            } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("shortcuts"),
+                shortcuts_viewport(monitor),
+                |ui, _class| {
+                    close = shortcuts::show(ui, shortcuts, &hotkeys_cfg, shared);
+                },
+            );
+            if close {
+                shortcuts.closed();
+                ctx.request_repaint();
+            }
+        }
+
         if self.settings_open {
             let Self {
                 settings,
@@ -598,18 +756,29 @@ mod tests {
         assert_eq!(pill.transparent, Some(true));
         assert_eq!(pill.has_shadow, Some(false));
         for (name, builder) in [
-            ("settings", settings_viewport()),
+            (
+                "launcher",
+                launcher_viewport(monitor, launcher::COMPACT_SIZE),
+            ),
             ("ask", ask_viewport(monitor)),
             ("image", image_viewport(monitor)),
             ("transcribe", transcribe_viewport(monitor)),
             ("polish", polish_viewport(monitor)),
             ("read_aloud", read_viewport(monitor)),
+            ("shortcuts", shortcuts_viewport(monitor)),
         ] {
             assert_eq!(
                 builder.transparent,
-                Some(false),
-                "{name} must explicitly set transparent=false so it does not inherit the invisible root's transparency"
+                Some(true),
+                "{name} floating overlay should be transparent for rounded glass corners"
             );
+            assert_eq!(builder.decorations, Some(false));
+            assert_eq!(builder.has_shadow, Some(false));
         }
+        assert_eq!(
+            settings_viewport().transparent,
+            Some(false),
+            "settings must explicitly set transparent=false so its native titlebar stays opaque"
+        );
     }
 }

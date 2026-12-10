@@ -48,8 +48,7 @@ fn apply(ctx: &egui::Context, portal: Option<u32>) {
             "light"
         }
     );
-    ctx.set_theme(pref);
-    ctx.request_repaint();
+    super::theme::set_system_dark(ctx, pref == ThemePreference::Dark);
 }
 
 /// The portal wraps the setting in a variant (`ReadOne` returns `v` holding `v`

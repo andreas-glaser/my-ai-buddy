@@ -170,7 +170,7 @@ pub fn show(
             Err(e) => Some((e, true)),
         };
     }
-    let fill = ui.visuals().panel_fill;
+    let fill = egui::Color32::TRANSPARENT;
     let dark = theme::is_dark(ui);
     let reading = status.reading;
     let has_text = !window.text.trim().is_empty();
@@ -199,214 +199,218 @@ pub fn show(
         }
     }
 
-    egui::Panel::bottom("read-actions")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            if let Some(active) = &reading
-                && active.parts > 1
-            {
-                progress_bar(ui, active, dark);
-                ui.add_space(8.0);
-            }
-            ui.horizontal(|ui| {
-                if let Some(active) = reading {
-                    let pause_label = if active.paused { "Resume" } else { "Pause" };
-                    if widgets::primary_button(ui, pause_label)
-                        .on_hover_text(format!(
-                            "Pause or resume reading ({}+Space)",
-                            super::CTRL_LABEL
-                        ))
-                        .clicked()
-                    {
-                        shared.send(Command::TogglePauseReading);
-                    }
-                    if active.parts > 1 {
-                        if ui
-                            .add(
-                                egui::Button::new("‹")
-                                    .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
-                            )
+    widgets::overlay_shell(ui, |ui| {
+        close |= widgets::overlay_header(ui, "Read aloud", |_| {});
+        egui::Panel::bottom("read-actions")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(18, 12)),
+            )
+            .show(ui, |ui| {
+                if let Some(active) = &reading
+                    && active.parts > 1
+                {
+                    progress_bar(ui, active, dark);
+                    ui.add_space(8.0);
+                }
+                ui.horizontal(|ui| {
+                    if let Some(active) = reading {
+                        let pause_label = if active.paused { "Resume" } else { "Pause" };
+                        if widgets::primary_button(ui, pause_label)
                             .on_hover_text(format!(
-                                "Previous part ({}+{})",
-                                super::ALT_LABEL,
-                                if cfg!(target_os = "macos") {
-                                    "←"
-                                } else {
-                                    "Left"
-                                }
+                                "Pause or resume reading ({}+Space)",
+                                super::CTRL_LABEL
                             ))
                             .clicked()
                         {
-                            shared.send(Command::SeekReading(reader::Seek::Prev));
+                            shared.send(Command::TogglePauseReading);
                         }
-                        if ui
-                            .add_enabled(
-                                active.part < active.parts,
-                                egui::Button::new("›")
-                                    .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
-                            )
-                            .on_hover_text(format!(
-                                "Next part ({}+{})",
-                                super::ALT_LABEL,
-                                if cfg!(target_os = "macos") {
-                                    "→"
-                                } else {
-                                    "Right"
-                                }
-                            ))
-                            .clicked()
-                        {
-                            shared.send(Command::SeekReading(reader::Seek::Next));
-                        }
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new("Stop")
-                                .min_size(egui::vec2(56.0, theme::CONTROL_HEIGHT)),
-                        )
-                        .clicked()
-                    {
-                        shared.send(Command::StopReading);
-                    }
-                } else if ui
-                    .add_enabled_ui(has_text, |ui| widgets::primary_button(ui, "Read aloud"))
-                    .inner
-                    .on_hover_text(format!("Read this text aloud ({}+Enter)", super::CMD_LABEL))
-                    .clicked()
-                {
-                    window.message = None;
-                    shared.send(Command::Read(window.text.clone()));
-                }
-                if saving {
-                    if ui.button("Cancel saving").clicked() {
-                        window.save_cancel.store(true, Ordering::Relaxed);
-                    }
-                } else if ui
-                    .add_enabled(has_text, egui::Button::new("Save audio…"))
-                    .clicked()
-                {
-                    window.message = None;
-                    window.save_cancel = Arc::new(AtomicBool::new(false));
-                    let (text, config, cancel) = (
-                        window.text.clone(),
-                        settings.applied().clone(),
-                        Arc::clone(&window.save_cancel),
-                    );
-                    window
-                        .save
-                        .spawn(&ctx, move || save_audio(&text, &config, &cancel));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("Close")
-                                .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                        )
-                        .clicked()
-                    {
-                        close = true;
-                    }
-                    let line = if saving {
-                        Some(("Rendering the audio…".to_string(), false, false, true))
-                    } else if let Some(reading) = &reading {
-                        Some((
-                            reading_text(reading),
-                            false,
-                            false,
-                            reading.waiting && !reading.paused,
-                        ))
-                    } else if let Some((text, error)) = &window.message {
-                        Some((text.clone(), *error, !*error, false))
-                    } else {
-                        // A reading that failed (no voice model, the server, the
-                        // speakers) says why here too, not only in the pill.
-                        status
-                            .notice
-                            .as_ref()
-                            .filter(|n| {
-                                matches!(n.kind, NoticeKind::Error)
-                                    && crate::engine::notice_is_fresh(n)
-                            })
-                            .map(|n| (n.text.clone(), true, false, false))
-                    };
-                    if let Some((text, error, done, spinning)) = line {
-                        let color = if error {
-                            ERROR
-                        } else if done {
-                            OK
-                        } else {
-                            theme::muted(ui)
-                        };
-                        ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
-                        if spinning {
-                            ui.add(egui::Spinner::new().size(13.0));
-                        }
-                    }
-                });
-            });
-        });
-
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 14)),
-        )
-        .show(ui, |ui| {
-            let mut changed = false;
-            widgets::group(ui, None, |rows| {
-                changed = settings.voice_rows(rows, shared);
-            });
-            if changed {
-                settings.apply_now(shared, hotkeys);
-            }
-            let summary = text_summary(&window.text, settings.applied().tts.speed);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Text")
-                        .small()
-                        .strong()
-                        .color(theme::muted(ui)),
-                );
-                if let Some(summary) = summary {
-                    ui.label(RichText::new(summary).small().color(theme::muted(ui)));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if has_text && widgets::quiet_button(ui, "Clear") {
-                        window.text.clear();
-                    }
-                    if widgets::quiet_button(ui, "Paste") {
-                        match output::clipboard_text() {
-                            Some(text) => window.text = text,
-                            None => {
-                                window.message = Some(("The clipboard holds no text".into(), true));
+                        if active.parts > 1 {
+                            if ui
+                                .add(
+                                    egui::Button::new("‹")
+                                        .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
+                                )
+                                .on_hover_text(format!(
+                                    "Previous part ({}+{})",
+                                    super::ALT_LABEL,
+                                    if cfg!(target_os = "macos") {
+                                        "←"
+                                    } else {
+                                        "Left"
+                                    }
+                                ))
+                                .clicked()
+                            {
+                                shared.send(Command::SeekReading(reader::Seek::Prev));
+                            }
+                            if ui
+                                .add_enabled(
+                                    active.part < active.parts,
+                                    egui::Button::new("›")
+                                        .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
+                                )
+                                .on_hover_text(format!(
+                                    "Next part ({}+{})",
+                                    super::ALT_LABEL,
+                                    if cfg!(target_os = "macos") {
+                                        "→"
+                                    } else {
+                                        "Right"
+                                    }
+                                ))
+                                .clicked()
+                            {
+                                shared.send(Command::SeekReading(reader::Seek::Next));
                             }
                         }
+                        if ui
+                            .add(
+                                egui::Button::new("Stop")
+                                    .min_size(egui::vec2(56.0, theme::CONTROL_HEIGHT)),
+                            )
+                            .clicked()
+                        {
+                            shared.send(Command::StopReading);
+                        }
+                    } else if ui
+                        .add_enabled_ui(has_text, |ui| widgets::primary_button(ui, "Read aloud"))
+                        .inner
+                        .on_hover_text(format!("Read this text aloud ({}+Enter)", super::CMD_LABEL))
+                        .clicked()
+                    {
+                        window.message = None;
+                        shared.send(Command::Read(window.text.clone()));
                     }
-                });
-            });
-            ui.add_space(4.0);
-            let card_size = egui::vec2(ui.available_width(), ui.available_height().max(120.0));
-            ui.push_id("read-aloud-text", |ui| {
-                widgets::card_shell(ui, card_size, dark, |ui| {
-                    widgets::scroll_pane(ui, Margin::symmetric(14, 10), None, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut window.text)
-                                .frame(egui::Frame::NONE)
-                                .font(egui::FontId::proportional(14.5))
-                                .hint_text("Paste or type the text to read aloud.")
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(8),
+                    if saving {
+                        if ui.button("Cancel saving").clicked() {
+                            window.save_cancel.store(true, Ordering::Relaxed);
+                        }
+                    } else if ui
+                        .add_enabled(has_text, egui::Button::new("Save audio…"))
+                        .clicked()
+                    {
+                        window.message = None;
+                        window.save_cancel = Arc::new(AtomicBool::new(false));
+                        let (text, config, cancel) = (
+                            window.text.clone(),
+                            settings.applied().clone(),
+                            Arc::clone(&window.save_cancel),
                         );
+                        window
+                            .save
+                            .spawn(&ctx, move || save_audio(&text, &config, &cancel));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new("Close")
+                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                        let line = if saving {
+                            Some(("Rendering the audio…".to_string(), false, false, true))
+                        } else if let Some(reading) = &reading {
+                            Some((
+                                reading_text(reading),
+                                false,
+                                false,
+                                reading.waiting && !reading.paused,
+                            ))
+                        } else if let Some((text, error)) = &window.message {
+                            Some((text.clone(), *error, !*error, false))
+                        } else {
+                            // A reading that failed (no voice model, the server, the
+                            // speakers) says why here too, not only in the pill.
+                            status
+                                .notice
+                                .as_ref()
+                                .filter(|n| {
+                                    matches!(n.kind, NoticeKind::Error)
+                                        && crate::engine::notice_is_fresh(n)
+                                })
+                                .map(|n| (n.text.clone(), true, false, false))
+                        };
+                        if let Some((text, error, done, spinning)) = line {
+                            let color = if error {
+                                ERROR
+                            } else if done {
+                                OK
+                            } else {
+                                theme::muted(ui)
+                            };
+                            ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+                            if spinning {
+                                ui.add(egui::Spinner::new().size(13.0));
+                            }
+                        }
                     });
                 });
             });
-        });
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(18, 14)),
+            )
+            .show(ui, |ui| {
+                let mut changed = false;
+                widgets::group(ui, None, |rows| {
+                    changed = settings.voice_rows(rows, shared);
+                });
+                if changed {
+                    settings.apply_now(shared, hotkeys);
+                }
+                let summary = text_summary(&window.text, settings.applied().tts.speed);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Text")
+                            .small()
+                            .strong()
+                            .color(theme::muted(ui)),
+                    );
+                    if let Some(summary) = summary {
+                        ui.label(RichText::new(summary).small().color(theme::muted(ui)));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if has_text && widgets::quiet_button(ui, "Clear") {
+                            window.text.clear();
+                        }
+                        if widgets::quiet_button(ui, "Paste") {
+                            match output::clipboard_text() {
+                                Some(text) => window.text = text,
+                                None => {
+                                    window.message =
+                                        Some(("The clipboard holds no text".into(), true));
+                                }
+                            }
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                let card_size = egui::vec2(ui.available_width(), ui.available_height().max(120.0));
+                ui.push_id("read-aloud-text", |ui| {
+                    widgets::card_shell(ui, card_size, dark, |ui| {
+                        widgets::scroll_pane(ui, Margin::symmetric(14, 10), None, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut window.text)
+                                    .frame(egui::Frame::NONE)
+                                    .font(egui::FontId::proportional(14.5))
+                                    .hint_text("Paste or type the text to read aloud.")
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(8),
+                            );
+                        });
+                    });
+                });
+            });
+    });
     settings.refresh_voices(&ctx, false);
     close
 }

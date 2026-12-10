@@ -3,12 +3,15 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Stroke,
-    TextStyle, Theme, Vec2,
+    TextStyle, Theme, ThemePreference, Vec2,
 };
+
+use crate::config::AppTheme;
 
 pub const ACCENT_DARK: Color32 = Color32::from_rgb(76, 139, 245);
 pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(0, 110, 230);
@@ -60,19 +63,194 @@ pub fn is_dark(ui: &egui::Ui) -> bool {
     ui.visuals().dark_mode
 }
 
+/// Concrete visual variant after resolving [`AppTheme::System`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedTheme {
+    Light,
+    Dark,
+    DeadDark,
+}
+
+/// Unified color tokens shared across every floating overlay (Launcher, Status
+/// Pill, Ask, Polish, Image, Transcribe, Read aloud) and Settings.
+#[derive(Debug, Clone, Copy)]
+pub struct Palette {
+    pub is_dark: bool,
+    pub overlay_bg: Color32,
+    pub overlay_card_bg: Color32,
+    pub overlay_border: Color32,
+    pub divider: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub pill_fill: Color32,
+    pub pill_hover: Color32,
+    pub pill_active: Color32,
+    pub pill_hover_border: Color32,
+    pub row_selected: Color32,
+    pub row_hover: Color32,
+    pub error_text: Color32,
+}
+
+impl Palette {
+    pub const fn for_resolved(mode: ResolvedTheme) -> Self {
+        match mode {
+            ResolvedTheme::Light => Self {
+                is_dark: false,
+                overlay_bg: Color32::from_rgba_premultiplied(244, 245, 248, 246),
+                overlay_card_bg: Color32::from_rgba_premultiplied(255, 255, 255, 250),
+                overlay_border: Color32::from_rgba_premultiplied(15, 18, 28, 36),
+                divider: Color32::from_rgba_premultiplied(15, 18, 28, 22),
+                text: Color32::from_rgb(24, 26, 32),
+                muted: Color32::from_rgb(102, 108, 122),
+                accent: ACCENT_LIGHT,
+                pill_fill: Color32::from_rgba_premultiplied(15, 18, 28, 14),
+                pill_hover: Color32::from_rgba_premultiplied(15, 18, 28, 26),
+                pill_active: Color32::from_rgba_premultiplied(15, 18, 28, 40),
+                pill_hover_border: Color32::from_rgba_premultiplied(15, 18, 28, 42),
+                row_selected: Color32::from_rgba_premultiplied(0, 110, 230, 26),
+                row_hover: Color32::from_rgba_premultiplied(15, 18, 28, 12),
+                error_text: Color32::from_rgb(200, 42, 42),
+            },
+            ResolvedTheme::Dark => Self {
+                is_dark: true,
+                overlay_bg: Color32::from_rgba_premultiplied(22, 24, 29, 242),
+                overlay_card_bg: Color32::from_rgba_premultiplied(32, 35, 42, 245),
+                overlay_border: Color32::from_rgba_premultiplied(32, 32, 32, 32),
+                divider: Color32::from_rgba_premultiplied(20, 20, 20, 20),
+                text: Color32::from_rgb(236, 238, 242),
+                muted: Color32::from_rgb(156, 162, 174),
+                accent: Color32::from_rgb(90, 150, 255),
+                pill_fill: Color32::from_rgba_premultiplied(20, 20, 20, 20),
+                pill_hover: Color32::from_rgba_premultiplied(38, 38, 38, 38),
+                pill_active: Color32::from_rgba_premultiplied(54, 54, 54, 54),
+                pill_hover_border: Color32::from_rgba_premultiplied(60, 60, 60, 60),
+                row_selected: Color32::from_rgba_premultiplied(22, 22, 22, 22),
+                row_hover: Color32::from_rgba_premultiplied(12, 12, 12, 12),
+                error_text: Color32::from_rgb(255, 130, 130),
+            },
+            ResolvedTheme::DeadDark => Self {
+                is_dark: true,
+                overlay_bg: Color32::from_rgba_premultiplied(5, 6, 8, 248),
+                overlay_card_bg: Color32::from_rgba_premultiplied(13, 14, 18, 250),
+                overlay_border: Color32::from_rgba_premultiplied(28, 28, 28, 28),
+                divider: Color32::from_rgba_premultiplied(18, 18, 18, 18),
+                text: Color32::from_rgb(242, 244, 248),
+                muted: Color32::from_rgb(138, 144, 158),
+                accent: Color32::from_rgb(96, 158, 255),
+                pill_fill: Color32::from_rgba_premultiplied(16, 16, 16, 16),
+                pill_hover: Color32::from_rgba_premultiplied(32, 32, 32, 32),
+                pill_active: Color32::from_rgba_premultiplied(48, 48, 48, 48),
+                pill_hover_border: Color32::from_rgba_premultiplied(52, 52, 52, 52),
+                row_selected: Color32::from_rgba_premultiplied(18, 18, 18, 18),
+                row_hover: Color32::from_rgba_premultiplied(10, 10, 10, 10),
+                error_text: Color32::from_rgb(255, 122, 122),
+            },
+        }
+    }
+}
+
+/// 0 = System, 1 = Light, 2 = Dark, 3 = DeadDark.
+static PREFERRED_THEME: AtomicU8 = AtomicU8::new(0);
+/// 0 = unknown, 1 = light, 2 = dark (reported by Linux portal / GTK).
+static SYSTEM_DARK: AtomicU8 = AtomicU8::new(0);
+
+fn encode_pref(pref: AppTheme) -> u8 {
+    match pref {
+        AppTheme::System => 0,
+        AppTheme::Light => 1,
+        AppTheme::Dark => 2,
+        AppTheme::DeadDark => 3,
+    }
+}
+
+pub fn preference() -> AppTheme {
+    match PREFERRED_THEME.load(Ordering::Relaxed) {
+        1 => AppTheme::Light,
+        2 => AppTheme::Dark,
+        3 => AppTheme::DeadDark,
+        _ => AppTheme::System,
+    }
+}
+
+pub fn is_dead_dark() -> bool {
+    preference() == AppTheme::DeadDark
+}
+
+/// Resolves the active theme for a given egui `Ui`.
+pub fn resolved(ui: &egui::Ui) -> ResolvedTheme {
+    match preference() {
+        AppTheme::Light => ResolvedTheme::Light,
+        AppTheme::Dark => ResolvedTheme::Dark,
+        AppTheme::DeadDark => ResolvedTheme::DeadDark,
+        AppTheme::System => {
+            if ui.visuals().dark_mode {
+                ResolvedTheme::Dark
+            } else {
+                ResolvedTheme::Light
+            }
+        }
+    }
+}
+
+/// Returns the active unified color palette for any window or overlay.
+pub fn palette(ui: &egui::Ui) -> Palette {
+    Palette::for_resolved(resolved(ui))
+}
+
+/// Applies the user's chosen theme live across every viewport.
+pub fn set_preference(ctx: &egui::Context, pref: AppTheme) {
+    PREFERRED_THEME.store(encode_pref(pref), Ordering::Relaxed);
+    let dead_dark = pref == AppTheme::DeadDark;
+    ctx.style_mut_of(Theme::Dark, |style| style_for(style, true, dead_dark));
+    let egui_pref = match pref {
+        AppTheme::Light => ThemePreference::Light,
+        AppTheme::Dark | AppTheme::DeadDark => ThemePreference::Dark,
+        AppTheme::System => match SYSTEM_DARK.load(Ordering::Relaxed) {
+            1 => ThemePreference::Light,
+            2 => ThemePreference::Dark,
+            _ => ThemePreference::System,
+        },
+    };
+    ctx.set_theme(egui_pref);
+    ctx.request_repaint();
+}
+
+/// Called by the Linux system-theme watcher when the desktop changes between light and dark.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn set_system_dark(ctx: &egui::Context, dark: bool) {
+    SYSTEM_DARK.store(if dark { 2 } else { 1 }, Ordering::Relaxed);
+    if preference() == AppTheme::System {
+        ctx.set_theme(if dark {
+            ThemePreference::Dark
+        } else {
+            ThemePreference::Light
+        });
+        ctx.request_repaint();
+    }
+}
+
 /// The background of the sidebar, slightly apart from the content.
 pub fn sidebar_fill(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(38, 38, 41)
+        if is_dead_dark() {
+            Color32::from_rgb(10, 11, 14)
+        } else {
+            Color32::from_rgb(30, 32, 38)
+        }
     } else {
-        Color32::from_rgb(234, 234, 237)
+        Color32::from_rgb(236, 237, 241)
     }
 }
 
 /// Fill of boxed groups and cards: slightly apart from the window background.
 pub fn card_fill(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(40, 40, 44)
+        if is_dead_dark() {
+            Color32::from_rgb(14, 15, 19)
+        } else {
+            Color32::from_rgb(32, 35, 42)
+        }
     } else {
         Color32::WHITE
     }
@@ -80,25 +258,32 @@ pub fn card_fill(dark: bool) -> Color32 {
 
 pub fn card_border(dark: bool) -> Color32 {
     if dark {
-        Color32::from_rgb(62, 62, 68)
+        if is_dead_dark() {
+            Color32::from_rgb(34, 36, 42)
+        } else {
+            Color32::from_rgb(56, 59, 68)
+        }
     } else {
-        Color32::from_rgb(224, 224, 230)
+        Color32::from_rgb(220, 222, 228)
     }
 }
 
 /// A faint fill for hovered list items and sidebar entries.
 pub fn hover_fill(dark: bool) -> Color32 {
     if dark {
-        Color32::from_white_alpha(12)
+        Color32::from_white_alpha(14)
     } else {
         Color32::from_black_alpha(12)
     }
 }
 
-pub fn apply(ctx: &egui::Context) {
+pub fn apply(ctx: &egui::Context, pref: AppTheme) {
     install_system_font(ctx);
-    ctx.style_mut_of(Theme::Dark, |style| style_for(style, true));
-    ctx.style_mut_of(Theme::Light, |style| style_for(style, false));
+    ctx.style_mut_of(Theme::Dark, |style| {
+        style_for(style, true, pref == AppTheme::DeadDark)
+    });
+    ctx.style_mut_of(Theme::Light, |style| style_for(style, false, false));
+    set_preference(ctx, pref);
 }
 
 /// A resolved font file on disk and the face index inside a `.ttc` collection.
@@ -320,7 +505,7 @@ fn parse_font_match(output: &str) -> Option<FontSpec> {
         .then_some(FontSpec { path, index })
 }
 
-fn style_for(style: &mut egui::Style, dark: bool) {
+fn style_for(style: &mut egui::Style, dark: bool, dead_dark: bool) {
     let accent = accent(dark);
     let radius = CornerRadius::same(RADIUS);
 
@@ -370,25 +555,35 @@ fn style_for(style: &mut egui::Style, dark: bool) {
         ..egui::style::ScrollStyle::floating()
     };
 
-    let (panel, input, border, text, button, button_hover, button_active) = if dark {
+    let (panel, input, border, text, button, button_hover, button_active) = if dark && dead_dark {
         (
-            Color32::from_rgb(30, 30, 32),
-            Color32::from_rgb(24, 24, 26),
-            Color32::from_rgb(66, 66, 72),
-            Color32::from_rgb(228, 228, 232),
-            Color32::from_rgb(58, 58, 63),
-            Color32::from_rgb(70, 70, 76),
-            Color32::from_rgb(82, 82, 89),
+            Color32::from_rgb(7, 8, 10),
+            Color32::from_rgb(13, 14, 18),
+            Color32::from_rgb(36, 38, 44),
+            Color32::from_rgb(242, 244, 248),
+            Color32::from_rgb(22, 24, 30),
+            Color32::from_rgb(34, 37, 45),
+            Color32::from_rgb(46, 50, 60),
+        )
+    } else if dark {
+        (
+            Color32::from_rgb(24, 26, 31),
+            Color32::from_rgb(32, 35, 42),
+            Color32::from_rgb(58, 61, 70),
+            Color32::from_rgb(236, 238, 242),
+            Color32::from_rgb(42, 45, 54),
+            Color32::from_rgb(54, 58, 68),
+            Color32::from_rgb(66, 70, 82),
         )
     } else {
         (
-            Color32::from_rgb(246, 246, 248),
+            Color32::from_rgb(245, 246, 249),
             Color32::WHITE,
-            Color32::from_rgb(208, 208, 214),
-            Color32::from_rgb(28, 28, 30),
+            Color32::from_rgb(208, 210, 218),
+            Color32::from_rgb(24, 26, 32),
             Color32::WHITE,
-            Color32::from_rgb(238, 238, 242),
-            Color32::from_rgb(226, 226, 232),
+            Color32::from_rgb(238, 240, 244),
+            Color32::from_rgb(226, 228, 234),
         )
     };
 
@@ -396,10 +591,12 @@ fn style_for(style: &mut egui::Style, dark: bool) {
     visuals.panel_fill = panel;
     visuals.window_fill = panel;
     visuals.extreme_bg_color = input;
-    visuals.faint_bg_color = if dark {
-        Color32::from_rgb(36, 36, 39)
+    visuals.faint_bg_color = if dark && dead_dark {
+        Color32::from_rgb(14, 15, 19)
+    } else if dark {
+        Color32::from_rgb(30, 32, 38)
     } else {
-        Color32::from_rgb(240, 240, 243)
+        Color32::from_rgb(239, 240, 244)
     };
     visuals.window_corner_radius = CornerRadius::same(8);
     visuals.menu_corner_radius = CornerRadius::same(6);
@@ -483,7 +680,7 @@ mod tests {
     #[test]
     fn bundled_emoji_and_fallbacks_resolve_real_glyphs_in_egui() {
         let ctx = egui::Context::default();
-        apply(&ctx);
+        apply(&ctx, AppTheme::System);
         // Run one minimal frame so egui initializes its font atlas/definitions.
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let prop = FontId::proportional(15.0);
@@ -523,5 +720,19 @@ mod tests {
             });
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn palettes_distinguish_light_dark_and_dead_dark() {
+        let light = Palette::for_resolved(ResolvedTheme::Light);
+        let dark = Palette::for_resolved(ResolvedTheme::Dark);
+        let dead = Palette::for_resolved(ResolvedTheme::DeadDark);
+
+        assert!(!light.is_dark);
+        assert!(dark.is_dark);
+        assert!(dead.is_dark);
+        assert!(light.overlay_bg.r() > 200);
+        assert!(dark.overlay_bg.r() < 40);
+        assert!(dead.overlay_bg.r() < dark.overlay_bg.r());
     }
 }

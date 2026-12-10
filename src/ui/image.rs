@@ -161,111 +161,104 @@ pub fn show(
     let busy = !status.phase.is_idle();
     let session = status.image.as_ref();
     let dark = theme::is_dark(ui);
-    let fill = ui.visuals().panel_fill;
+    let fill = Color32::TRANSPARENT;
+    let header_title = match session {
+        Some(s) => format!(
+            "Image · {} \u{d7} {}",
+            s.picture.source_width, s.picture.source_height
+        ),
+        None => "Read an image".to_string(),
+    };
 
-    egui::Panel::top("image-sources")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match session {
-                    Some(s) => {
-                        let p = &s.picture;
-                        ui.label(RichText::new("Image").size(17.0).strong());
-                        ui.label(
-                            RichText::new(format!("{} \u{d7} {}", p.source_width, p.source_height))
-                                .small()
-                                .color(theme::muted(ui)),
-                        );
-                    }
-                    None => {
-                        ui.label(RichText::new("Read an image").size(17.0).strong());
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let loading = state.loading.running() || state.picking.running();
-                    if ui
-                        .add_enabled(!loading, egui::Button::new("Open…"))
-                        .clicked()
-                    {
-                        state.error = None;
-                        state.picking.spawn(&ctx, pick::image_file);
-                    }
-                    if ui
-                        .add_enabled(!loading, egui::Button::new("Paste"))
-                        .on_hover_text(format!("{}+V", super::CMD_LABEL))
-                        .clicked()
-                    {
-                        state.load(&ctx, picture::from_clipboard);
-                    }
-                    let capture_full = ui
-                        .add_enabled(!busy, egui::Button::new("Full screen"))
-                        .on_hover_text(if hints.capture_full_hotkey.is_empty() {
-                            "Capture the full screen".to_string()
-                        } else {
-                            format!("Capture the full screen ({})", hints.capture_full_hotkey)
-                        });
-                    if capture_full.clicked() {
-                        commands.push(Command::Toggle(Role::ImageFull));
-                    }
-                    let capture = ui
-                        .add_enabled(!busy, egui::Button::new("Capture area"))
-                        .on_hover_text(if hints.capture_hotkey.is_empty() {
-                            "Select an area of the screen".to_string()
-                        } else {
-                            format!("Select an area of the screen ({})", hints.capture_hotkey)
-                        });
-                    if capture.clicked() {
-                        commands.push(Command::Toggle(Role::Image));
-                    }
-                    if loading {
-                        ui.label(RichText::new("Loading…").color(theme::muted(ui)));
-                        ui.add(egui::Spinner::new().size(13.0));
-                    }
+    widgets::overlay_shell(ui, |ui| {
+        close |= widgets::overlay_header(ui, &header_title, |ui| {
+            let loading = state.loading.running() || state.picking.running();
+            if ui
+                .add_enabled(!loading, egui::Button::new("Open…"))
+                .clicked()
+            {
+                state.error = None;
+                state.picking.spawn(&ctx, pick::image_file);
+            }
+            if ui
+                .add_enabled(!loading, egui::Button::new("Paste"))
+                .on_hover_text(format!("{}+V", super::CMD_LABEL))
+                .clicked()
+            {
+                state.load(&ctx, picture::from_clipboard);
+            }
+            let capture_full = ui
+                .add_enabled(!busy, egui::Button::new("Full screen"))
+                .on_hover_text(if hints.capture_full_hotkey.is_empty() {
+                    "Capture the full screen".to_string()
+                } else {
+                    format!("Capture the full screen ({})", hints.capture_full_hotkey)
                 });
-            });
-            if let Some(error) = &state.error {
-                ui.add(egui::Label::new(RichText::new(error).color(ERROR)).wrap());
+            if capture_full.clicked() {
+                commands.push(Command::Toggle(Role::ImageFull));
+            }
+            let capture = ui
+                .add_enabled(!busy, egui::Button::new("Capture area"))
+                .on_hover_text(if hints.capture_hotkey.is_empty() {
+                    "Select an area of the screen".to_string()
+                } else {
+                    format!("Select an area of the screen ({})", hints.capture_hotkey)
+                });
+            if capture.clicked() {
+                commands.push(Command::Toggle(Role::Image));
+            }
+            if loading {
+                ui.label(RichText::new("Loading…").color(theme::muted(ui)));
+                ui.add(egui::Spinner::new().size(13.0));
             }
         });
+        if let Some(error) = &state.error {
+            egui::Panel::top("image-error")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .inner_margin(Margin::symmetric(18, 6)),
+                )
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(error).color(ERROR)).wrap());
+                });
+        }
 
-    if let Some(session) = session {
-        let new_turn = state.sync_session(session.id, session.turns.len());
-        egui::Panel::bottom("image-actions")
-            .show_separator_line(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(fill)
-                    .inner_margin(Margin::symmetric(18, 12)),
-            )
-            .show(ui, |ui| {
-                let (request, close_clicked) = action_bar(ui, state, busy, hints);
-                commands.extend(request.map(Command::ImageAsk));
-                close |= close_clicked;
-            });
+        if let Some(session) = session {
+            let new_turn = state.sync_session(session.id, session.turns.len());
+            egui::Panel::bottom("image-actions")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .inner_margin(Margin::symmetric(18, 12)),
+                )
+                .show(ui, |ui| {
+                    let (request, close_clicked) = action_bar(ui, state, busy, hints);
+                    commands.extend(request.map(Command::ImageAsk));
+                    close |= close_clicked;
+                });
 
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(fill).inner_margin(Margin::ZERO))
-            .show(ui, |ui| {
-                if let Some(command) =
-                    conversation(ui, state, session, status, new_turn, dark, &mut close)
-                {
-                    commands.push(command);
-                }
-            });
-    } else {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(fill).inner_margin(Margin::ZERO))
-            .show(ui, |ui| {
-                egui::Frame::new()
-                    .inner_margin(Margin::symmetric(18, 6))
-                    .show(ui, |ui| drop_zone(ui, state, &ctx, dark, hints));
-            });
-    }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(fill).inner_margin(Margin::ZERO))
+                .show(ui, |ui| {
+                    if let Some(command) =
+                        conversation(ui, state, session, status, new_turn, dark, &mut close)
+                    {
+                        commands.push(command);
+                    }
+                });
+        } else {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(fill).inner_margin(Margin::ZERO))
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(Margin::symmetric(18, 12))
+                        .show(ui, |ui| drop_zone(ui, state, &ctx, dark, hints));
+                });
+        }
+    });
 
     (commands, close)
 }

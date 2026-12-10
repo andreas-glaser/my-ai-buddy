@@ -14,6 +14,8 @@ use crate::icon;
 
 const ICON_SIZE: u32 = 64;
 
+const ID_LAUNCHER: &str = "launcher";
+const ID_VOICE_COMMAND: &str = "voice-command";
 const ID_DICTATION: &str = "dictation";
 const ID_ASK: &str = "ask";
 const ID_TRANSLATE: &str = "translate";
@@ -27,6 +29,7 @@ const ID_SHOT_FULL: &str = "screenshot-full";
 const ID_READ: &str = "read";
 const ID_READER: &str = "reader";
 const ID_CANCEL: &str = "cancel";
+const ID_SHORTCUTS: &str = "shortcuts";
 const ID_SETTINGS: &str = "settings";
 const ID_QUIT: &str = "quit";
 
@@ -64,6 +67,9 @@ fn make_icon(kind: IndicatorKind) -> Result<Icon, String> {
 fn menu() -> Result<Menu, String> {
     let menu = Menu::new();
     let item = |id: &str, text: &str| MenuItem::with_id(MenuId::new(id), text, true, None);
+    let launcher = item(ID_LAUNCHER, "Launcher");
+    let voice_command = item(ID_VOICE_COMMAND, "Voice command");
+    let sep_launcher = PredefinedMenuItem::separator();
     let dictation = item(ID_DICTATION, "Dictation (start or stop)");
     let ask = item(ID_ASK, "Ask");
     let translate = item(ID_TRANSLATE, "Translate");
@@ -77,6 +83,7 @@ fn menu() -> Result<Menu, String> {
     let read = item(ID_READ, "Read aloud (start or stop)");
     let reader = item(ID_READER, "Read aloud window");
     let cancel = item(ID_CANCEL, "Cancel");
+    let shortcuts = item(ID_SHORTCUTS, "Shortcuts cheat sheet");
     let settings = item(ID_SETTINGS, "Settings");
     let quit = item(ID_QUIT, "Quit");
     let sep_screen = PredefinedMenuItem::separator();
@@ -85,6 +92,9 @@ fn menu() -> Result<Menu, String> {
     let sep_settings = PredefinedMenuItem::separator();
     let sep_quit = PredefinedMenuItem::separator();
     menu.append_items(&[
+        &launcher,
+        &voice_command,
+        &sep_launcher,
         &dictation,
         &ask,
         &translate,
@@ -102,6 +112,7 @@ fn menu() -> Result<Menu, String> {
         &sep_cancel,
         &cancel,
         &sep_settings,
+        &shortcuts,
         &settings,
         &sep_quit,
         &quit,
@@ -112,6 +123,8 @@ fn menu() -> Result<Menu, String> {
 
 fn handle_menu(shared: &Shared, id: &str) {
     match id {
+        ID_LAUNCHER => shared.send(Command::Toggle(Role::Launcher)),
+        ID_VOICE_COMMAND => shared.send(Command::Toggle(Role::VoiceCommand)),
         ID_DICTATION => shared.send(Command::Toggle(Role::Dictation)),
         ID_ASK => shared.send(Command::Toggle(Role::Ask)),
         ID_TRANSLATE => shared.send(Command::Toggle(Role::Translate)),
@@ -125,6 +138,7 @@ fn handle_menu(shared: &Shared, id: &str) {
         ID_READ => shared.send(Command::Toggle(Role::ReadAloud)),
         ID_READER => shared.request_ui(UiRequest::ShowReader),
         ID_CANCEL => shared.send(Command::Cancel),
+        ID_SHORTCUTS => shared.request_ui(UiRequest::ToggleShortcuts),
         ID_SETTINGS => shared.request_ui(UiRequest::ShowSettings),
         ID_QUIT => shared.request_ui(UiRequest::Quit),
         _ => {}

@@ -1004,6 +1004,129 @@ pub fn nav_item(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+// Reuse(ui, overlay, logo): render the app logo matched to an overlay's dark or light surface
+/// Rasterizes the app logo for a dark or light surface at the screen's pixel density.
+pub fn overlay_logo(ui: &mut Ui, side: f32, dark: bool) {
+    let px = (side * ui.ctx().pixels_per_point()).ceil() as u32;
+    let id = egui::Id::unique(("overlay-logo", dark, px));
+    let texture = ui
+        .ctx()
+        .memory_mut(|m| m.data.get_temp::<egui::TextureHandle>(id));
+    let texture = texture.unwrap_or_else(|| {
+        let image = egui::ColorImage::from_rgba_premultiplied(
+            [px as usize, px as usize],
+            &crate::icon::logo_premultiplied(dark, px),
+        );
+        let texture = ui
+            .ctx()
+            .load_texture("overlay-logo", image, egui::TextureOptions::LINEAR);
+        ui.ctx()
+            .memory_mut(|m| m.data.insert_temp(id, texture.clone()));
+        texture
+    });
+    ui.add(egui::Image::new((texture.id(), Vec2::splat(side))));
+}
+
+// Reuse(ui, overlay, button): translucent pill button styled from the active theme palette
+/// Translucent pill button matching the status pill and launcher across Light, Dark, and Dead Dark.
+pub fn overlay_button_resp(
+    ui: &mut Ui,
+    label: &str,
+    min_size: Vec2,
+    small: bool,
+) -> egui::Response {
+    let p = theme::palette(ui);
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.weak_bg_fill = p.pill_fill;
+        w.inactive.bg_fill = p.pill_fill;
+        w.inactive.bg_stroke = Stroke::NONE;
+        w.hovered.weak_bg_fill = p.pill_hover;
+        w.hovered.bg_fill = p.pill_hover;
+        w.hovered.bg_stroke = Stroke::new(1.0, p.pill_hover_border);
+        w.active.weak_bg_fill = p.pill_active;
+        w.active.bg_fill = p.pill_active;
+        w.active.bg_stroke = Stroke::new(1.0, p.accent.gamma_multiply(0.7));
+        let text = if small {
+            RichText::new(label).color(p.text).small()
+        } else {
+            RichText::new(label).color(p.text)
+        };
+        ui.add(
+            egui::Button::new(text)
+                .corner_radius(egui::CornerRadius::same(12))
+                .min_size(min_size),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    })
+    .inner
+}
+
+pub fn overlay_button(ui: &mut Ui, label: &str, min_size: Vec2, small: bool) -> bool {
+    overlay_button_resp(ui, label, min_size, small).clicked()
+}
+
+// Reuse(ui, overlay, window): unified borderless floating glass shell with draggable header and close button
+/// Wraps a quick-tool viewport in the shared rounded floating glass shell
+/// matching the Launcher and Status Pill across Light, Dark, and Dead Dark.
+pub fn overlay_shell(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let p = theme::palette(ui);
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE)
+        .show(ui, |ui| {
+            let full = ui.available_size();
+            egui::Frame::new()
+                .fill(p.overlay_bg)
+                .stroke(Stroke::new(1.0, p.overlay_border))
+                .corner_radius(egui::CornerRadius::same(16))
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    let inner = Vec2::new((full.x - 2.0).max(1.0), (full.y - 2.0).max(1.0));
+                    ui.set_min_size(inner);
+                    ui.set_max_size(inner);
+                    body(ui);
+                });
+        });
+}
+
+/// Draggable `44 px` top header bar inside [`overlay_shell`] with logo, title,
+/// optional right-aligned controls, close `×` button, and bottom hairline.
+/// Returns `true` when the close button is clicked.
+pub fn overlay_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) -> bool {
+    let p = theme::palette(ui);
+    let mut close_clicked = false;
+    egui::Panel::top("overlay-header")
+        .show_separator_line(false)
+        .frame(egui::Frame::NONE)
+        .show(ui, |ui| {
+            let row_w = ui.available_width();
+            let (bar_rect, drag_resp) =
+                ui.allocate_exact_size(Vec2::new(row_w, 44.0), Sense::click_and_drag());
+            if drag_resp.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            let content_rect = bar_rect.shrink2(Vec2::new(16.0, 0.0));
+            let mut hdr = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(content_rect)
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            overlay_logo(&mut hdr, 20.0, p.is_dark);
+            hdr.add_space(6.0);
+            hdr.label(RichText::new(title).color(p.text).size(14.5).strong());
+            hdr.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if overlay_button(ui, "×", Vec2::new(26.0, 26.0), false) {
+                    close_clicked = true;
+                }
+                right(ui);
+            });
+            let (_, div) = ui.allocate_space(Vec2::new(row_w, 1.0));
+            ui.painter().rect_filled(div, 0.0, p.divider);
+        });
+    close_clicked
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -118,7 +118,7 @@ architecture is proven before a tag. Only tag a commit whose release run on
   asks for (saved screenshots, Save audio…), only the opt-in history
   (`history.jsonl` and its `history-images/` previews, mode 0600, cleared by
   the user) stores text or pictures on disk; `stats.json`
-  holds counts, model names, and translation languages only.
+  holds counts, model names, translation languages, and launched app names only.
 - API keys are stored in the OS keychain (the Secret Service on Linux,
   Keychain on macOS), never in `config.json`.
 - The app talks only to the servers the user configures. No telemetry, update

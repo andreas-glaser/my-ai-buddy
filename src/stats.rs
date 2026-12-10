@@ -88,13 +88,62 @@ pub struct Stats {
     pub screenshot_areas: u64,
     pub screenshot_full: u64,
     pub screenshots_saved: u64,
+    /// Actions executed directly from the Launcher bar (apps, volume, system).
+    pub launcher_runs: u64,
+    pub launcher_apps_launched: u64,
+    pub launcher_apps_switched: u64,
+    pub launcher_apps_closed: u64,
+    pub launcher_volume_changes: u64,
+    pub launcher_system_actions: u64,
+    /// Inline `?` AI questions asked right inside the Launcher (counted in `questions`).
+    pub launcher_ai_asks: u64,
+    /// Voice commands executed via the Voice command hotkey.
+    pub voice_commands: u64,
+    /// Voice commands matched instantly on-device with zero LLM call.
+    pub voice_commands_local: u64,
+    /// Voice commands routed by the allowlisted LLM intent router.
+    pub voice_commands_llm: u64,
+    /// Guarded or clarified voice commands confirmed in the Launcher.
+    pub voice_commands_confirmed: u64,
+    /// Times the floating shortcuts cheat sheet was opened.
+    pub shortcuts_opened: u64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Most launched/switched apps from Launcher and Voice commands.
+    pub launcher_apps: BTreeMap<String, u64>,
     /// Translations per target language (voice and image).
     pub languages: BTreeMap<String, u64>,
     pub stt_models: BTreeMap<String, u64>,
     pub llm_models: BTreeMap<String, u64>,
     pub tts_models: BTreeMap<String, u64>,
+}
+
+/// Counts-only category of a completed Launcher or Voice command OS action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LauncherActionKind {
+    AppLaunch(String),
+    AppSwitch(String),
+    AppClose,
+    Volume,
+    System,
+}
+
+/// Counts-only details of one matched Voice command.
+pub struct VoiceCommandEvent<'a> {
+    pub timings: Timings,
+    pub usage: Usage,
+    pub stt_model: &'a str,
+    pub llm_model: Option<&'a str>,
+    pub used_llm: bool,
+    pub spoken_words: u64,
+}
+
+/// Counts-only details of one inline `?` AI question answered in the Launcher.
+pub struct LauncherAiAsk<'a> {
+    pub answer_words: u64,
+    pub llm_ms: u64,
+    pub usage: Usage,
+    pub llm_model: &'a str,
 }
 
 /// Counts-only details about one finished image request.
@@ -163,7 +212,14 @@ impl Stats {
             Role::Polish => self.polishes += 1,
             Role::Image | Role::ImageFull => self.images += 1,
             // Reading aloud and general screenshots use their own counters.
-            Role::ReadAloud | Role::Transcribe | Role::ScreenshotArea | Role::ScreenshotFull => {}
+            Role::ReadAloud
+            | Role::Transcribe
+            | Role::ScreenshotArea
+            | Role::ScreenshotFull
+            | Role::Launcher
+            | Role::VoiceCommand
+            | Role::Settings
+            | Role::Shortcuts => {}
         }
         let t = job.timings;
         if let Some(llm_ms) = t.llm_ms {
@@ -216,7 +272,14 @@ impl Stats {
                     }
                 }
             }
-            Role::ReadAloud | Role::Transcribe | Role::ScreenshotArea | Role::ScreenshotFull => {}
+            Role::ReadAloud
+            | Role::Transcribe
+            | Role::ScreenshotArea
+            | Role::ScreenshotFull
+            | Role::Launcher
+            | Role::VoiceCommand
+            | Role::Settings
+            | Role::Shortcuts => {}
             Role::Dictation => {
                 self.words_written += written;
                 self.dictation_words += written;
@@ -288,6 +351,91 @@ impl Stats {
         }
     }
 
+    pub fn add_launcher_action(
+        &mut self,
+        action: &LauncherActionKind,
+        from_voice: bool,
+        confirmed: bool,
+        now: u64,
+    ) {
+        if self.since == 0 {
+            self.since = now;
+        }
+        if !from_voice {
+            self.launcher_runs += 1;
+        } else if confirmed {
+            self.voice_commands_confirmed += 1;
+        }
+        match action {
+            LauncherActionKind::AppLaunch(name) => {
+                self.launcher_apps_launched += 1;
+                bump(&mut self.launcher_apps, name);
+            }
+            LauncherActionKind::AppSwitch(name) => {
+                self.launcher_apps_switched += 1;
+                bump(&mut self.launcher_apps, name);
+            }
+            LauncherActionKind::AppClose => {
+                self.launcher_apps_closed += 1;
+            }
+            LauncherActionKind::Volume => {
+                self.launcher_volume_changes += 1;
+            }
+            LauncherActionKind::System => {
+                self.launcher_system_actions += 1;
+            }
+        }
+    }
+
+    pub fn add_voice_command(&mut self, event: &VoiceCommandEvent<'_>, now: u64) {
+        if self.since == 0 {
+            self.since = now;
+        }
+        self.voice_commands += 1;
+        if event.used_llm {
+            self.voice_commands_llm += 1;
+        } else {
+            self.voice_commands_local += 1;
+        }
+        let t = event.timings;
+        self.voice_jobs += 1;
+        self.audio_ms += t.audio_ms;
+        self.longest_recording_ms = self.longest_recording_ms.max(t.audio_ms);
+        self.transcribe_ms += t.transcribe_ms;
+        if self.fastest_ms == 0 || t.total_ms < self.fastest_ms {
+            self.fastest_ms = t.total_ms.max(1);
+        }
+        self.words_spoken += event.spoken_words;
+        bump(&mut self.stt_models, event.stt_model);
+        if let Some(llm_ms) = t.llm_ms {
+            self.llm_ms += llm_ms;
+            self.llm_jobs += 1;
+        }
+        self.input_tokens += event.usage.input;
+        self.output_tokens += event.usage.output;
+        if let Some(model) = event.llm_model {
+            bump(&mut self.llm_models, model);
+        }
+    }
+
+    pub fn add_launcher_ai_ask(&mut self, ask: &LauncherAiAsk<'_>, now: u64) {
+        if self.since == 0 {
+            self.since = now;
+        }
+        self.questions += 1;
+        self.launcher_ai_asks += 1;
+        self.answer_words += ask.answer_words;
+        self.llm_ms += ask.llm_ms;
+        self.llm_jobs += 1;
+        self.input_tokens += ask.usage.input;
+        self.output_tokens += ask.usage.output;
+        bump(&mut self.llm_models, ask.llm_model);
+    }
+
+    pub fn add_shortcuts_opened(&mut self) {
+        self.shortcuts_opened += 1;
+    }
+
     pub fn jobs(&self) -> u64 {
         self.dictations
             + self.translations
@@ -298,9 +446,11 @@ impl Stats {
             + self.audio_saved
             + self.screenshots
             + self.transcriptions
+            + self.launcher_runs
+            + self.voice_commands
     }
 
-    /// How many distinct features have been used at least once (out of 8).
+    /// How many distinct features have been used at least once (out of 10).
     pub fn active_features(&self) -> u64 {
         [
             self.dictations > 0,
@@ -311,10 +461,18 @@ impl Stats {
             self.screenshots > 0,
             self.readings + self.audio_saved > 0,
             self.transcriptions > 0,
+            self.launcher_runs + self.launcher_ai_asks > 0,
+            self.voice_commands > 0,
         ]
         .into_iter()
         .filter(|&used| used)
         .count() as u64
+    }
+
+    /// Share (0..=100) of voice commands handled locally with zero LLM call.
+    pub fn local_voice_command_pct(&self) -> Option<u64> {
+        let total = self.voice_commands_local + self.voice_commands_llm;
+        (total > 0).then(|| (self.voice_commands_local * 100 + total / 2) / total)
     }
 
     /// Requests that transcribed speech; falls back to legacy voice counts when
@@ -438,6 +596,32 @@ impl Store {
 
     pub fn record_screenshot(&self, full: bool, saved: bool, now: u64) -> Result<(), String> {
         self.update(|stats| stats.add_screenshot(full, saved, now))
+    }
+
+    pub fn record_launcher_action(
+        &self,
+        action: &LauncherActionKind,
+        from_voice: bool,
+        confirmed: bool,
+        now: u64,
+    ) -> Result<(), String> {
+        self.update(|stats| stats.add_launcher_action(action, from_voice, confirmed, now))
+    }
+
+    pub fn record_voice_command(
+        &self,
+        event: &VoiceCommandEvent<'_>,
+        now: u64,
+    ) -> Result<(), String> {
+        self.update(|stats| stats.add_voice_command(event, now))
+    }
+
+    pub fn record_launcher_ai_ask(&self, ask: &LauncherAiAsk<'_>, now: u64) -> Result<(), String> {
+        self.update(|stats| stats.add_launcher_ai_ask(ask, now))
+    }
+
+    pub fn record_shortcuts_opened(&self) -> Result<(), String> {
+        self.update(|stats| stats.add_shortcuts_opened())
     }
 
     fn update(&self, change: impl FnOnce(&mut Stats)) -> Result<(), String> {
@@ -790,5 +974,81 @@ mod tests {
         assert_eq!(stats.words_written, 0);
         let old: Stats = serde_json::from_str(r#"{"since":10,"dictations":5}"#).unwrap();
         assert_eq!(old.transcriptions, 0);
+        assert_eq!(old.launcher_runs, 0);
+        assert_eq!(old.voice_commands, 0);
+    }
+
+    #[test]
+    fn launcher_voice_commands_and_inline_ai_track_counts_without_double_counting() {
+        let mut stats = Stats::default();
+        stats.add_launcher_action(
+            &LauncherActionKind::AppLaunch("Firefox".into()),
+            false,
+            false,
+            10,
+        );
+        stats.add_launcher_action(&LauncherActionKind::Volume, false, false, 11);
+        stats.add_voice_command(
+            &VoiceCommandEvent {
+                timings: timings(1_200, None, 1_500),
+                usage: Usage::default(),
+                stt_model: "whisper",
+                llm_model: None,
+                used_llm: false,
+                spoken_words: 2,
+            },
+            12,
+        );
+        stats.add_launcher_action(
+            &LauncherActionKind::AppLaunch("Firefox".into()),
+            true,
+            false,
+            12,
+        );
+        stats.add_voice_command(
+            &VoiceCommandEvent {
+                timings: timings(2_000, Some(400), 2_600),
+                usage: Usage {
+                    input: 200,
+                    output: 20,
+                },
+                stt_model: "whisper",
+                llm_model: Some("qwen"),
+                used_llm: true,
+                spoken_words: 5,
+            },
+            13,
+        );
+        stats.add_launcher_action(&LauncherActionKind::System, true, true, 13);
+        stats.add_launcher_ai_ask(
+            &LauncherAiAsk {
+                answer_words: 25,
+                llm_ms: 500,
+                usage: Usage {
+                    input: 80,
+                    output: 40,
+                },
+                llm_model: "qwen",
+            },
+            14,
+        );
+        stats.add_shortcuts_opened();
+
+        assert_eq!(stats.launcher_runs, 2);
+        assert_eq!(stats.voice_commands, 2);
+        assert_eq!(stats.voice_commands_local, 1);
+        assert_eq!(stats.voice_commands_llm, 1);
+        assert_eq!(stats.voice_commands_confirmed, 1);
+        assert_eq!(stats.local_voice_command_pct(), Some(50));
+        assert_eq!(stats.launcher_apps_launched, 2);
+        assert_eq!(stats.launcher_volume_changes, 1);
+        assert_eq!(stats.launcher_system_actions, 1);
+        assert_eq!(stats.questions, 1);
+        assert_eq!(stats.launcher_ai_asks, 1);
+        assert_eq!(stats.shortcuts_opened, 1);
+        assert_eq!(favorite(&stats.launcher_apps), Some(("Firefox", 2)));
+        // 2 launcher_runs + 2 voice_commands + 1 question (not double-counted) = 5.
+        assert_eq!(stats.jobs(), 5);
+        assert_eq!(stats.active_features(), 3);
     }
 }

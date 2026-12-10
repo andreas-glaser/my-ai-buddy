@@ -7,6 +7,8 @@ no JavaScript, no Tauri.
 
 | Feature | Flow |
 |---|---|
+| Launcher | Hotkey (`Ctrl+Space`) → borderless floating Spotlight-style bar backed by an in-memory app index (`src/launcher/`) → instant fuzzy search across installed apps, running windows (`Enter` to switch, `Tab` to close gracefully), volume/mute, guarded system commands (Sleep, Restart, Shut down, Log out), MyAIBuddy tools, and inline Ask AI (`?`) |
+| Voice command | Hotkey (`Ctrl+Shift+Space`) → record → speech-to-text → fast deterministic local command parser first, falling back to a strictly allowlisted JSON LLM router → executes safe unambiguous commands immediately, opens the Launcher to clarify ambiguous requests, and unconditionally gates destructive system commands behind confirmation |
 | Dictation | Hotkey → record → speech-to-text → polish (optional) → paste at the cursor |
 | Translate | Hotkey → record → speech-to-text → polish and translate into the target language → paste at the cursor |
 | Polish text | Hotkey (`Ctrl+Alt+P`) → captures the selected text (`Ctrl+C`/`Cmd+C` with clipboard restore, or X11 `PRIMARY` in terminals) → LLM polishes it → opens the Polish window showing Before/After and a word-level Changes diff, with quick tone chips, custom follow-up instructions, revision history, and one-click Replace (recorded in History, when it is on, so you can get the original back) |
@@ -239,10 +241,13 @@ entries have no timings or models. A failed history write is logged as a
 category only and never fails the job.
 
 Stats are always on and hold counts only, never text: every successful job,
-reading aloud, saved audio file, and transcribed file adds to `stats.json`
-beside the history (`src/stats.rs`, mode 0600, written atomically). It keeps
-jobs per kind (Dictation, Translate, Ask, Polish, Images, Screenshots, Read
-aloud, saved audio, Transcribe), words transcribed from files, distinct pictures
+launcher action, voice command, reading aloud, saved audio file, and transcribed
+file adds to `stats.json` beside the history (`src/stats.rs`, mode 0600, written
+atomically). It keeps jobs per kind (Launcher, Voice command, Dictation,
+Translate, Ask, Polish, Images, Screenshots, Read aloud, saved audio,
+Transcribe), launcher app launches/switches/closes, volume/system action counts,
+most launched app names, local vs AI-routed voice command counts, cheat sheet
+peeks, words transcribed from files, distinct pictures
 and image results by kind (text, table, description, answer), spoken image
 questions and auto-copies, recording, transcription, text and image language
 model time, the longest recording, the fastest turnaround, words spoken,
@@ -330,10 +335,16 @@ proportional and monospace text. Controls use 13.5 px body text, 28 px height, a
 6 px control radius and 8 px radius for boxed groups and cards, one blue accent,
 and a quiet neutral background with slightly offset card fills in both themes.
 
-Light and dark follow the system, live: on macOS through winit; on Linux
-through the freedesktop settings portal's `color-scheme` and its change signal
-(`ui/system_theme.rs`), falling back to the `GTK_THEME` name. winit reports no
-theme on X11, so egui alone would stay dark.
+Appearance defaults to following the system (`app.theme = "system"`), with
+manual **Light**, **Dark** (charcoal glass), and **Dead dark** (true black)
+modes in Settings -> General -> Appearance. On macOS, system theme changes come
+through winit; on Linux through the freedesktop settings portal's `color-scheme`
+and its change signal (`ui/system_theme.rs`), falling back to the `GTK_THEME`
+name. winit reports no theme on X11, so egui alone would stay dark. All quick
+overlays (Launcher, Shortcuts cheat sheet, Ask, Polish, Image, Transcribe, and
+Read aloud) share a borderless floating rounded glass shell with a draggable
+header (`ui/widgets.rs`), while Settings stays a standard resizable OS window
+using the same active palette.
 
 The official logo lives in `assets/logo/`: `logo-dark.svg` (the original, a
 dark tile) and `logo-light.svg` (light tile, dark head) for light surfaces.
@@ -378,8 +389,8 @@ Alt-Tab MRU ordering intact.
   The sidebar (190 px) shows the app name with a live status line (a colored
   dot and Ready, Recording, Working, Reading aloud, or Error, from the shared
   engine state),
-  eight sections in three muted groups, **Setup** (General, Models, Hotkeys),
-  **Features** (Dictation & writing, Screen & images, Read aloud), and
+  nine sections in three muted groups, **Setup** (General, Models, Hotkeys),
+  **Features** (Dictation & writing, Screen & images, Read aloud, Launcher & OS), and
   **Activity** (History, Stats), as 32 px items with a subtle accent fill when
   selected, and at the bottom a muted "Dictate with Ctrl+/" hint from the
   configured hotkey (hidden when Dictation has none). The page is one column of at most 560 px: a 20 px title, a
@@ -491,18 +502,26 @@ Alt-Tab MRU ordering intact.
   The Stats section shows four tiles (words written for you, time saved
   against typing at 40 words a minute, time talked, jobs done with daily rate
   and feature count), a "By feature" breakdown card (a static proportional bar
-  and one row for each of Dictation, Translate, Ask, Polish, Images,
-  Screenshots, Read aloud, and Transcribe),
-  and dedicated groups for Images (pictures, requests, text/table/description/answer
+  and one row for each of Launcher, Voice command, Dictation, Translate, Ask,
+  Polish, Images, Screenshots, Read aloud, and Transcribe),
+  and dedicated groups for Launcher and commands (apps controlled, system
+  controls, most launched apps, local vs AI voice command routing, confirmed
+  guarded commands, and quick AI asks), Images (pictures, requests, text/table/description/answer
   results, words, spoken questions, auto-copies, average image model time, and
   image tokens), Screenshots (taken, area and full screen, saved), Read aloud (texts, listening time and pace, words, saved audio
   files), Speed (speaking pace vs typing, transcription speed and average,
-  average text language model time, fastest turnaround), Words and tokens, and
-  Favorites (top translation languages and models); detail rows appear only once
+  average text language model time, fastest turnaround), Words and tokens,
+  Favorites (top translation languages and models), and Fun facts (usage style,
+  writing equivalent in book pages, keystrokes spared, menu hunts skipped,
+  voice/keyboard split, coffee breaks earned, and cheat sheet peeks); detail rows appear only once
   there is something to show. The footer says how long it has been counting and that it
   stores counts only, wrapping beside Reset stats (shown once something was
   counted) and its inline "Reset all stats?" confirmation. It reads
   `stats.json` on opening and whenever `data_rev` moves.
+- **Shortcuts cheat sheet:** a toggleable borderless floating glass overlay
+  (`src/ui/shortcuts.rs`, `Ctrl+Alt+/`, tray, Launcher, or Settings -> Hotkeys)
+  showing every configured hotkey across two balanced columns with live keycap
+  chips, voice hotkey mode summary, and an Edit hotkeys jump button.
 - **Status pill:** a compact dark pill with a 1 px border near the bottom center of the screen
   while recording or processing: a red dot, a scrolling waveform (one bar per
   70 ms holding that span's loudest level, dim dots in silence), and the elapsed
@@ -587,11 +606,12 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "transcribe": { "language": "" },
   "screenshot": { "copy_to_clipboard": true, "save_to_file": true, "save_dir": "", "after_save": "nothing", "open_folder_only_if_closed": true, "bring_folder_to_front": true },
   "tts": { "same_server": true, "base_url": "http://localhost:8000/v1", "model": "", "voice": "", "speed": 1.0, "volume": 1.0, "normalize": true, "pause_ms": 300, "clean_text": true, "voices_url": "", "read_answers": false, "read_image_results": false, "read_polish_results": false },
-  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "mode": "auto", "off": [] },
+  "launcher": { "allow_ai": true, "ai_routing": true, "volume_step": 10, "allow_apps": true, "allow_close_apps": true, "allow_volume": true, "allow_lock_screen": true, "allow_power_actions": true },
+  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "launcher": "Ctrl+Space", "voice_command": "Ctrl+Shift+Space", "settings": "Ctrl+Alt+,", "shortcuts": "Ctrl+Alt+/", "mode": "auto", "off": [] },
   "output": { "method": "paste", "paste_shortcut": "auto", "restore_clipboard": true },
   "recording": { "max_seconds": 120 },
   "history": { "enabled": false, "max_entries": 1000 },
-  "app": { "autostart": true }
+  "app": { "autostart": true, "theme": "system" }
 }
 ```
 
@@ -610,12 +630,13 @@ Settings window and replaced only when the user saves. It holds no secrets.
 - `hotkeys.mode`: `auto` (tap to toggle, hold to talk; the default), `toggle`, or `hold`.
 - `hotkeys.polish`, `hotkeys.image` (read a screen area), `hotkeys.image_full`
   (read the full screen), `hotkeys.screenshot_area`, `hotkeys.screenshot_full`,
-  `hotkeys.read_aloud`, and `hotkeys.transcribe`: added after the first three. A file from before one
+  `hotkeys.read_aloud`, `hotkeys.transcribe`, `hotkeys.launcher`, and
+  `hotkeys.voice_command`: added after the first three. A file from before one
   existed whose other hotkeys already use its default loads with it empty
   (off).
 - `hotkeys.off`: the hotkeys switched off, by name (`dictation`, `ask`,
   `translate`, `polish`, `image`, `image_full`, `screenshot_area`,
-  `screenshot_full`, `read_aloud`, `transcribe`); their keys stay set so switching on restores them.
+  `screenshot_full`, `read_aloud`, `transcribe`, `launcher`, `voice_command`); their keys stay set so switching on restores them.
   An empty hotkey is off too, and switching it on gives it its default. An
   off hotkey is neither registered nor checked for conflicts. Older builds
   ignore this field and keep every hotkey on.

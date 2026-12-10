@@ -88,7 +88,7 @@ impl StatsView {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "Nothing counted yet. Dictate, polish text, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
+                        "Nothing counted yet. Launch an app, speak a voice command, dictate, polish text, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
                     )
                     .color(theme::muted(ui)),
                 )
@@ -100,12 +100,14 @@ impl StatsView {
             tiles(ui, &hero_tiles(&stats, now));
             ui.add_space(8.0);
             feature_breakdown(ui, &feature_rows(&stats), stats.jobs());
+            facts(ui, "Launcher and commands", &launcher_facts(&stats));
             facts(ui, "Images", &image_facts(&stats));
             facts(ui, "Screenshots", &screenshot_facts(&stats));
             facts(ui, "Read aloud", &read_aloud_facts(&stats));
             facts(ui, "Speed", &speed_facts(&stats));
             facts(ui, "Words and tokens", &word_facts(&stats));
             facts(ui, "Favorites", &favorite_facts(&stats));
+            facts(ui, "Fun facts", &fun_facts(&stats));
         }
         self.footer(ui, Some(&stats));
     }
@@ -283,11 +285,11 @@ fn hero_tiles(s: &Stats, now: u64) -> [Tile; 4] {
     let days = elapsed_days(now, s.since);
     let jobs_detail = if days >= 1 {
         format!(
-            "{} \u{b7} {features} of 8 features",
+            "{} \u{b7} {features} of 10 features",
             daily_rate(s.jobs(), days)
         )
     } else {
-        format!("{features} of 8 features used")
+        format!("{features} of 10 features used")
     };
     [
         Tile {
@@ -321,7 +323,43 @@ fn join_parts(parts: &[String], fallback: &str) -> String {
     }
 }
 
-fn feature_rows(s: &Stats) -> [FeatureRow; 8] {
+fn feature_rows(s: &Stats) -> [FeatureRow; 10] {
+    let launcher_detail = if s.launcher_runs == 0 && s.launcher_ai_asks == 0 {
+        "Not used yet".into()
+    } else {
+        let mut parts = Vec::new();
+        let app_moves = s.launcher_apps_launched + s.launcher_apps_switched;
+        if app_moves > 0 {
+            parts.push(plural(app_moves, "app", "apps"));
+        }
+        if s.launcher_apps_closed > 0 {
+            parts.push(format!("{} closed", group_digits(s.launcher_apps_closed)));
+        }
+        if s.launcher_volume_changes > 0 {
+            parts.push(format!(
+                "{} volume",
+                group_digits(s.launcher_volume_changes)
+            ));
+        }
+        if s.launcher_ai_asks > 0 {
+            parts.push(format!("{} quick AI", group_digits(s.launcher_ai_asks)));
+        }
+        join_parts(&parts, "Quick launcher")
+    };
+
+    let voice_cmd_detail = if s.voice_commands == 0 {
+        "Not used yet".into()
+    } else {
+        let mut parts = Vec::new();
+        if s.voice_commands_local > 0 {
+            parts.push(format!("{} instant", group_digits(s.voice_commands_local)));
+        }
+        if s.voice_commands_llm > 0 {
+            parts.push(format!("{} AI-routed", group_digits(s.voice_commands_llm)));
+        }
+        join_parts(&parts, "Spoken commands")
+    };
+
     let dictation_detail = if s.dictations == 0 {
         "Not used yet".into()
     } else {
@@ -357,10 +395,18 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 8] {
 
     let ask_detail = if s.questions == 0 {
         "Not used yet".into()
-    } else if s.answer_words > 0 {
-        format!("{} words in answers", compact(s.answer_words))
     } else {
-        "Spoken questions".into()
+        let mut parts = Vec::new();
+        if s.answer_words > 0 {
+            parts.push(format!("{} words in answers", compact(s.answer_words)));
+        }
+        if s.launcher_ai_asks > 0 {
+            parts.push(format!(
+                "{} from Launcher",
+                group_digits(s.launcher_ai_asks)
+            ));
+        }
+        join_parts(&parts, "Spoken questions")
     };
 
     let polish_detail = if s.polishes == 0 {
@@ -432,6 +478,18 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 8] {
 
     [
         FeatureRow {
+            label: "Launcher",
+            tint: Tint::Blue,
+            count: s.launcher_runs,
+            detail: launcher_detail,
+        },
+        FeatureRow {
+            label: "Voice command",
+            tint: Tint::Green,
+            count: s.voice_commands,
+            detail: voice_cmd_detail,
+        },
+        FeatureRow {
             label: "Dictation",
             tint: Tint::Blue,
             count: s.dictations,
@@ -480,6 +538,171 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 8] {
             detail: transcribe_detail,
         },
     ]
+}
+
+fn launcher_facts(s: &Stats) -> Vec<Fact> {
+    if s.launcher_runs == 0 && s.voice_commands == 0 && s.launcher_ai_asks == 0 {
+        return Vec::new();
+    }
+    let mut facts = Vec::new();
+    let mut apps_parts = Vec::new();
+    if s.launcher_apps_launched > 0 {
+        apps_parts.push(format!(
+            "{} launched",
+            group_digits(s.launcher_apps_launched)
+        ));
+    }
+    if s.launcher_apps_switched > 0 {
+        apps_parts.push(format!(
+            "{} switched",
+            group_digits(s.launcher_apps_switched)
+        ));
+    }
+    if s.launcher_apps_closed > 0 {
+        apps_parts.push(format!("{} closed", group_digits(s.launcher_apps_closed)));
+    }
+    if !apps_parts.is_empty() {
+        facts.push(("Apps controlled", apps_parts.join(" \u{b7} ")));
+    }
+    let mut sys_parts = Vec::new();
+    if s.launcher_volume_changes > 0 {
+        sys_parts.push(plural(
+            s.launcher_volume_changes,
+            "volume tweak",
+            "volume tweaks",
+        ));
+    }
+    if s.launcher_system_actions > 0 {
+        sys_parts.push(plural(
+            s.launcher_system_actions,
+            "system action",
+            "system actions",
+        ));
+    }
+    if !sys_parts.is_empty() {
+        facts.push(("System controls", sys_parts.join(" \u{b7} ")));
+    }
+    let top_apps = stats::top_entries(&s.launcher_apps, 3);
+    match top_apps.as_slice() {
+        [] => {}
+        [(name, count)] => {
+            facts.push((
+                "Most launched app",
+                format!("{name} ({})", plural(*count, "time", "times")),
+            ));
+        }
+        many => {
+            let list = many
+                .iter()
+                .map(|(name, count)| format!("{name} ({})", group_digits(*count)))
+                .collect::<Vec<_>>()
+                .join(" \u{b7} ");
+            facts.push(("Most launched apps", list));
+        }
+    }
+    if let Some(local_pct) = s.local_voice_command_pct() {
+        let value = if s.voice_commands_llm == 0 {
+            format!("{local_pct}% instant local (zero AI tokens)")
+        } else {
+            format!(
+                "{local_pct}% instant local \u{b7} {}% AI-routed",
+                100u64.saturating_sub(local_pct)
+            )
+        };
+        facts.push(("Voice command routing", value));
+    }
+    if s.voice_commands_confirmed > 0 {
+        facts.push((
+            "Confirmed safely",
+            plural(
+                s.voice_commands_confirmed,
+                "guarded command",
+                "guarded commands",
+            ),
+        ));
+    }
+    if s.launcher_ai_asks > 0 {
+        facts.push((
+            "Quick AI from Launcher",
+            plural(s.launcher_ai_asks, "question", "questions"),
+        ));
+    }
+    facts
+}
+
+fn fun_facts(s: &Stats) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    if s.jobs() >= 5 {
+        let style = if let Some(speedup) = s.typing_speedup().filter(|&x| x >= 3.0) {
+            format!("Talks {speedup:.1}\u{d7} faster than typing")
+        } else if (s.launcher_runs + s.voice_commands) * 2 >= s.jobs() {
+            "Keyboard and voice commander".into()
+        } else if s.languages.len() >= 2 {
+            format!(
+                "Polyglot ({})",
+                plural(s.languages.len() as u64, "language", "languages")
+            )
+        } else if s.active_features() >= 6 {
+            format!("All-rounder ({} of 10 tools used)", s.active_features())
+        } else if s.dictations > 0 {
+            "Hands-free writer".into()
+        } else {
+            "Getting into the groove".into()
+        };
+        facts.push(("Your style", style));
+    }
+    if s.words_written >= 250 {
+        let pages = s.words_written / 250;
+        let value = if s.words_written >= 50_000 {
+            let novels = s.words_written as f64 / 50_000.0;
+            format!(
+                "About {novels:.1} novels ({})",
+                plural(pages, "page", "pages")
+            )
+        } else {
+            format!("About {} of a book", plural(pages, "page", "pages"))
+        };
+        facts.push(("Writing equivalent", value));
+    }
+    if s.characters_written >= 200 {
+        facts.push((
+            "Keystrokes spared",
+            format!("{} keystrokes", compact(s.characters_written)),
+        ));
+    }
+    let menu_skips = s.launcher_apps_launched
+        + s.launcher_apps_switched
+        + s.launcher_apps_closed
+        + s.launcher_volume_changes
+        + s.launcher_system_actions;
+    if menu_skips > 0 {
+        facts.push(("Menu hunts skipped", plural(menu_skips, "click", "clicks")));
+    }
+    if s.voice_commands > 0 && s.launcher_runs > 0 {
+        let total = s.voice_commands + s.launcher_runs;
+        let voice_pct = (s.voice_commands * 100 + total / 2) / total;
+        facts.push((
+            "Command split",
+            format!(
+                "{voice_pct}% by voice \u{b7} {}% by keyboard",
+                100u64.saturating_sub(voice_pct)
+            ),
+        ));
+    }
+    let coffee_breaks = s.time_saved_ms() / (15 * 60_000);
+    if coffee_breaks > 0 {
+        facts.push((
+            "Coffee breaks earned",
+            format!("{} (15 min each)", plural(coffee_breaks, "break", "breaks")),
+        ));
+    }
+    if s.shortcuts_opened > 0 {
+        facts.push((
+            "Cheat sheet peeks",
+            plural(s.shortcuts_opened, "time", "times"),
+        ));
+    }
+    facts
 }
 
 fn screenshot_facts(s: &Stats) -> Vec<Fact> {
@@ -746,7 +969,7 @@ fn tiles(ui: &mut Ui, tiles: &[Tile]) {
 
 /// Static proportional bar + one row per feature, so every capability is shown
 /// without truncation.
-fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow; 8], total: u64) {
+fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow; 10], total: u64) {
     let dark = theme::is_dark(ui);
     let muted_dot = theme::muted(ui).gamma_multiply(0.45);
     widgets::group(ui, Some("By feature"), |rows| {
@@ -915,6 +1138,8 @@ mod tests {
         assert_eq!(
             labels,
             [
+                "Launcher",
+                "Voice command",
                 "Dictation",
                 "Translate",
                 "Ask",
@@ -926,8 +1151,61 @@ mod tests {
             ]
         );
         assert_eq!(rows[0].detail, "Not used yet");
-        assert_eq!(rows[4].count, 4);
-        assert_eq!(rows[4].detail, "3 pictures · 600 words · 2 tables");
+        assert_eq!(rows[6].count, 4);
+        assert_eq!(rows[6].detail, "3 pictures · 600 words · 2 tables");
+    }
+
+    #[test]
+    fn launcher_and_fun_sections_highlight_apps_routing_and_milestones() {
+        let empty = Stats::default();
+        assert!(launcher_facts(&empty).is_empty());
+        assert!(fun_facts(&empty).is_empty());
+
+        let stats = Stats {
+            launcher_runs: 10,
+            launcher_apps_launched: 8,
+            launcher_apps_switched: 4,
+            launcher_apps_closed: 2,
+            launcher_volume_changes: 5,
+            launcher_system_actions: 1,
+            launcher_ai_asks: 3,
+            voice_commands: 10,
+            voice_commands_local: 8,
+            voice_commands_llm: 2,
+            voice_commands_confirmed: 1,
+            shortcuts_opened: 4,
+            words_written: 1_500,
+            characters_written: 9_000,
+            launcher_apps: BTreeMap::from([
+                ("Firefox".to_string(), 9),
+                ("Terminal".to_string(), 3),
+            ]),
+            ..Stats::default()
+        };
+        let launcher = launcher_facts(&stats);
+        assert!(launcher.contains(&(
+            "Apps controlled",
+            "8 launched · 4 switched · 2 closed".into()
+        )));
+        assert!(launcher.contains(&(
+            "System controls",
+            "5 volume tweaks · 1 system action".into()
+        )));
+        assert!(launcher.contains(&("Most launched apps", "Firefox (9) · Terminal (3)".into())));
+        assert!(launcher.contains(&(
+            "Voice command routing",
+            "80% instant local · 20% AI-routed".into()
+        )));
+        assert!(launcher.contains(&("Confirmed safely", "1 guarded command".into())));
+        assert!(launcher.contains(&("Quick AI from Launcher", "3 questions".into())));
+
+        let fun = fun_facts(&stats);
+        assert!(fun.contains(&("Your style", "Keyboard and voice commander".into())));
+        assert!(fun.contains(&("Writing equivalent", "About 6 pages of a book".into())));
+        assert!(fun.contains(&("Keystrokes spared", "9,000 keystrokes".into())));
+        assert!(fun.contains(&("Menu hunts skipped", "20 clicks".into())));
+        assert!(fun.contains(&("Command split", "50% by voice · 50% by keyboard".into())));
+        assert!(fun.contains(&("Cheat sheet peeks", "4 times".into())));
     }
 
     #[test]
@@ -1006,7 +1284,7 @@ mod tests {
         let tiles = hero_tiles(&stats, 1_000 + 10 * 86_400);
         assert_eq!(tiles[1].detail, "4.0\u{d7} typing speed (40 wpm)");
         assert_eq!(tiles[3].value, "150");
-        assert_eq!(tiles[3].detail, "15/day \u{b7} 5 of 8 features");
+        assert_eq!(tiles[3].detail, "15/day \u{b7} 5 of 10 features");
     }
 
     #[test]

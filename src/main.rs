@@ -23,6 +23,7 @@ mod hotkeys;
 mod http;
 mod icon;
 mod instance;
+mod launcher;
 mod llm;
 mod output;
 mod pick;
@@ -146,6 +147,7 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
         instance::serve(listener, Arc::clone(&shared));
     }
     let commands = engine::spawn(&shared, config.clone())?;
+    launcher::warm_index_async();
 
     let mut startup_problems: Vec<String> = Vec::new();
     #[cfg(target_os = "linux")]

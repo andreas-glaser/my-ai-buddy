@@ -25,7 +25,7 @@ use crate::picture::Picture;
 use crate::reader::{self, Progress};
 use crate::secrets::{self, Account};
 use crate::stats;
-use crate::{capture, history, hotkeys, llm, stt};
+use crate::{capture, history, hotkeys, launcher, llm, stt};
 
 /// What a hotkey does. New kinds of job slot in here and in `run_job`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,11 +47,21 @@ pub enum Role {
     ReadAloud,
     /// Opens the Transcribe window. Runs no job.
     Transcribe,
+    /// Opens the fast Spotlight-style app & AI launcher. Runs no job.
+    Launcher,
+    /// Records a spoken command to control apps or OS actions directly.
+    VoiceCommand,
+    /// Opens or focuses the Settings window. Runs no job.
+    Settings,
+    /// Toggles the floating keyboard shortcuts cheat sheet. Runs no job.
+    Shortcuts,
 }
 
 impl Role {
     /// Every role with a hotkey, in the order Settings lists them.
-    pub const ALL: [Role; 10] = [
+    pub const ALL: [Role; 14] = [
+        Role::Launcher,
+        Role::VoiceCommand,
         Role::Dictation,
         Role::Ask,
         Role::Translate,
@@ -62,6 +72,8 @@ impl Role {
         Role::ScreenshotFull,
         Role::ReadAloud,
         Role::Transcribe,
+        Role::Settings,
+        Role::Shortcuts,
     ];
 
     pub fn label(self) -> &'static str {
@@ -76,6 +88,10 @@ impl Role {
             Role::ScreenshotFull => "Full screen screenshot",
             Role::ReadAloud => "Read aloud",
             Role::Transcribe => "Transcribe an audio file",
+            Role::Launcher => "Launcher",
+            Role::VoiceCommand => "Voice command",
+            Role::Settings => "Settings",
+            Role::Shortcuts => "Shortcuts cheat sheet",
         }
     }
 
@@ -93,6 +109,10 @@ impl Role {
             Role::ScreenshotArea | Role::ScreenshotFull => "Saving screenshot",
             Role::ReadAloud => "Reading aloud",
             Role::Transcribe => "Transcribing",
+            Role::Launcher => "Launching",
+            Role::VoiceCommand => "Understanding",
+            Role::Settings => "Opening settings",
+            Role::Shortcuts => "Opening shortcuts",
         }
     }
 }
@@ -122,6 +142,22 @@ pub enum Command {
     ReloadKeys,
     Keys(Keys),
     Notice(String),
+    /// A short positive confirmation shown on the status pill (e.g. "Started Firefox").
+    ShowInfo(String),
+    /// Executes an already-confirmed or safe launcher action off the UI thread.
+    ExecuteLauncherAction(launcher::Action),
+    /// Executes a confirmed or clarified voice command action off the UI thread.
+    ExecuteVoiceAction {
+        action: launcher::Action,
+        spoken: String,
+    },
+    /// Counts an opening of the shortcuts cheat sheet in local stats.
+    RecordShortcutsOpened,
+    /// Opens an inline launcher AI answer in the full Ask window.
+    OpenAskAnswer {
+        question: String,
+        answer: String,
+    },
     /// The hotkeys that could not be registered, after the set changed on its own
     /// (a hotkey another program held became free, or the keyboard layout changed).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -271,6 +307,7 @@ impl Phase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoticeKind {
     Error,
+    Info,
     Screenshot { saved: Option<PathBuf> },
 }
 
@@ -401,6 +438,10 @@ pub struct Indicator {
 
 pub enum UiRequest {
     ShowSettings,
+    /// Open Settings directly on the Hotkeys page.
+    ShowHotkeysSettings,
+    /// Toggle the floating keyboard shortcuts cheat sheet overlay.
+    ToggleShortcuts,
     /// Open the image window without a picture, to paste, drop, or open one.
     ShowImage,
     /// Open the Transcribe window, with an audio file to transcribe when one is given.
@@ -412,6 +453,19 @@ pub enum UiRequest {
     StartCapture(CaptureTarget),
     /// Open the Read aloud window, to paste text to read.
     ShowReader,
+    /// Toggle the Spotlight-style launcher window.
+    ToggleLauncher,
+    /// Open the launcher in confirmation mode for a guarded OS command.
+    OpenLauncherConfirm {
+        action: launcher::Action,
+        spoken: Option<String>,
+    },
+    /// Open the launcher in clarification mode for an ambiguous voice command.
+    OpenLauncherClarify {
+        spoken: String,
+        question: String,
+        candidates: Vec<launcher::Action>,
+    },
     Quit,
 }
 
@@ -544,6 +598,16 @@ pub enum Outcome {
     /// Nothing to show: the user backed out of the screenshot tool (macOS).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Quiet,
+    /// Outcome of a VoiceCommand job: execute immediately, confirm, clarify, or reject.
+    VoiceCommand {
+        spoken: String,
+        resolution: launcher::VoiceResolution,
+        timings: history::Timings,
+        usage: llm::Usage,
+        stt_model: String,
+        llm_model: Option<String>,
+        used_llm: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -792,6 +856,90 @@ fn record_screenshot_history(
     }
 }
 
+/// Context attached when a launcher action originated from a Voice command.
+struct VoiceExecution {
+    spoken: String,
+    timings: Option<history::Timings>,
+    stt_model: Option<String>,
+    llm_model: Option<String>,
+    confirmed: bool,
+}
+
+fn stats_kind_for_action(action: &launcher::Action) -> Option<stats::LauncherActionKind> {
+    match action {
+        launcher::Action::LaunchApp { name, .. } => {
+            Some(stats::LauncherActionKind::AppLaunch(name.clone()))
+        }
+        launcher::Action::FocusApp { name, .. } => {
+            Some(stats::LauncherActionKind::AppSwitch(name.clone()))
+        }
+        launcher::Action::CloseApp { .. } => Some(stats::LauncherActionKind::AppClose),
+        launcher::Action::SetVolume(_)
+        | launcher::Action::AdjustVolume(_)
+        | launcher::Action::ToggleMute
+        | launcher::Action::Mute
+        | launcher::Action::Unmute => Some(stats::LauncherActionKind::Volume),
+        launcher::Action::LockScreen
+        | launcher::Action::Sleep
+        | launcher::Action::Reboot
+        | launcher::Action::Shutdown
+        | launcher::Action::LogOut => Some(stats::LauncherActionKind::System),
+        launcher::Action::RunTool(_) | launcher::Action::AskAi(_) => None,
+    }
+}
+
+fn launcher_history_entry(
+    action: &launcher::Action,
+    message: &str,
+    voice: Option<&VoiceExecution>,
+) -> history::Entry {
+    match voice {
+        Some(v) => {
+            let mut entry = history::Entry::now(
+                history::Kind::VoiceCommand,
+                v.spoken.clone(),
+                message.to_string(),
+            );
+            if let Some(timings) = v.timings {
+                entry = entry.with_timings(timings);
+            }
+            entry = entry.with_models(v.stt_model.as_deref().unwrap_or(""), v.llm_model.as_deref());
+            entry
+        }
+        None => history::Entry::now(history::Kind::Launcher, action.title(), message.to_string()),
+    }
+}
+
+fn record_launcher_outcome(
+    action: &launcher::Action,
+    message: &str,
+    voice: Option<&VoiceExecution>,
+    history_cfg: &crate::config::HistoryConfig,
+    shared: &Shared,
+) {
+    let now = history::unix_now();
+    if let Some(kind) = stats_kind_for_action(action) {
+        let from_voice = voice.is_some();
+        let confirmed = voice.is_some_and(|v| v.confirmed);
+        if stats::Store::open()
+            .and_then(|s| s.record_launcher_action(&kind, from_voice, confirmed, now))
+            .is_err()
+        {
+            log::warn!("stats write failed");
+        }
+    }
+    if history_cfg.enabled {
+        let entry = launcher_history_entry(action, message, voice);
+        if history::Store::open()
+            .and_then(|s| s.append(&entry, history_cfg.max_entries as usize))
+            .is_err()
+        {
+            log::warn!("history write failed");
+        }
+    }
+    shared.bump_data_rev();
+}
+
 /// The audio file named by a copied path, if accepted.
 fn accepted_audio_path(path: Option<PathBuf>) -> Option<PathBuf> {
     let path = path?;
@@ -895,12 +1043,78 @@ fn run_job(
         }
         Role::ReadAloud
         | Role::Transcribe
+        | Role::Launcher
+        | Role::Settings
+        | Role::Shortcuts
         | Role::ScreenshotArea
         | Role::ScreenshotFull
         | Role::Polish => {
             return Err("Internal error: this role runs no voice job"
                 .to_string()
                 .into());
+        }
+        Role::VoiceCommand => {
+            let apps = launcher::installed_apps();
+            let running = launcher::apps::list_running_apps();
+            let cfg = &job.config.launcher;
+            if let Some(resolution) =
+                launcher::parse_voice_command_local(&transcript, &apps, &running, cfg)
+            {
+                return Ok(Outcome::VoiceCommand {
+                    spoken: transcript,
+                    resolution,
+                    timings: timings(transcribe_took, None),
+                    usage: llm::Usage::default(),
+                    stt_model: job.config.stt.model.clone(),
+                    llm_model: None,
+                    used_llm: false,
+                });
+            }
+            if cancelled() {
+                return Err("Cancelled".to_string().into());
+            }
+            // Fall back to the safe allowlisted LLM intent router when enabled & configured.
+            if !cfg.ai_routing || server.base_url.trim().is_empty() {
+                return Ok(Outcome::VoiceCommand {
+                    spoken: transcript,
+                    resolution: launcher::VoiceResolution::Reject(
+                        "Could not match that command".into(),
+                    ),
+                    timings: timings(transcribe_took, None),
+                    usage: llm::Usage::default(),
+                    stt_model: job.config.stt.model.clone(),
+                    llm_model: None,
+                    used_llm: false,
+                });
+            }
+            stage(Stage::Working);
+            let started = Instant::now();
+            let (app_list, running_list) =
+                launcher::llm_context_lists(&transcript, &apps, &running);
+            let user_msg = llm::voice_command_user_message(&transcript, &app_list, &running_list);
+            let completion = llm::complete(
+                &server,
+                llm::voice_command_system_prompt(),
+                &user_msg,
+                Timeouts::LLM,
+            )
+            .map_err(|message| JobError {
+                message,
+                question: None,
+            })?;
+            let llm_took = started.elapsed();
+            log::info!("voice command router finished in {:?}", llm_took);
+            let resolution =
+                launcher::parse_llm_command_response(&completion.text, &apps, &running, cfg);
+            return Ok(Outcome::VoiceCommand {
+                spoken: transcript,
+                resolution,
+                timings: timings(transcribe_took, Some(llm_took)),
+                usage: completion.usage,
+                stt_model: job.config.stt.model.clone(),
+                llm_model: Some(job.config.llm.model.clone()),
+                used_llm: true,
+            });
         }
         Role::Image | Role::ImageFull => {
             return Err("Internal error: an image job without a picture"
@@ -1466,7 +1680,10 @@ impl Engine {
                 | Role::ScreenshotArea
                 | Role::ScreenshotFull
                 | Role::ReadAloud
-                | Role::Transcribe,
+                | Role::Transcribe
+                | Role::Launcher
+                | Role::Settings
+                | Role::Shortcuts,
             ) => {}
             Command::Toggle(Role::ReadAloud) | Command::Press(Role::ReadAloud) => {
                 if self.reading.is_some() {
@@ -1477,6 +1694,15 @@ impl Engine {
             }
             Command::Toggle(Role::Transcribe) | Command::Press(Role::Transcribe) => {
                 self.open_transcribe();
+            }
+            Command::Toggle(Role::Launcher) | Command::Press(Role::Launcher) => {
+                self.shared.request_ui(UiRequest::ToggleLauncher);
+            }
+            Command::Toggle(Role::Settings) | Command::Press(Role::Settings) => {
+                self.shared.request_ui(UiRequest::ShowSettings);
+            }
+            Command::Toggle(Role::Shortcuts) | Command::Press(Role::Shortcuts) => {
+                self.shared.request_ui(UiRequest::ToggleShortcuts);
             }
             Command::Press(role) => self.on_press(role),
             Command::Release(role) => self.on_release(role),
@@ -1505,6 +1731,51 @@ impl Engine {
             Command::ReloadKeys => self.load_keys(),
             Command::Keys(keys) => self.keys = Some(keys),
             Command::Notice(message) => self.fail(message),
+            Command::ShowInfo(message) => {
+                self.shared.update(|s| {
+                    s.notice = Some(Notice {
+                        text: message,
+                        at: Instant::now(),
+                        kind: NoticeKind::Info,
+                    });
+                });
+            }
+            Command::ExecuteLauncherAction(action) => self.execute_launcher_action(action, None),
+            Command::ExecuteVoiceAction { action, spoken } => {
+                self.execute_launcher_action(
+                    action,
+                    Some(VoiceExecution {
+                        spoken,
+                        timings: None,
+                        stt_model: None,
+                        llm_model: None,
+                        confirmed: true,
+                    }),
+                );
+            }
+            Command::RecordShortcutsOpened => {
+                let shared = Arc::clone(&self.shared);
+                let _ = thread::Builder::new()
+                    .name("stats-shortcuts".into())
+                    .spawn(move || {
+                        if stats::Store::open()
+                            .and_then(|s| s.record_shortcuts_opened())
+                            .is_ok()
+                        {
+                            shared.bump_data_rev();
+                        }
+                    });
+            }
+            Command::OpenAskAnswer { question, answer } => {
+                self.shared.update(|s| {
+                    s.last_error = None;
+                    s.ask = Some(AskContent {
+                        question: Some(question),
+                        answer: Ok(answer),
+                    });
+                    s.ask_seq += 1;
+                });
+            }
             Command::HotkeyErrors(errors) => self.shared.update(|s| s.hotkey_errors = errors),
             Command::JobStage(id, stage) => self.on_stage(id, stage),
             Command::JobDone(id, result) => self.on_done(id, result),
@@ -2426,6 +2697,84 @@ impl Engine {
                     self.start_reading(Some(answer), None);
                 }
             }
+            Ok(Outcome::VoiceCommand {
+                spoken,
+                resolution,
+                timings,
+                usage,
+                stt_model,
+                llm_model,
+                used_llm,
+            }) => {
+                if !matches!(resolution, launcher::VoiceResolution::Reject(_)) {
+                    let spoken_words = spoken.split_whitespace().count() as u64;
+                    let shared = Arc::clone(&self.shared);
+                    let stt_for_stats = stt_model.clone();
+                    let llm_for_stats = llm_model.clone();
+                    let _ =
+                        thread::Builder::new()
+                            .name("stats-voice-cmd".into())
+                            .spawn(move || {
+                                let event = stats::VoiceCommandEvent {
+                                    timings,
+                                    usage,
+                                    stt_model: &stt_for_stats,
+                                    llm_model: llm_for_stats.as_deref(),
+                                    used_llm,
+                                    spoken_words,
+                                };
+                                if stats::Store::open()
+                                    .and_then(|s| {
+                                        s.record_voice_command(&event, history::unix_now())
+                                    })
+                                    .is_err()
+                                {
+                                    log::warn!("stats write failed");
+                                }
+                                shared.bump_data_rev();
+                            });
+                }
+                match resolution {
+                    launcher::VoiceResolution::Execute(action) => {
+                        if action.requires_confirmation() {
+                            self.shared.request_ui(UiRequest::OpenLauncherConfirm {
+                                action,
+                                spoken: Some(spoken),
+                            });
+                        } else {
+                            self.execute_launcher_action(
+                                action,
+                                Some(VoiceExecution {
+                                    spoken,
+                                    timings: Some(timings),
+                                    stt_model: Some(stt_model),
+                                    llm_model,
+                                    confirmed: false,
+                                }),
+                            );
+                        }
+                    }
+                    launcher::VoiceResolution::Confirm(action) => {
+                        self.shared.request_ui(UiRequest::OpenLauncherConfirm {
+                            action,
+                            spoken: Some(spoken),
+                        });
+                    }
+                    launcher::VoiceResolution::Clarify {
+                        question,
+                        candidates,
+                    } => {
+                        self.shared.request_ui(UiRequest::OpenLauncherClarify {
+                            spoken,
+                            question,
+                            candidates,
+                        });
+                    }
+                    launcher::VoiceResolution::Reject(reason) => {
+                        self.fail(reason);
+                    }
+                }
+            }
             // Only image and polish jobs produce these, and they return above.
             Ok(Outcome::Image(_) | Outcome::Polish { .. } | Outcome::Quiet) => {}
             Err(error) => {
@@ -2530,6 +2879,90 @@ impl Engine {
                 self.report(error.message, false);
             }
             (Err(error), _) => self.fail(error.message),
+        }
+    }
+
+    /// Dispatches a launcher or voice-command action. Built-in tools route straight
+    /// into the engine; OS/app actions run on a short-lived thread so the engine
+    /// never blocks.
+    fn execute_launcher_action(&mut self, action: launcher::Action, voice: Option<VoiceExecution>) {
+        if let Err(reason) = launcher::action_allowed(&action, &self.config.launcher) {
+            self.fail(reason);
+            return;
+        }
+        match action {
+            launcher::Action::RunTool(tool) => match tool {
+                launcher::ToolAction::Dictation => {
+                    self.handle(Command::Toggle(Role::Dictation));
+                }
+                launcher::ToolAction::Ask => {
+                    self.handle(Command::Toggle(Role::Ask));
+                }
+                launcher::ToolAction::Translate => {
+                    self.handle(Command::Toggle(Role::Translate));
+                }
+                launcher::ToolAction::Polish => {
+                    self.shared.request_ui(UiRequest::ShowPolish);
+                }
+                launcher::ToolAction::ReadScreenArea => {
+                    self.handle(Command::Toggle(Role::Image));
+                }
+                launcher::ToolAction::ReadScreenFull => {
+                    self.handle(Command::Toggle(Role::ImageFull));
+                }
+                launcher::ToolAction::ScreenshotArea => {
+                    self.handle(Command::Toggle(Role::ScreenshotArea));
+                }
+                launcher::ToolAction::ScreenshotFull => {
+                    self.handle(Command::Toggle(Role::ScreenshotFull));
+                }
+                launcher::ToolAction::ReadAloud => {
+                    self.handle(Command::Toggle(Role::ReadAloud));
+                }
+                launcher::ToolAction::Transcribe => {
+                    self.shared.request_ui(UiRequest::ShowTranscribe(None));
+                }
+                launcher::ToolAction::Settings => {
+                    self.shared.request_ui(UiRequest::ShowSettings);
+                }
+                launcher::ToolAction::Shortcuts => {
+                    self.shared.request_ui(UiRequest::ToggleShortcuts);
+                }
+            },
+            launcher::Action::AskAi(question) => {
+                self.shared.update(|s| {
+                    s.ask = Some(AskContent {
+                        question: Some(question),
+                        answer: Err("Use the launcher bar to ask AI inline".into()),
+                    });
+                    s.ask_seq += 1;
+                });
+            }
+            os_action => {
+                let tx = self.tx.clone();
+                let shared = Arc::clone(&self.shared);
+                let history_cfg = self.config.history.clone();
+                let _ = thread::Builder::new()
+                    .name("launcher-exec".into())
+                    .spawn(move || {
+                        let apps = launcher::installed_apps();
+                        match launcher::execute_os_action(&os_action, &apps) {
+                            Ok(message) => {
+                                record_launcher_outcome(
+                                    &os_action,
+                                    &message,
+                                    voice.as_ref(),
+                                    &history_cfg,
+                                    &shared,
+                                );
+                                let _ = tx.send(Command::ShowInfo(message));
+                            }
+                            Err(err) => {
+                                let _ = tx.send(Command::Notice(err));
+                            }
+                        }
+                    });
+            }
         }
     }
 
@@ -3126,7 +3559,29 @@ mod tests {
     fn every_hotkey_is_on_by_default() {
         let config = Config::default();
         assert_eq!(Role::Image.hotkey(&config), "Ctrl+Alt+4");
+        assert_eq!(Role::Settings.hotkey(&config), "Ctrl+Alt+,");
+        assert_eq!(Role::Shortcuts.hotkey(&config), "Ctrl+Alt+/");
         assert!(Role::ALL.iter().all(|r| !r.hotkey(&config).is_empty()));
+    }
+
+    #[test]
+    fn settings_hotkey_requests_settings_window() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::Press(Role::Settings));
+        engine.handle(Command::Release(Role::Settings));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(requests.as_slice(), [UiRequest::ShowSettings]));
+        assert!(matches!(engine.state, State::Idle));
+    }
+
+    #[test]
+    fn shortcuts_hotkey_toggles_cheat_sheet() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::Press(Role::Shortcuts));
+        engine.handle(Command::Release(Role::Shortcuts));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(requests.as_slice(), [UiRequest::ToggleShortcuts]));
+        assert!(matches!(engine.state, State::Idle));
     }
 
     #[test]

@@ -22,6 +22,8 @@
 
 ## Features
 
+- **Launcher**: press <kbd>Ctrl</kbd>+<kbd>Space</kbd> for a fast, Spotlight-style bar to launch or switch to apps, close running windows (`Tab`), adjust system volume or mute, trigger guarded system actions (Sleep, Restart, Shut down, Log out), or ask AI inline (`?`).
+- **Voice command**: press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> and say what you want (for example, *"start Firefox"*, *"close Firefox"*, *"set volume to 50%"*, *"lower volume by 10%"*, or *"mute"*). Clear commands execute immediately; ambiguous ones open the launcher to clarify, and destructive system commands always ask for confirmation.
 - **Voice typing**: press <kbd>Ctrl</kbd>+<kbd>/</kbd>, speak, and press again (or hold the key while you talk). Polished text is pasted where your cursor is.
 - **Ask**: <kbd>Ctrl</kbd>+<kbd>.</kbd>, speak a question, and the answer shows in a small window.
 - **Translate**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> dictates and translates in one go.
@@ -32,7 +34,7 @@
 - **Transcribe**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> transcribes an audio file you open, paste, or drop (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB; a file copied in your file manager starts at once). Long files are split for your server automatically. Then read the text aloud, polish, translate, or summarize it, or ask questions about it.
 - **History and stats**: optional local history (off by default), plus counts such as words written, time saved, and tokens.
 
-Every hotkey can be changed or switched off in Settings.
+Every hotkey can be changed or switched off in Settings (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd>). Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>/</kbd> anytime for a floating shortcuts cheat sheet.
 
 ## Install
 

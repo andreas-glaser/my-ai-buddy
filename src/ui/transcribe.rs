@@ -616,52 +616,46 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
     state.take_input(&ctx, input_focused);
     state.poll(&ctx, hints, shared);
 
-    let fill = ui.visuals().panel_fill;
+    let fill = egui::Color32::TRANSPARENT;
     let dark = theme::is_dark(ui);
     let loading = state.picking.running() || state.loading.running();
     let running = state.running.running();
     let reading = shared.status().reading.is_some();
     let mut chosen = None;
 
-    egui::Panel::top("transcribe-source")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Transcribe").size(17.0).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let idle = !loading;
-                    if ui.add_enabled(idle, egui::Button::new("Open…")).clicked() {
-                        state.error = None;
-                        state.picking.spawn(&ctx, pick::audio_file);
-                    }
-                    if ui
-                        .add_enabled(idle, egui::Button::new("Paste"))
-                        .on_hover_text(format!("{}+V", super::CMD_LABEL))
-                        .clicked()
-                    {
-                        state.load(&ctx, || {
-                            let path = output::clipboard_file()
-                                .ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
-                            read(&path)
-                        });
-                    }
-                    let mut language = language_current(&hints.language);
-                    let options = language_options(&language);
-                    if widgets::choice_width(
-                        ui,
-                        "transcribe-language",
-                        &mut language,
-                        &options,
-                        150.0,
-                    ) {
-                        state.language_choice = Some(language);
-                    }
-                    ui.label(RichText::new("Language").color(theme::muted(ui)));
+    widgets::overlay_shell(ui, |ui| {
+        close |= widgets::overlay_header(ui, "Transcribe", |ui| {
+            let idle = !loading;
+            if ui.add_enabled(idle, egui::Button::new("Open…")).clicked() {
+                state.error = None;
+                state.picking.spawn(&ctx, pick::audio_file);
+            }
+            if ui
+                .add_enabled(idle, egui::Button::new("Paste"))
+                .on_hover_text(format!("{}+V", super::CMD_LABEL))
+                .clicked()
+            {
+                state.load(&ctx, || {
+                    let path =
+                        output::clipboard_file().ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
+                    read(&path)
+                });
+            }
+            let mut language = language_current(&hints.language);
+            let options = language_options(&language);
+            if widgets::choice_width(ui, "transcribe-language", &mut language, &options, 140.0) {
+                state.language_choice = Some(language);
+            }
+        });
+        if state.file.is_some() || state.error.is_some() {
+            egui::Panel::top("transcribe-meta")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .inner_margin(Margin::symmetric(18, 8)),
+                )
+                .show(ui, |ui| {
                     if let Some((name, size)) = &state.file {
                         ui.add(
                             egui::Label::new(
@@ -672,90 +666,90 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                             .truncate(),
                         );
                     }
-                });
-            });
-            if let Some(error) = &state.error {
-                ui.add(egui::Label::new(RichText::new(error).color(ERROR)).wrap());
-            }
-        });
-
-    egui::Panel::bottom("transcribe-actions")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let transcript = state.result.clone().filter(|text| !text.is_empty());
-                if let Some(text) = &transcript {
-                    if widgets::primary_button(ui, "Copy").clicked() {
-                        state.copy(text);
-                    }
-                    copied_label(ui, &mut state.copied_at);
-                    if let Some(e) = &state.copy_error {
-                        ui.colored_label(ERROR, e);
-                    }
-                }
-                if running && ui.button("Cancel").clicked() {
-                    // Stops the pieces still to send; a request in flight may finish in the
-                    // background, and its result is dropped.
-                    state.abandon();
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("Close")
-                                .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                        )
-                        .clicked()
-                    {
-                        close = true;
+                    if let Some(error) = &state.error {
+                        ui.add(egui::Label::new(RichText::new(error).color(ERROR)).wrap());
                     }
                 });
-            });
-        });
+        }
 
-    let has_transcript =
-        !running && !loading && state.result.as_ref().is_some_and(|t| !t.is_empty());
-    if has_transcript {
-        egui::Panel::bottom("transcribe-follow-up")
+        egui::Panel::bottom("transcribe-actions")
             .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(18, 12)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let transcript = state.result.clone().filter(|text| !text.is_empty());
+                    if let Some(text) = &transcript {
+                        if widgets::primary_button(ui, "Copy").clicked() {
+                            state.copy(text);
+                        }
+                        copied_label(ui, &mut state.copied_at);
+                        if let Some(e) = &state.copy_error {
+                            ui.colored_label(ERROR, e);
+                        }
+                    }
+                    if running && ui.button("Cancel").clicked() {
+                        // Stops the pieces still to send; a request in flight may finish in the
+                        // background, and its result is dropped.
+                        state.abandon();
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new("Close")
+                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        let has_transcript =
+            !running && !loading && state.result.as_ref().is_some_and(|t| !t.is_empty());
+        if has_transcript {
+            egui::Panel::bottom("transcribe-follow-up")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(fill)
+                        .inner_margin(Margin::symmetric(18, 6)),
+                )
+                .show(ui, |ui| {
+                    chosen = follow_up_bar(ui, state, hints, reading, shared);
+                });
+        }
+        if let Some(action) = chosen {
+            state.start_follow_up(&ctx, hints, action);
+        }
+
+        egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(fill)
                     .inner_margin(Margin::symmetric(18, 6)),
             )
             .show(ui, |ui| {
-                chosen = follow_up_bar(ui, state, hints, reading, shared);
+                if loading {
+                    widgets::busy_label(ui, "Reading the file…");
+                } else if state.running.running() {
+                    let stage = state.run.as_ref().map_or_else(
+                        || UPLOADING.to_string(),
+                        |run| run.stage.lock().unwrap_or_else(|p| p.into_inner()).clone(),
+                    );
+                    widgets::busy_label(ui, &stage);
+                } else if let Some(text) = state.result.clone() {
+                    results_view(ui, state, &text, dark, reading, shared);
+                } else if !state.busy() {
+                    drop_zone(ui, &ctx, dark);
+                }
             });
-    }
-    if let Some(action) = chosen {
-        state.start_follow_up(&ctx, hints, action);
-    }
-
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 6)),
-        )
-        .show(ui, |ui| {
-            if loading {
-                widgets::busy_label(ui, "Reading the file…");
-            } else if state.running.running() {
-                let stage = state.run.as_ref().map_or_else(
-                    || UPLOADING.to_string(),
-                    |run| run.stage.lock().unwrap_or_else(|p| p.into_inner()).clone(),
-                );
-                widgets::busy_label(ui, &stage);
-            } else if let Some(text) = state.result.clone() {
-                results_view(ui, state, &text, dark, reading, shared);
-            } else if !state.busy() {
-                drop_zone(ui, &ctx, dark);
-            }
-        });
+    });
     close
 }
 

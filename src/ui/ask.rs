@@ -44,96 +44,96 @@ pub fn show(
         super::focus::activate(ui.ctx(), super::ASK_TITLE);
     }
     let mut close = super::close_requested(ui) || ui.input(|i| i.key_pressed(egui::Key::Escape));
-    let fill = ui.visuals().panel_fill;
+    let fill = egui::Color32::TRANSPARENT;
     let dark = theme::is_dark(ui);
 
-    egui::Panel::bottom("ask-actions")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(egui::Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if let Ok(answer) = &content.answer
-                    && widgets::primary_button(ui, "Copy").clicked()
-                {
-                    match output::copy_text(answer) {
-                        Ok(()) => {
-                            state.copied_at = Some(Instant::now());
-                            state.copy_error = None;
-                        }
-                        Err(e) => state.copy_error = Some(e),
-                    }
-                }
-                if let Ok(answer) = &content.answer {
-                    let label = if reading { "Stop" } else { "Read aloud" };
-                    if ui.button(label).clicked() {
-                        shared.send(if reading {
-                            Command::StopReading
-                        } else {
-                            Command::Read(answer.clone())
-                        });
-                    }
-                }
-                if let Some(at) = state.copied_at {
-                    if at.elapsed() < COPIED_SHOWN {
-                        ui.colored_label(OK, "Copied");
-                        ui.ctx().request_repaint_after(COPIED_SHOWN);
-                    } else {
-                        state.copied_at = None;
-                    }
-                }
-                if let Some(e) = &state.copy_error {
-                    ui.colored_label(ERROR, e);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("Close")
-                                .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                        )
-                        .clicked()
+    widgets::overlay_shell(ui, |ui| {
+        close |= widgets::overlay_header(ui, "Ask", |_| {});
+        egui::Panel::bottom("ask-actions")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(18, 12)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if let Ok(answer) = &content.answer
+                        && widgets::primary_button(ui, "Copy").clicked()
                     {
-                        close = true;
+                        match output::copy_text(answer) {
+                            Ok(()) => {
+                                state.copied_at = Some(Instant::now());
+                                state.copy_error = None;
+                            }
+                            Err(e) => state.copy_error = Some(e),
+                        }
                     }
+                    if let Ok(answer) = &content.answer {
+                        let label = if reading { "Stop" } else { "Read aloud" };
+                        if ui.button(label).clicked() {
+                            shared.send(if reading {
+                                Command::StopReading
+                            } else {
+                                Command::Read(answer.clone())
+                            });
+                        }
+                    }
+                    if let Some(at) = state.copied_at {
+                        if at.elapsed() < COPIED_SHOWN {
+                            ui.colored_label(OK, "Copied");
+                            ui.ctx().request_repaint_after(COPIED_SHOWN);
+                        } else {
+                            state.copied_at = None;
+                        }
+                    }
+                    if let Some(e) = &state.copy_error {
+                        ui.colored_label(ERROR, e);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new("Close")
+                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
                 });
             });
-        });
 
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(egui::Margin::symmetric(18, 14)),
-        )
-        .show(ui, |ui| {
-            if let Some(question) = &content.question {
-                ui.label(RichText::new("You asked").small().color(theme::muted(ui)));
-                ui.add(egui::Label::new(RichText::new(question).strong()).wrap());
-                ui.add_space(10.0);
-            }
-            let card_size = ui.available_size();
-            widgets::card_shell(ui, card_size, dark, |ui| {
-                widgets::scroll_pane(
-                    ui,
-                    egui::Margin::symmetric(14, 10),
-                    None,
-                    |ui| match &content.answer {
-                        Ok(answer) => {
-                            ui.add(
-                                egui::Label::new(RichText::new(answer).size(15.0))
-                                    .wrap()
-                                    .selectable(true),
-                            );
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(egui::Margin::symmetric(18, 14)),
+            )
+            .show(ui, |ui| {
+                if let Some(question) = &content.question {
+                    ui.label(RichText::new("You asked").small().color(theme::muted(ui)));
+                    ui.add(egui::Label::new(RichText::new(question).strong()).wrap());
+                    ui.add_space(10.0);
+                }
+                let card_size = ui.available_size();
+                widgets::card_shell(ui, card_size, dark, |ui| {
+                    widgets::scroll_pane(ui, egui::Margin::symmetric(14, 10), None, |ui| {
+                        match &content.answer {
+                            Ok(answer) => {
+                                ui.add(
+                                    egui::Label::new(RichText::new(answer).size(15.0))
+                                        .wrap()
+                                        .selectable(true),
+                                );
+                            }
+                            Err(message) => {
+                                ui.colored_label(ERROR, message);
+                            }
                         }
-                        Err(message) => {
-                            ui.colored_label(ERROR, message);
-                        }
-                    },
-                );
+                    });
+                });
             });
-        });
+    });
     close
 }

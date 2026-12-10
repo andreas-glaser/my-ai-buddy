@@ -15,8 +15,8 @@ use super::task::Task;
 use super::theme::{self, ERROR};
 use super::widgets::{self, Rows, Tone};
 use crate::config::{
-    self, AfterScreenshot, Config, DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi, OutputMethod,
-    PasteShortcut, Problem, problem_for,
+    self, AfterScreenshot, AppTheme, Config, DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi,
+    OutputMethod, PasteShortcut, Problem, problem_for,
 };
 use crate::engine::{Command, NoticeKind, Phase, Role, Shared, UiRequest, notice_is_fresh};
 use crate::hotkeys::{self, Capture, CaptureOutcome, Hotkeys};
@@ -294,6 +294,7 @@ pub(super) enum Section {
     Writing,
     Screen,
     ReadAloud,
+    Launcher,
     History,
     Stats,
 }
@@ -305,20 +306,26 @@ const NAV_GROUPS: &[(&str, &[Section])] = &[
     ),
     (
         "Features",
-        &[Section::Writing, Section::Screen, Section::ReadAloud],
+        &[
+            Section::Writing,
+            Section::Screen,
+            Section::ReadAloud,
+            Section::Launcher,
+        ],
     ),
     ("Activity", &[Section::History, Section::Stats]),
 ];
 
 impl Section {
     #[cfg(test)]
-    const ALL: [Section; 8] = [
+    const ALL: [Section; 9] = [
         Section::General,
         Section::Models,
         Section::Hotkeys,
         Section::Writing,
         Section::Screen,
         Section::ReadAloud,
+        Section::Launcher,
         Section::History,
         Section::Stats,
     ];
@@ -331,6 +338,7 @@ impl Section {
             Section::Writing => "Dictation & writing",
             Section::Screen => "Screen & images",
             Section::ReadAloud => "Read aloud",
+            Section::Launcher => "Launcher & OS",
             Section::History => "History",
             Section::Stats => "Stats",
         }
@@ -357,6 +365,9 @@ impl Section {
             }
             Section::ReadAloud => {
                 "Reads selected text, pasted text, and Ask answers aloud with your voice model."
+            }
+            Section::Launcher => {
+                "Fast app launcher, voice commands, and which OS tools are allowed to run."
             }
             Section::History => {
                 "A local list of past dictations, polishes, translations, answers, images, and screenshots."
@@ -601,10 +612,15 @@ fn copy_field(dst: &mut Config, src: &Config, field: Field) {
         Field::HotkeyScreenshotFull => dst.hotkeys.copy_role(&src.hotkeys, Role::ScreenshotFull),
         Field::HotkeyReadAloud => dst.hotkeys.copy_role(&src.hotkeys, Role::ReadAloud),
         Field::HotkeyTranscribe => dst.hotkeys.copy_role(&src.hotkeys, Role::Transcribe),
+        Field::HotkeyLauncher => dst.hotkeys.copy_role(&src.hotkeys, Role::Launcher),
+        Field::HotkeyVoiceCommand => dst.hotkeys.copy_role(&src.hotkeys, Role::VoiceCommand),
+        Field::HotkeySettings => dst.hotkeys.copy_role(&src.hotkeys, Role::Settings),
+        Field::HotkeyShortcuts => dst.hotkeys.copy_role(&src.hotkeys, Role::Shortcuts),
         Field::TtsUrl => dst.tts.base_url.clone_from(&src.tts.base_url),
         Field::TtsSpeed => dst.tts.speed = src.tts.speed,
         Field::TtsVolume => dst.tts.volume = src.tts.volume,
         Field::TtsPauseMs => dst.tts.pause_ms = src.tts.pause_ms,
+        Field::LauncherVolumeStep => dst.launcher.volume_step = src.launcher.volume_step,
         Field::VoicesUrl => dst.tts.voices_url.clone_from(&src.tts.voices_url),
     }
 }
@@ -632,6 +648,18 @@ fn recording_options(current: u32) -> Vec<(u32, String)> {
     .collect();
     if !options.iter().any(|(n, _)| *n == current) {
         options.push((current, format!("{current} seconds")));
+        options.sort_by_key(|(n, _)| *n);
+    }
+    options
+}
+
+fn volume_step_options(current: u8) -> Vec<(u8, String)> {
+    let mut options: Vec<(u8, String)> = [5, 10, 15, 20]
+        .iter()
+        .map(|&n| (n, format!("{n}%")))
+        .collect();
+    if !options.iter().any(|(n, _)| *n == current) {
+        options.push((current, format!("{current}%")));
         options.sort_by_key(|(n, _)| *n);
     }
     options
@@ -694,6 +722,10 @@ impl Settings {
     /// Called whenever the window is opened: show what is applied.
     pub fn capturing(&self) -> bool {
         self.capture.is_some()
+    }
+
+    pub fn open_hotkeys_section(&mut self) {
+        self.section = Section::Hotkeys;
     }
 
     pub fn on_open(&mut self, ctx: &egui::Context) {
@@ -897,6 +929,25 @@ impl Settings {
         }
     }
 
+    /// What the Launcher needs from the applied settings.
+    pub fn launcher_hints(&self) -> super::launcher::Hints {
+        let hotkeys = &self.config.hotkeys;
+        super::launcher::Hints {
+            llm_api: self.config.llm.api,
+            llm_base_url: self.config.llm_base_url().trim().to_string(),
+            llm_model: self.config.llm.model.trim().to_string(),
+            llm_key: if self.config.llm_shares_stt_server() {
+                Account::Stt
+            } else {
+                Account::Llm
+            },
+            voice_command_hotkey: hotkeys::label(hotkeys.active(Role::VoiceCommand)),
+            config: self.config.launcher.clone(),
+            history_enabled: self.config.history.enabled,
+            history_max_entries: self.config.history.max_entries as usize,
+        }
+    }
+
     fn resume_hotkeys(&mut self, shared: &Shared, hotkeys: &mut Option<Hotkeys>) {
         if let Some(hotkeys) = hotkeys {
             let errors = hotkeys.resume();
@@ -1062,12 +1113,13 @@ impl Settings {
                         |ui| {
                             self.header(ui);
                             match self.section {
-                                Section::General => self.general(ui, shared),
+                                Section::General => self.general(ui, &ctx, shared),
                                 Section::Models => self.models(ui, &ctx),
-                                Section::Hotkeys => self.hotkeys(ui),
+                                Section::Hotkeys => self.hotkeys(ui, shared),
                                 Section::Writing => self.writing(ui, shared),
                                 Section::Screen => self.screen(ui, &ctx, shared),
                                 Section::ReadAloud => self.read_aloud(ui, &ctx, shared),
+                                Section::Launcher => self.launcher_page(ui, &ctx, shared),
                                 Section::Stats => self.stats_view.show(ui, shared),
                                 Section::History => {}
                             }
@@ -1230,8 +1282,24 @@ impl Settings {
 
     // ------------------------------------------------------------ sections
 
-    fn general(&mut self, ui: &mut Ui, shared: &Arc<Shared>) {
+    fn general(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
         widgets::group(ui, Some("App"), |rows| {
+            rows.row(
+                "Appearance",
+                Some("Applied live across every window, the Launcher, and the status pill."),
+                |ui| {
+                    let options = widgets::options(&[
+                        (AppTheme::System, "Follow system"),
+                        (AppTheme::Light, "Light"),
+                        (AppTheme::Dark, "Dark"),
+                        (AppTheme::DeadDark, "Dead dark"),
+                    ]);
+                    if widgets::choice(ui, "app-theme", &mut self.draft.app.theme, &options) {
+                        theme::set_preference(ctx, self.draft.app.theme);
+                        self.commit = true;
+                    }
+                },
+            );
             rows.row(
                 "Start at login",
                 Some("Starts in the tray, without opening this window."),
@@ -1937,11 +2005,166 @@ impl Settings {
         }
     }
 
-    fn hotkeys(&mut self, ui: &mut Ui) {
+    fn launcher_page(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
+        let mut jump_hotkeys = false;
+        let launcher_key = hotkeys::label(self.config.hotkeys.active(Role::Launcher));
+        let launcher_sub = if launcher_key.is_empty() {
+            "Search installed apps, running windows, system commands, and AI.".to_string()
+        } else {
+            format!("Press {launcher_key} anywhere to open the quick launcher bar.")
+        };
+        let app_count_sub = match crate::launcher::indexed_app_count() {
+            Some(n) => format!("{n} applications indexed in memory for instant search."),
+            None => "Indexing installed desktop applications…".to_string(),
+        };
+
+        widgets::group_with_header(
+            ui,
+            "Launcher",
+            |ui| {
+                jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
+            },
+            |rows| {
+                rows.row("Launcher bar", Some(&launcher_sub), |ui| {
+                    if ui.button("Open").clicked() {
+                        shared.request_ui(UiRequest::ToggleLauncher);
+                    }
+                });
+                rows.row("Installed apps", Some(&app_count_sub), |ui| {
+                    if ui.button("Rescan").clicked() {
+                        let wake = ctx.clone();
+                        crate::launcher::rescan_index_async(move || wake.request_repaint());
+                    }
+                });
+                rows.row(
+                    "Ask AI from launcher",
+                    Some("Type ? followed by a question, or pick the bottom Ask AI row."),
+                    |ui| {
+                        if widgets::switch(ui, &mut self.draft.launcher.allow_ai) {
+                            self.commit = true;
+                        }
+                    },
+                );
+            },
+        );
+
+        let voice_key = hotkeys::label(self.config.hotkeys.active(Role::VoiceCommand));
+        let voice_sub = if voice_key.is_empty() {
+            "Say commands like \"start Firefox\", \"set volume to 50%\", or \"mute\".".to_string()
+        } else {
+            format!(
+                "Press {voice_key} and speak a command (e.g. \"start Firefox\", \"lower volume by 10%\")."
+            )
+        };
+        widgets::group(ui, Some("Voice commands"), |rows| {
+            rows.row("Speak a command", Some(&voice_sub), |ui| {
+                if ui.button("Listen now").clicked() {
+                    shared.send(Command::Toggle(Role::VoiceCommand));
+                }
+            });
+            rows.row(
+                "AI fallback for natural phrasing",
+                Some(
+                    "When local matching does not recognize a phrase literally, ask your language model to pick one allowlisted action.",
+                ),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.launcher.ai_routing) {
+                        self.commit = true;
+                    }
+                },
+            );
+            let step_problem = problem_for(&self.problems, Field::LauncherVolumeStep);
+            rows.row(
+                "Default volume step",
+                Some("Used when raising or lowering volume without naming a percentage."),
+                |ui| {
+                    let options = volume_step_options(self.draft.launcher.volume_step);
+                    if widgets::choice(
+                        ui,
+                        "launcher-volume-step",
+                        &mut self.draft.launcher.volume_step,
+                        &options,
+                    ) {
+                        self.commit = true;
+                    }
+                },
+            );
+            if let Some(problem) = step_problem {
+                rows.note(problem, true);
+            }
+        });
+
+        widgets::group(ui, Some("Allowed OS tools"), |rows| {
+            rows.row(
+                "Launch and switch apps",
+                Some("Start installed applications and focus open windows."),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.launcher.allow_apps) {
+                        self.commit = true;
+                    }
+                },
+            );
+            rows.row(
+                "Close running apps",
+                Some("Gracefully close open application windows via voice or Tab."),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.launcher.allow_close_apps) {
+                        self.commit = true;
+                    }
+                },
+            );
+            rows.row(
+                "Volume and mute",
+                Some("Set volume percentage, raise or lower volume, and mute audio."),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.launcher.allow_volume) {
+                        self.commit = true;
+                    }
+                },
+            );
+            rows.row(
+                "Lock screen",
+                Some("Lock the desktop session immediately without a confirmation prompt."),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.launcher.allow_lock_screen) {
+                        self.commit = true;
+                    }
+                },
+            );
+            rows.row(
+                "Power and session actions",
+                Some("Sleep, Restart, Shut down, and Log out. Always asks for confirmation first."),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.launcher.allow_power_actions) {
+                        self.commit = true;
+                    }
+                },
+            );
+        });
+
+        if jump_hotkeys {
+            self.jump = Some(Section::Hotkeys);
+        }
+    }
+
+    fn hotkeys(&mut self, ui: &mut Ui, shared: &Arc<Shared>) {
         if !self.hotkeys_available {
             widgets::error(ui, "Global hotkeys are unavailable in this session.");
             ui.add_space(4.0);
         }
+        widgets::group(ui, Some("Quick reference"), |rows| {
+            let key = hotkeys::label(self.config.hotkeys.active(Role::Shortcuts));
+            let sub = if key.is_empty() {
+                "Open a floating cheat sheet of all your configured shortcuts.".to_string()
+            } else {
+                format!("Press {key} anytime to glance at all your configured shortcuts.")
+            };
+            rows.row("Shortcuts cheat sheet", Some(&sub), |ui| {
+                if ui.button("Open").clicked() {
+                    shared.request_ui(UiRequest::ToggleShortcuts);
+                }
+            });
+        });
         for (title, roles) in HOTKEY_GROUPS {
             widgets::group(ui, Some(title), |rows| {
                 for &role in *roles {
@@ -2052,11 +2275,13 @@ impl Settings {
 }
 
 const HOTKEY_GROUPS: &[(&str, &[Role])] = &[
+    ("Launcher", &[Role::Launcher, Role::VoiceCommand]),
     ("Voice", &[Role::Dictation, Role::Translate, Role::Ask]),
     ("Selected text", &[Role::Polish, Role::ReadAloud]),
     ("Read screen (AI)", &[Role::ImageFull, Role::Image]),
     ("Screenshots", &[Role::ScreenshotFull, Role::ScreenshotArea]),
     ("Audio files", &[Role::Transcribe]),
+    ("App", &[Role::Settings, Role::Shortcuts]),
 ];
 
 /// Display name and placeholder flag for one connected model row.

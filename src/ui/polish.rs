@@ -141,7 +141,7 @@ pub fn show(
     let mut commands = Vec::new();
     let mut close = super::close_requested(ui);
     let dark = theme::is_dark(ui);
-    let fill = ui.visuals().panel_fill;
+    let fill = Color32::TRANSPARENT;
 
     if std::mem::take(&mut state.focus) {
         super::focus::activate(&ctx, super::POLISH_TITLE);
@@ -182,215 +182,205 @@ pub fn show(
         }
     }
 
-    // Top bar: title, revision pills, Compare / Changes mode toggle.
-    egui::Panel::top("polish-header")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Polish").size(17.0).strong());
-                if let Some(session) = session
-                    && session.revisions.len() > 1
+    // Unified floating overlay shell: draggable header carries Compare/Changes
+    // and revision pills beside the close button.
+    widgets::overlay_shell(ui, |ui| {
+        close |= widgets::overlay_header(ui, "Polish", |ui| {
+            if has_draft {
+                if mode_pill(ui, "Changes", state.mode == ViewMode::Changes, dark)
+                    .on_hover_text("Highlight words removed and added")
+                    .clicked()
                 {
-                    ui.add_space(6.0);
-                    for (idx, rev) in session.revisions.iter().enumerate() {
-                        let active = idx == state.active_revision;
-                        let label = format!("v{}", idx + 1);
-                        let tip = rev
-                            .instruction
-                            .as_deref()
-                            .unwrap_or("Initial polish")
-                            .to_string();
-                        if mode_pill(ui, &label, active, dark)
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
-                            state.select_revision(session, idx);
-                        }
+                    state.mode = ViewMode::Changes;
+                }
+                if mode_pill(ui, "Compare", state.mode == ViewMode::Compare, dark)
+                    .on_hover_text("Show before and after side by side")
+                    .clicked()
+                {
+                    state.mode = ViewMode::Compare;
+                }
+            }
+            if let Some(session) = session
+                && session.revisions.len() > 1
+            {
+                for (idx, rev) in session.revisions.iter().enumerate().rev() {
+                    let active = idx == state.active_revision;
+                    let label = format!("v{}", idx + 1);
+                    let tip = rev
+                        .instruction
+                        .as_deref()
+                        .unwrap_or("Initial polish")
+                        .to_string();
+                    if mode_pill(ui, &label, active, dark)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        state.select_revision(session, idx);
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if has_draft {
-                        if mode_pill(ui, "Changes", state.mode == ViewMode::Changes, dark)
-                            .on_hover_text("Highlight words removed and added")
-                            .clicked()
-                        {
-                            state.mode = ViewMode::Changes;
-                        }
-                        if mode_pill(ui, "Compare", state.mode == ViewMode::Compare, dark)
-                            .on_hover_text("Show before and after side by side")
-                            .clicked()
-                        {
-                            state.mode = ViewMode::Compare;
-                        }
-                    }
-                    if !state.draft.is_empty()
-                        && let Some(pending) = session.and_then(|s| s.pending.as_deref())
-                    {
-                        ui.label(RichText::new(pending).small().color(theme::muted(ui)));
-                        ui.add(egui::Spinner::new().size(14.0));
-                    }
-                });
-            });
-        });
-
-    // Bottom bar: refinement chips + instruction input + primary action buttons.
-    egui::Panel::bottom("polish-footer")
-        .show_separator_line(false)
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 12)),
-        )
-        .show(ui, |ui| {
-            if let Some(session) = session {
-                refinement_bar(ui, state, session, hints, busy, &mut commands);
-                ui.add_space(10.0);
             }
-            ui.horizontal(|ui| {
+            if !state.draft.is_empty()
+                && let Some(pending) = session.and_then(|s| s.pending.as_deref())
+            {
+                ui.label(RichText::new(pending).small().color(theme::muted(ui)));
+                ui.add(egui::Spinner::new().size(14.0));
+            }
+        });
+        // Bottom bar: refinement chips + instruction input + primary action buttons.
+        egui::Panel::bottom("polish-footer")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(18, 12)),
+            )
+            .show(ui, |ui| {
                 if let Some(session) = session {
-                    let primary_label = if session.from_selection {
-                        "Replace"
-                    } else {
-                        "Insert"
-                    };
-                    let primary_tip = if session.from_selection {
-                        format!("Replace the selected text ({}+Enter)", super::CMD_LABEL)
-                    } else {
-                        format!("Paste into the previous app ({}+Enter)", super::CMD_LABEL)
-                    };
-                    if ui
-                        .add_enabled_ui(!busy && has_draft, |ui| {
-                            widgets::primary_button(ui, primary_label)
-                        })
-                        .inner
-                        .on_hover_text(primary_tip)
-                        .clicked()
-                    {
-                        commands.push(Command::PolishApply {
-                            text: state.draft.clone(),
-                            replace: true,
-                        });
-                        close = true;
-                    }
-                    if ui
-                        .add_enabled(!busy && has_draft, egui::Button::new("Copy"))
-                        .clicked()
-                    {
-                        match output::copy_text(&state.draft) {
-                            Ok(()) => {
-                                state.copied_at = Some(Instant::now());
-                                state.copy_error = None;
-                                commands.push(Command::PolishApply {
-                                    text: state.draft.clone(),
-                                    replace: false,
+                    refinement_bar(ui, state, session, hints, busy, &mut commands);
+                    ui.add_space(10.0);
+                }
+                ui.horizontal(|ui| {
+                    if let Some(session) = session {
+                        let primary_label = if session.from_selection {
+                            "Replace"
+                        } else {
+                            "Insert"
+                        };
+                        let primary_tip = if session.from_selection {
+                            format!("Replace the selected text ({}+Enter)", super::CMD_LABEL)
+                        } else {
+                            format!("Paste into the previous app ({}+Enter)", super::CMD_LABEL)
+                        };
+                        if ui
+                            .add_enabled_ui(!busy && has_draft, |ui| {
+                                widgets::primary_button(ui, primary_label)
+                            })
+                            .inner
+                            .on_hover_text(primary_tip)
+                            .clicked()
+                        {
+                            commands.push(Command::PolishApply {
+                                text: state.draft.clone(),
+                                replace: true,
+                            });
+                            close = true;
+                        }
+                        if ui
+                            .add_enabled(!busy && has_draft, egui::Button::new("Copy"))
+                            .clicked()
+                        {
+                            match output::copy_text(&state.draft) {
+                                Ok(()) => {
+                                    state.copied_at = Some(Instant::now());
+                                    state.copy_error = None;
+                                    commands.push(Command::PolishApply {
+                                        text: state.draft.clone(),
+                                        replace: false,
+                                    });
+                                }
+                                Err(e) => state.copy_error = Some(e),
+                            }
+                        }
+                        if has_draft {
+                            let read_label = if reading { "Stop" } else { "Read aloud" };
+                            if ui.button(read_label).clicked() {
+                                commands.push(if reading {
+                                    Command::StopReading
+                                } else {
+                                    Command::Read(state.draft.clone())
                                 });
                             }
-                            Err(e) => state.copy_error = Some(e),
                         }
-                    }
-                    if has_draft {
-                        let read_label = if reading { "Stop" } else { "Read aloud" };
-                        if ui.button(read_label).clicked() {
-                            commands.push(if reading {
-                                Command::StopReading
-                            } else {
-                                Command::Read(state.draft.clone())
+                    } else {
+                        let can_start = !state.manual_input.trim().is_empty();
+                        if ui
+                            .add_enabled_ui(can_start, |ui| widgets::primary_button(ui, "Polish"))
+                            .inner
+                            .on_hover_text(format!("Polish this text ({}+Enter)", super::CMD_LABEL))
+                            .clicked()
+                        {
+                            commands.push(Command::PolishStart {
+                                text: state.manual_input.clone(),
+                                from_selection: false,
                             });
                         }
                     }
-                } else {
-                    let can_start = !state.manual_input.trim().is_empty();
-                    if ui
-                        .add_enabled_ui(can_start, |ui| widgets::primary_button(ui, "Polish"))
-                        .inner
-                        .on_hover_text(format!("Polish this text ({}+Enter)", super::CMD_LABEL))
-                        .clicked()
-                    {
-                        commands.push(Command::PolishStart {
-                            text: state.manual_input.clone(),
-                            from_selection: false,
-                        });
+                    if let Some(at) = state.copied_at {
+                        if at.elapsed() < COPIED_SHOWN {
+                            ui.colored_label(OK, "Copied");
+                            ui.ctx().request_repaint_after(COPIED_SHOWN);
+                        } else {
+                            state.copied_at = None;
+                        }
                     }
-                }
-                if let Some(at) = state.copied_at {
-                    if at.elapsed() < COPIED_SHOWN {
-                        ui.colored_label(OK, "Copied");
-                        ui.ctx().request_repaint_after(COPIED_SHOWN);
-                    } else {
-                        state.copied_at = None;
+                    if let Some(err) = &state.copy_error {
+                        ui.colored_label(ERROR, err);
                     }
-                }
-                if let Some(err) = &state.copy_error {
-                    ui.colored_label(ERROR, err);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("Cancel")
-                                .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                        )
-                        .clicked()
-                    {
-                        close = true;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new("Cancel")
+                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
+                            )
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
                 });
             });
-        });
 
-    // Main content: empty prompt, side-by-side Before/After, or Changes diff.
-    egui::CentralPanel::default()
-        .frame(
-            egui::Frame::new()
-                .fill(fill)
-                .inner_margin(Margin::symmetric(18, 4)),
-        )
-        .show(ui, |ui| {
-            if let Some(err) = session.and_then(|s| s.error.as_deref()) {
-                ui.horizontal(|ui| {
-                    if !busy
-                        && let Some(session) = session
-                        && ui.button("Retry").clicked()
-                    {
-                        if session.revisions.is_empty() {
-                            commands.push(Command::PolishStart {
-                                text: session.original.clone(),
-                                from_selection: session.from_selection,
-                            });
-                        } else {
-                            let instruction = state
-                                .last_request
-                                .clone()
-                                .filter(|s| !s.trim().is_empty())
-                                .or_else(|| {
-                                    let typed = state.instruction.trim();
-                                    (!typed.is_empty()).then(|| typed.to_string())
+        // Main content: empty prompt, side-by-side Before/After, or Changes diff.
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(fill)
+                    .inner_margin(Margin::symmetric(18, 4)),
+            )
+            .show(ui, |ui| {
+                if let Some(err) = session.and_then(|s| s.error.as_deref()) {
+                    ui.horizontal(|ui| {
+                        if !busy
+                            && let Some(session) = session
+                            && ui.button("Retry").clicked()
+                        {
+                            if session.revisions.is_empty() {
+                                commands.push(Command::PolishStart {
+                                    text: session.original.clone(),
+                                    from_selection: session.from_selection,
                                 });
-                            if let Some(instruction) = instruction {
-                                let edited = state.is_edited(session).then(|| state.draft.clone());
-                                commands.push(Command::PolishRefine {
-                                    instruction,
-                                    current_text: edited,
-                                });
+                            } else {
+                                let instruction = state
+                                    .last_request
+                                    .clone()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .or_else(|| {
+                                        let typed = state.instruction.trim();
+                                        (!typed.is_empty()).then(|| typed.to_string())
+                                    });
+                                if let Some(instruction) = instruction {
+                                    let edited =
+                                        state.is_edited(session).then(|| state.draft.clone());
+                                    commands.push(Command::PolishRefine {
+                                        instruction,
+                                        current_text: edited,
+                                    });
+                                }
                             }
                         }
-                    }
-                    ui.add(egui::Label::new(RichText::new(err).small().color(ERROR)).wrap());
-                });
-                ui.add_space(6.0);
-            }
-            match session {
-                None => empty_input(ui, state, hints, dark),
-                Some(session) => match state.mode {
-                    ViewMode::Compare => compare_view(ui, state, session, busy, dark),
-                    ViewMode::Changes => diff_view(ui, &session.original, &state.draft, dark),
-                },
-            }
-        });
+                        ui.add(egui::Label::new(RichText::new(err).small().color(ERROR)).wrap());
+                    });
+                    ui.add_space(6.0);
+                }
+                match session {
+                    None => empty_input(ui, state, hints, dark),
+                    Some(session) => match state.mode {
+                        ViewMode::Compare => compare_view(ui, state, session, busy, dark),
+                        ViewMode::Changes => diff_view(ui, &session.original, &state.draft, dark),
+                    },
+                }
+            });
+    });
 
     (commands, close)
 }

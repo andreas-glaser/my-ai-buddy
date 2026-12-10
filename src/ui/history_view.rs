@@ -353,6 +353,11 @@ impl HistoryView {
                 self.clear_controls(ui);
                 let kinds = [
                     (KindFilter::All, "All kinds".to_string()),
+                    (KindFilter::Only(Kind::Launcher), "Launcher".to_string()),
+                    (
+                        KindFilter::Only(Kind::VoiceCommand),
+                        "Voice command".to_string(),
+                    ),
                     (KindFilter::Only(Kind::Dictation), "Dictation".to_string()),
                     (KindFilter::Only(Kind::Translate), "Translate".to_string()),
                     (KindFilter::Only(Kind::Ask), "Ask".to_string()),
@@ -361,7 +366,7 @@ impl HistoryView {
                     (KindFilter::Only(Kind::Screenshot), "Screenshot".to_string()),
                     (KindFilter::Only(Kind::Transcribe), "Transcribe".to_string()),
                 ];
-                widgets::choice_width(ui, "history-kind", &mut self.kind, &kinds, 118.0);
+                widgets::choice_width(ui, "history-kind", &mut self.kind, &kinds, 134.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .hint_text("Search text or model")
@@ -380,11 +385,11 @@ impl HistoryView {
             self.refresh_visible();
             if self.entries.is_empty() {
                 let text = if dictation_hotkey.is_empty() {
-                    "Nothing yet. Dictations, polishes, translations, answers, images, and screenshots show up here."
+                    "Nothing yet. Launcher actions, voice commands, dictations, polishes, translations, answers, images, and screenshots show up here."
                         .to_string()
                 } else {
                     format!(
-                        "Nothing yet. Press {dictation_hotkey} to dictate, and it shows up here."
+                        "Nothing yet. Press {dictation_hotkey} to dictate, or run a launcher or voice command, and it shows up here."
                     )
                 };
                 empty_state(ui, &text);
@@ -658,6 +663,8 @@ pub fn kind_color(kind: Kind, dark: bool) -> Color32 {
         Kind::Image => Tint::Amber,
         Kind::Screenshot => Tint::Teal,
         Kind::Transcribe => Tint::Purple,
+        Kind::Launcher => Tint::Blue,
+        Kind::VoiceCommand => Tint::Green,
     };
     theme::tint(tint, dark)
 }
@@ -725,6 +732,8 @@ pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
             Kind::Image => "Reading",
             Kind::Screenshot => "Screenshot",
             Kind::Transcribe => "Result",
+            Kind::Launcher => "Action",
+            Kind::VoiceCommand => "Intent",
         };
         parts.push(step(label, llm, &entry.llm_model));
     }
@@ -871,6 +880,8 @@ fn blocks(entry: &Entry) -> Vec<(String, &str)> {
             ("Request".to_string(), "Result".to_string())
         }
         Kind::Transcribe => ("File".to_string(), "Transcript".to_string()),
+        Kind::Launcher => ("Command".to_string(), "Result".to_string()),
+        Kind::VoiceCommand => ("You said".to_string(), "Action".to_string()),
         Kind::Screenshot => return Vec::new(),
     };
     if said.trim().is_empty() {
@@ -1298,6 +1309,14 @@ mod tests {
         let summary = entry(Kind::Transcribe, "Summary of MP3 file, 4.2 MB", "- hi")
             .with_timings(timings(Some(900)));
         assert_eq!(titles(&summary), ["Request", "Result"]);
+
+        let launched = entry(Kind::Launcher, "Firefox", "Started Firefox");
+        assert_eq!(titles(&launched), ["Command", "Result"]);
+        assert_eq!(badge_text(&launched), "Launcher");
+
+        let voice = entry(Kind::VoiceCommand, "lower volume by 10%", "Volume: 40%");
+        assert_eq!(titles(&voice), ["You said", "Action"]);
+        assert_eq!(badge_text(&voice), "Voice command");
     }
 
     #[test]
@@ -1330,6 +1349,7 @@ mod tests {
         );
         assert!(timing_breakdown(&entry(Kind::Translate), &timings).contains("Translation 0.62 s"));
         assert!(timing_breakdown(&entry(Kind::Ask), &timings).contains("Answer 0.62 s"));
+        assert!(timing_breakdown(&entry(Kind::VoiceCommand), &timings).contains("Intent 0.62 s"));
         let with_models = entry(Kind::Dictation).with_models("whisper", Some("qwen"));
         assert_eq!(
             timing_breakdown(&with_models, &timings),

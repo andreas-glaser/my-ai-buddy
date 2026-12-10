@@ -343,7 +343,14 @@ pub fn label(text: &str) -> String {
     if cfg!(target_os = "macos") {
         format_macos_label(&spec)
     } else {
-        spec.to_string()
+        let formatted = spec.to_string();
+        if let Some(prefix) = formatted.strip_suffix("+space") {
+            format!("{prefix}+Space")
+        } else if formatted == "space" {
+            "Space".into()
+        } else {
+            formatted
+        }
     }
 }
 

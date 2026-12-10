@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Ui};
 
-use super::theme::{ERROR, OK};
+use super::theme::{self, ERROR, OK};
+use super::widgets;
 use crate::engine::{NoticeKind, Phase, Reading, Role, Status, notice_is_fresh};
 
 pub const SIZE: [f32; 2] = [380.0, 44.0];
@@ -25,10 +26,7 @@ pub struct PillResponse {
     pub hovered: bool,
 }
 
-const BACKGROUND: Color32 = Color32::from_rgba_premultiplied(22, 24, 29, 240);
-const TEXT: Color32 = Color32::from_rgb(236, 238, 242);
 const RED: Color32 = Color32::from_rgb(240, 70, 80);
-const BLUE: Color32 = Color32::from_rgb(90, 150, 255);
 
 /// Bars kept; the pill shows the newest that fit.
 const BARS: usize = 48;
@@ -181,13 +179,13 @@ pub fn format_elapsed(elapsed: Duration) -> String {
 }
 
 /// Text and dot colour for a phase, if the phase has any.
-fn describe(phase: &Phase) -> Option<(String, Color32)> {
+fn describe(phase: &Phase, accent: Color32) -> Option<(String, Color32)> {
     match phase {
         Phase::Idle | Phase::Capturing { .. } => None,
         Phase::Recording { since, .. } => Some((format_elapsed(since.elapsed()), RED)),
-        Phase::Uploading { .. } => Some(("Uploading…".into(), BLUE)),
-        Phase::Transcribing { .. } => Some(("Transcribing…".into(), BLUE)),
-        Phase::Working { role, .. } => Some((format!("{}…", role.working_label()), BLUE)),
+        Phase::Uploading { .. } => Some(("Uploading…".into(), accent)),
+        Phase::Transcribing { .. } => Some(("Transcribing…".into(), accent)),
+        Phase::Working { role, .. } => Some((format!("{}…", role.working_label()), accent)),
     }
 }
 
@@ -195,12 +193,13 @@ fn describe(phase: &Phase) -> Option<(String, Color32)> {
 pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool) -> PillResponse {
     let mut action = None;
     let hovered = ui.input(|i| i.pointer.hover_pos().is_some());
+    let p = theme::palette(ui);
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
             egui::Frame::new()
-                .fill(BACKGROUND)
-                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(30)))
+                .fill(p.overlay_bg)
+                .stroke(egui::Stroke::new(1.0, p.overlay_border))
                 .corner_radius(CornerRadius::same(22))
                 .inner_margin(Margin::symmetric(15, 0))
                 .show(ui, |ui| {
@@ -210,18 +209,18 @@ pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool
                     ui.set_max_size(inner);
                     ui.horizontal_centered(|ui| {
                         if window_handles_phase(status) {
-                            action = notice_row(ui, status);
+                            action = notice_row(ui, status, &p);
                             return;
                         }
-                        match describe(&status.phase) {
+                        match describe(&status.phase, p.accent) {
                             Some((text, dot)) => {
-                                if busy_row(ui, &text, dot, &status.phase, waveform) {
+                                if busy_row(ui, &text, dot, &status.phase, waveform, &p) {
                                     action = Some(PillAction::Cancel);
                                 }
                             }
                             None => match reading_shown(status, hold_notice) {
-                                Some(reading) => action = reading_row(ui, reading),
-                                None => action = notice_row(ui, status),
+                                Some(reading) => action = reading_row(ui, reading, &p),
+                                None => action = notice_row(ui, status, &p),
                             },
                         }
                     });
@@ -236,7 +235,14 @@ pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool
     PillResponse { action, hovered }
 }
 
-fn busy_row(ui: &mut Ui, text: &str, dot: Color32, phase: &Phase, waveform: &Waveform) -> bool {
+fn busy_row(
+    ui: &mut Ui,
+    text: &str,
+    dot: Color32,
+    phase: &Phase,
+    waveform: &Waveform,
+    p: &theme::Palette,
+) -> bool {
     if matches!(phase, Phase::Recording { .. }) {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
         ui.painter().circle_filled(rect.center(), 5.5, dot);
@@ -244,39 +250,43 @@ fn busy_row(ui: &mut Ui, text: &str, dot: Color32, phase: &Phase, waveform: &Wav
         let width = (ui.available_width() - 120.0).max(BAR_WIDTH);
         let (area, _) =
             ui.allocate_exact_size(egui::vec2(width, BAR_MAX_HEIGHT), egui::Sense::hover());
-        draw_waveform(ui, area, waveform);
+        draw_waveform(ui, area, waveform, p.text);
     } else {
         ui.add(egui::Spinner::new().size(12.0).color(dot));
     }
-    ui.label(RichText::new(text).color(TEXT).size(14.0));
+    ui.label(RichText::new(text).color(p.text).size(14.0));
     action_button(ui, "Cancel")
 }
 
-fn reading_row(ui: &mut Ui, reading: &Reading) -> Option<PillAction> {
+fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<PillAction> {
     let mut action = None;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 14.0), egui::Sense::hover());
-    draw_speaker(ui, rect, reading.paused);
-    ui.label(RichText::new(reading_label(reading)).color(TEXT).size(13.5));
+    draw_speaker(ui, rect, reading.paused, p);
+    ui.label(
+        RichText::new(reading_label(reading))
+            .color(p.text)
+            .size(13.5),
+    );
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 5.0;
-        if pill_button(ui, "Stop", egui::vec2(46.0, 26.0), true) {
+        if widgets::overlay_button(ui, "Stop", egui::vec2(46.0, 26.0), true) {
             action = Some(PillAction::Cancel);
         }
         let pause_label = if reading.paused { "Play" } else { "Pause" };
-        if pill_button(ui, pause_label, egui::vec2(50.0, 26.0), true) {
+        if widgets::overlay_button(ui, pause_label, egui::vec2(50.0, 26.0), true) {
             action = Some(PillAction::PauseResume);
         }
         if reading.parts > 1 {
             let next_enabled = reading.part < reading.parts;
             if ui
                 .add_enabled_ui(next_enabled, |ui| {
-                    pill_button(ui, "›", egui::vec2(24.0, 26.0), true)
+                    widgets::overlay_button(ui, "›", egui::vec2(24.0, 26.0), true)
                 })
                 .inner
             {
                 action = Some(PillAction::NextPart);
             }
-            if pill_button(ui, "‹", egui::vec2(24.0, 26.0), true) {
+            if widgets::overlay_button(ui, "‹", egui::vec2(24.0, 26.0), true) {
                 action = Some(PillAction::PrevPart);
             }
         }
@@ -284,55 +294,22 @@ fn reading_row(ui: &mut Ui, reading: &Reading) -> Option<PillAction> {
     action
 }
 
-/// A translucent button on the dark status pill with hover/press feedback.
-fn pill_button(ui: &mut Ui, label: &str, min_size: egui::Vec2, small: bool) -> bool {
-    ui.scope(|ui| {
-        let w = &mut ui.visuals_mut().widgets;
-        w.inactive.weak_bg_fill = Color32::from_white_alpha(22);
-        w.inactive.bg_fill = Color32::from_white_alpha(22);
-        w.inactive.bg_stroke = egui::Stroke::NONE;
-        w.hovered.weak_bg_fill = Color32::from_white_alpha(40);
-        w.hovered.bg_fill = Color32::from_white_alpha(40);
-        w.hovered.bg_stroke = egui::Stroke::new(1.0, Color32::from_white_alpha(64));
-        w.active.weak_bg_fill = Color32::from_white_alpha(56);
-        w.active.bg_fill = Color32::from_white_alpha(56);
-        w.active.bg_stroke = egui::Stroke::new(1.0, Color32::from_white_alpha(96));
-        let text = if small {
-            RichText::new(label).color(TEXT).small()
-        } else {
-            RichText::new(label).color(TEXT)
-        };
-        ui.add(
-            egui::Button::new(text)
-                .corner_radius(CornerRadius::same(12))
-                .min_size(min_size),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-    })
-    .inner
-}
-
 /// The button on the pill's right edge; true when clicked.
 fn action_button(ui: &mut Ui, label: &str) -> bool {
     let mut clicked = false;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        clicked = pill_button(ui, label, egui::vec2(64.0, 26.0), false);
+        clicked = widgets::overlay_button(ui, label, egui::vec2(64.0, 26.0), false);
     });
     clicked
 }
 
 /// A speaker: a small box, a cone opening to the right, and two sound arcs
 /// (muted without arcs while paused).
-fn draw_speaker(ui: &Ui, area: egui::Rect, paused: bool) {
+fn draw_speaker(ui: &Ui, area: egui::Rect, paused: bool, p: &theme::Palette) {
     let painter = ui.painter();
     let c = area.center();
     let x = area.left();
-    let color = if paused {
-        Color32::from_rgb(156, 162, 174)
-    } else {
-        BLUE
-    };
+    let color = if paused { p.muted } else { p.accent };
     painter.rect_filled(
         egui::Rect::from_min_max(egui::pos2(x, c.y - 2.5), egui::pos2(x + 3.0, c.y + 2.5)),
         CornerRadius::same(1),
@@ -367,7 +344,7 @@ fn draw_speaker(ui: &Ui, area: egui::Rect, paused: bool) {
 
 /// Rounded bars from the right edge leftwards, newest on the right; silence
 /// shows as dim dots.
-fn draw_waveform(ui: &Ui, area: egui::Rect, waveform: &Waveform) {
+fn draw_waveform(ui: &Ui, area: egui::Rect, waveform: &Waveform, color: Color32) {
     let count = ((area.width() + BAR_GAP) / (BAR_WIDTH + BAR_GAP)).floor() as usize;
     let painter = ui.painter();
     let mut x = area.right() - BAR_WIDTH * count as f32 - BAR_GAP * count.saturating_sub(1) as f32;
@@ -378,26 +355,27 @@ fn draw_waveform(ui: &Ui, area: egui::Rect, waveform: &Waveform) {
             egui::vec2(BAR_WIDTH, h),
         );
         let alpha = 0.45 + 0.55 * height;
-        painter.rect_filled(bar, CornerRadius::same(2), TEXT.gamma_multiply(alpha));
+        painter.rect_filled(bar, CornerRadius::same(2), color.gamma_multiply(alpha));
         x += BAR_WIDTH + BAR_GAP;
     }
 }
 
-fn notice_row(ui: &mut Ui, status: &Status) -> Option<PillAction> {
+fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAction> {
     let notice = status.notice.as_ref()?;
     let mut action = None;
     let (dot, text_color, saved) = match &notice.kind {
-        NoticeKind::Error => (ERROR, Color32::from_rgb(255, 130, 130), None),
-        NoticeKind::Screenshot { saved } => (OK, TEXT, saved.as_deref()),
+        NoticeKind::Error => (ERROR, p.error_text, None),
+        NoticeKind::Info => (OK, p.text, None),
+        NoticeKind::Screenshot { saved } => (OK, p.text, saved.as_deref()),
     };
     let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 5.5, dot);
     if let Some(path) = saved {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if pill_button(ui, "Folder", egui::vec2(52.0, 26.0), true) {
+            if widgets::overlay_button(ui, "Folder", egui::vec2(52.0, 26.0), true) {
                 action = Some(PillAction::RevealPath(path.to_path_buf()));
             }
-            if pill_button(ui, "Open", egui::vec2(52.0, 26.0), true) {
+            if widgets::overlay_button(ui, "Open", egui::vec2(52.0, 26.0), true) {
                 action = Some(PillAction::OpenPath(path.to_path_buf()));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -600,7 +578,7 @@ mod tests {
     #[test]
     fn phases_have_labels() {
         let now = Instant::now();
-        let text = |p: Phase| describe(&p).map(|d| d.0);
+        let text = |p: Phase| describe(&p, Color32::BLUE).map(|d| d.0);
         assert_eq!(text(Phase::Idle), None);
         assert_eq!(
             text(Phase::Uploading {

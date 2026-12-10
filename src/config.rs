@@ -26,6 +26,7 @@ pub struct Config {
     pub transcribe: TranscribeConfig,
     pub screenshot: ScreenshotConfig,
     pub tts: TtsConfig,
+    pub launcher: LauncherConfig,
     pub hotkeys: HotkeyConfig,
     pub output: OutputConfig,
     pub recording: RecordingConfig,
@@ -165,9 +166,18 @@ pub struct HotkeyConfig {
     pub read_aloud: String,
     /// Opens the Transcribe window (and transcribes an audio file copied to the clipboard).
     pub transcribe: String,
+    /// Opens the quick app & AI launcher.
+    pub launcher: String,
+    /// Records a spoken command to launch/close apps or control the OS directly.
+    pub voice_command: String,
+    /// Opens or focuses the Settings window.
+    pub settings: String,
+    /// Toggles the floating keyboard shortcuts cheat sheet.
+    pub shortcuts: String,
     pub mode: HotkeyMode,
     /// Hotkeys switched off, by name ("dictation", "ask", "translate", "polish",
-    /// "image", "image_full", "screenshot_area", "screenshot_full", "read_aloud", "transcribe").
+    /// "image", "image_full", "screenshot_area", "screenshot_full", "read_aloud",
+    /// "transcribe", "launcher", "voice_command", "settings", "shortcuts").
     /// Their keys stay above, so switching one back on restores it.
     /// An empty key is off too.
     pub off: Vec<String>,
@@ -186,6 +196,10 @@ impl HotkeyConfig {
             Role::ScreenshotFull => "screenshot_full",
             Role::ReadAloud => "read_aloud",
             Role::Transcribe => "transcribe",
+            Role::Launcher => "launcher",
+            Role::VoiceCommand => "voice_command",
+            Role::Settings => "settings",
+            Role::Shortcuts => "shortcuts",
         }
     }
 
@@ -236,6 +250,10 @@ impl HotkeyConfig {
             Role::ScreenshotFull => &self.screenshot_full,
             Role::ReadAloud => &self.read_aloud,
             Role::Transcribe => &self.transcribe,
+            Role::Launcher => &self.launcher,
+            Role::VoiceCommand => &self.voice_command,
+            Role::Settings => &self.settings,
+            Role::Shortcuts => &self.shortcuts,
         }
     }
 
@@ -251,6 +269,10 @@ impl HotkeyConfig {
             Role::ScreenshotFull => &mut self.screenshot_full,
             Role::ReadAloud => &mut self.read_aloud,
             Role::Transcribe => &mut self.transcribe,
+            Role::Launcher => &mut self.launcher,
+            Role::VoiceCommand => &mut self.voice_command,
+            Role::Settings => &mut self.settings,
+            Role::Shortcuts => &mut self.shortcuts,
         }
     }
 }
@@ -372,10 +394,66 @@ impl Default for HistoryConfig {
     }
 }
 
+/// Settings and capability allowlist for the Spotlight-style launcher and OS voice commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherConfig {
+    /// Allow asking the language model inline from the launcher (`?` or fallback row).
+    pub allow_ai: bool,
+    /// Use the language model as a safe allowlisted fallback when local voice command
+    /// matching does not recognize phrasing literally.
+    pub ai_routing: bool,
+    /// Default percentage step for relative volume commands without a number (1..=50).
+    pub volume_step: u8,
+    /// Allow launching installed apps and switching to running windows.
+    pub allow_apps: bool,
+    /// Allow gracefully closing running application windows.
+    pub allow_close_apps: bool,
+    /// Allow setting, raising, lowering, and muting system output volume.
+    pub allow_volume: bool,
+    /// Allow locking the desktop screen.
+    pub allow_lock_screen: bool,
+    /// Allow Sleep, Restart, Shut down, and Log out (always guarded by confirmation).
+    pub allow_power_actions: bool,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            allow_ai: true,
+            ai_routing: true,
+            volume_step: 10,
+            allow_apps: true,
+            allow_close_apps: true,
+            allow_volume: true,
+            allow_lock_screen: true,
+            allow_power_actions: true,
+        }
+    }
+}
+
+pub const LAUNCHER_VOLUME_STEP_RANGE: std::ops::RangeInclusive<u8> = 1..=50;
+
+/// Visual theme applied across every window, the Launcher, and the Status Pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppTheme {
+    /// Follow the desktop's Light/Dark setting live.
+    #[default]
+    System,
+    /// Crisp frosted light surfaces.
+    Light,
+    /// Charcoal translucent dark surfaces.
+    Dark,
+    /// Pitch-black OLED dark surfaces.
+    DeadDark,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub autostart: bool,
+    pub theme: AppTheme,
 }
 
 impl Default for Config {
@@ -390,6 +468,7 @@ impl Default for Config {
             transcribe: TranscribeConfig::default(),
             screenshot: ScreenshotConfig::default(),
             tts: TtsConfig::default(),
+            launcher: LauncherConfig::default(),
             hotkeys: HotkeyConfig::default(),
             output: OutputConfig::default(),
             recording: RecordingConfig::default(),
@@ -451,6 +530,10 @@ impl Default for HotkeyConfig {
             screenshot_full: "Alt+Shift+3".into(),
             read_aloud: "Ctrl+Alt+R".into(),
             transcribe: "Ctrl+Alt+F".into(),
+            launcher: "Ctrl+Space".into(),
+            voice_command: "Ctrl+Shift+Space".into(),
+            settings: "Ctrl+Alt+,".into(),
+            shortcuts: "Ctrl+Alt+/".into(),
             mode: HotkeyMode::Auto,
             off: Vec::new(),
         }
@@ -475,7 +558,10 @@ impl Default for RecordingConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { autostart: true }
+        Self {
+            autostart: true,
+            theme: AppTheme::System,
+        }
     }
 }
 
@@ -500,6 +586,10 @@ impl Config {
             &mut self.hotkeys.screenshot_full,
             &mut self.hotkeys.read_aloud,
             &mut self.hotkeys.transcribe,
+            &mut self.hotkeys.launcher,
+            &mut self.hotkeys.voice_command,
+            &mut self.hotkeys.settings,
+            &mut self.hotkeys.shortcuts,
             &mut self.screenshot.save_dir,
             &mut self.tts.base_url,
             &mut self.tts.model,
@@ -602,6 +692,12 @@ impl Config {
         if !PAUSE_MS_RANGE.contains(&self.tts.pause_ms) {
             add(Field::TtsPauseMs, "Must be between 0 and 2000 ms".into());
         }
+        if !LAUNCHER_VOLUME_STEP_RANGE.contains(&self.launcher.volume_step) {
+            add(
+                Field::LauncherVolumeStep,
+                "Must be between 1% and 50%".into(),
+            );
+        }
         if !(5..=600).contains(&self.recording.max_seconds) {
             add(
                 Field::MaxSeconds,
@@ -676,7 +772,11 @@ impl Config {
                 | Field::HotkeyScreenshotArea
                 | Field::HotkeyScreenshotFull
                 | Field::HotkeyReadAloud
-                | Field::HotkeyTranscribe) => {
+                | Field::HotkeyTranscribe
+                | Field::HotkeyLauncher
+                | Field::HotkeyVoiceCommand
+                | Field::HotkeySettings
+                | Field::HotkeyShortcuts) => {
                     let role = match field {
                         Field::HotkeyPolish => Role::Polish,
                         Field::HotkeyImage => Role::Image,
@@ -684,7 +784,11 @@ impl Config {
                         Field::HotkeyScreenshotArea => Role::ScreenshotArea,
                         Field::HotkeyScreenshotFull => Role::ScreenshotFull,
                         Field::HotkeyReadAloud => Role::ReadAloud,
-                        _ => Role::Transcribe,
+                        Field::HotkeyTranscribe => Role::Transcribe,
+                        Field::HotkeyLauncher => Role::Launcher,
+                        Field::HotkeyVoiceCommand => Role::VoiceCommand,
+                        Field::HotkeySettings => Role::Settings,
+                        _ => Role::Shortcuts,
                     };
                     *self.hotkeys.get_mut(role) = defaults.hotkeys.keys(role).to_string();
                     if problem_for(&self.validate(), field).is_some() {
@@ -695,6 +799,9 @@ impl Config {
                 Field::TtsSpeed => self.tts.speed = defaults.tts.speed,
                 Field::TtsVolume => self.tts.volume = defaults.tts.volume,
                 Field::TtsPauseMs => self.tts.pause_ms = defaults.tts.pause_ms,
+                Field::LauncherVolumeStep => {
+                    self.launcher.volume_step = defaults.launcher.volume_step;
+                }
                 Field::VoicesUrl => self.tts.voices_url = defaults.tts.voices_url.clone(),
             }
             notes.push(format!("{name}: {} (default restored)", problem.message));
@@ -725,10 +832,15 @@ impl Field {
             Field::HotkeyScreenshotFull => "Full screen screenshot hotkey",
             Field::HotkeyReadAloud => "Read aloud hotkey",
             Field::HotkeyTranscribe => "Transcribe hotkey",
+            Field::HotkeyLauncher => "Launcher hotkey",
+            Field::HotkeyVoiceCommand => "Voice command hotkey",
+            Field::HotkeySettings => "Settings hotkey",
+            Field::HotkeyShortcuts => "Shortcuts cheat sheet hotkey",
             Field::TtsUrl => "Voice model URL",
             Field::TtsSpeed => "Reading speed",
             Field::TtsVolume => "Reading volume",
             Field::TtsPauseMs => "Paragraph pause",
+            Field::LauncherVolumeStep => "Default volume step",
             Field::VoicesUrl => "Voice library URL",
         }
     }
@@ -745,6 +857,10 @@ impl Field {
             Role::ScreenshotFull => Field::HotkeyScreenshotFull,
             Role::ReadAloud => Field::HotkeyReadAloud,
             Role::Transcribe => Field::HotkeyTranscribe,
+            Role::Launcher => Field::HotkeyLauncher,
+            Role::VoiceCommand => Field::HotkeyVoiceCommand,
+            Role::Settings => Field::HotkeySettings,
+            Role::Shortcuts => Field::HotkeyShortcuts,
         }
     }
 }
@@ -770,10 +886,15 @@ pub enum Field {
     HotkeyScreenshotFull,
     HotkeyReadAloud,
     HotkeyTranscribe,
+    HotkeyLauncher,
+    HotkeyVoiceCommand,
+    HotkeySettings,
+    HotkeyShortcuts,
     TtsUrl,
     TtsSpeed,
     TtsVolume,
     TtsPauseMs,
+    LauncherVolumeStep,
     VoicesUrl,
 }
 

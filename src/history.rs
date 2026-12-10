@@ -23,7 +23,7 @@ const IMAGES_DIR: &str = "history-images";
 static FILE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Dictation,
     Ask,
@@ -32,6 +32,8 @@ pub enum Kind {
     Image,
     Screenshot,
     Transcribe,
+    Launcher,
+    VoiceCommand,
 }
 
 impl Kind {
@@ -44,7 +46,9 @@ impl Kind {
             Role::Polish => Some(Kind::Polish),
             Role::Image | Role::ImageFull => Some(Kind::Image),
             Role::ScreenshotArea | Role::ScreenshotFull => Some(Kind::Screenshot),
-            Role::ReadAloud | Role::Transcribe => None,
+            Role::Launcher => Some(Kind::Launcher),
+            Role::VoiceCommand => Some(Kind::VoiceCommand),
+            Role::ReadAloud | Role::Transcribe | Role::Settings | Role::Shortcuts => None,
         }
     }
 
@@ -57,6 +61,8 @@ impl Kind {
             Kind::Image => "Image",
             Kind::Screenshot => "Screenshot",
             Kind::Transcribe => "Transcribe",
+            Kind::Launcher => "Launcher",
+            Kind::VoiceCommand => "Voice command",
         }
     }
 }
