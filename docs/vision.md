@@ -1,6 +1,6 @@
 # MyAIBuddy: Vision
 
-Status: Agreed 2026-11-28, updated 2026-12-09. Released for Linux (X11
+Status: Agreed 2026-11-28, updated 2026-12-10. Released for Linux (X11
 AppImages for x86_64 and arm64) and macOS (`.dmg` for arm64 and x86_64), built
 by GitHub Actions. How it is built:
 [architecture](architecture.md).
@@ -138,7 +138,7 @@ app's default, and any OpenAI-compatible server works.
 3. **Done: first release.** `v0.1.0` for Linux.
 4. **Done: transcribe audio files.** `v0.2.0`: the Transcribe window, with
    follow-up actions on the transcript.
-5. **Done: macOS.** Native macOS runtime (Keychain storage, global hotkeys,
+5. **Done: macOS.** `v0.3.0`: native macOS runtime (Keychain storage, global hotkeys,
    focus handoff, Screen Recording / Microphone permission handling, Finder
    file clipboard, `.app` and `.dmg` packaging) and GitHub Actions macOS CI and
    release builds; on-device Apple Speech as an alternative to the Whisper

@@ -6,12 +6,14 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-macOS support and `.dmg` packaging.
+## [0.3.0] - 2026-12-10
 
-- macOS: native app bundle (`MyAIBuddy.app`) and `.dmg` builds for Apple Silicon (`arm64`) and Intel (`x86_64`), with CI checks (`macos-15`) and release builds (`macos-15`, `macos-15-intel`).
-- macOS: global hotkeys (including F1–F20), native macOS keycap labels (`⌃`, `⌥`, `⇧`, `⌘`, arrows, etc.), reliable hotkey capture in Settings, and `⌘W` window closing.
-- macOS: focus handoff back to the previous app for Polish Replace and Image Insert (even while Settings is open), Screen Recording and Microphone permission handling, Finder-copied file paste for Image and Transcribe, and opaque native titlebars.
-- Keychain: cache API key reads per process and skip reading unused keys when sharing the speech server, avoiding repeated unlock prompts on startup.
+Native macOS support and `.dmg` releases for Apple Silicon and Intel.
+
+- macOS packages: native `MyAIBuddy.app` bundle (menu-bar accessory, no Dock icon) packed as `.dmg` images for Apple Silicon (`arm64`) and Intel (`x86_64`), alongside Linux `x86_64` and `aarch64` AppImages, with `SHA256SUMS` and build provenance.
+- macOS hotkeys & UI: global hotkeys (including F1–F20), native macOS keycap labels (`⌃`, `⌥`, `⇧`, `⌘`, arrows, etc.) rendered in SF Pro, fixed hotkey recording in Settings for modifier chords, opaque native window titlebars, and `⌘W` window closing.
+- macOS focus, permissions & files: returns focus directly to the previous app for Polish Replace and Image Insert (even while Settings is open), polls modifier release before copying or pasting, checks Screen Recording and hints on Microphone permission, and supports Finder-copied audio and image files for Transcribe and Image.
+- Keychain: caches API key reads per process and skips reading unused keys when sharing the speech server, avoiding repeated macOS Keychain prompts on startup.
 
 ## [0.2.0] - 2026-12-09
 
@@ -39,6 +41,7 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/andreas-glaser/my-ai-buddy/releases/tag/v0.1.0
