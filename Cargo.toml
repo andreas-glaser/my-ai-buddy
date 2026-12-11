@@ -1,9 +1,9 @@
 [package]
 name = "my-ai-buddy"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
-description = "Native desktop AI assistant: voice typing, Ask, Translate, Polish, images, and read aloud on the AI servers you choose"
+description = "Native desktop AI assistant: app launcher, voice commands, voice typing, Ask, Translate, Polish, images, and read aloud on the AI servers you choose"
 license = "Apache-2.0"
 repository = "https://github.com/andreas-glaser/my-ai-buddy"
 readme = "README.md"

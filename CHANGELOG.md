@@ -6,6 +6,18 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
+Spotlight-style app & AI launcher, direct voice commands, unified floating overlays with Light/Dark/Dead dark themes, and a floating shortcuts cheat sheet.
+
+- App & AI Launcher (`Ctrl+Space`): instant fuzzy search across installed desktop apps (with native SVG/PNG app icons on Linux and `.app` bundles on macOS), running windows (`Enter` to switch, `Tab` to close gracefully), volume and mute controls, guarded session/power actions (Sleep, Restart, Shut down, Log out), MyAIBuddy tools, and inline Ask AI (`? <question>`). Supports single-quoted desktop entry wrappers such as Linux Mint WebApps and Steam.
+- Voice commands (`Ctrl+Shift+Space`): speak commands like *"start Firefox"*, *"close Firefox"*, *"set volume to 50%"*, *"lower volume by 10%"*, or *"mute"*. Deterministic local matching handles common commands instantly with zero LLM latency; natural phrasing falls back to a strictly allowlisted JSON intent router, ambiguous commands open the launcher to clarify, and destructive session/power commands always require explicit confirmation.
+- Launcher & OS settings: new **Settings -> Features -> Launcher & OS** page with per-capability allowlist switches, in-memory app index rescan, AI phrasing fallback toggle, and default volume step.
+- Unified themes and floating overlays: new **Settings -> General -> Appearance** selector defaulting to **Follow system**, with **Light**, **Dark**, and **Dead dark** modes applied live across every window. Ask, Polish, Image, Transcribe, Read aloud, Launcher, and Shortcuts share a borderless floating glass shell with draggable headers.
+- Labeled status pill and touch-friendly hit targets: the status pill now shows a concentric tinted role/state badge on the left (**Dictate**, **Translate**, **Ask**, **Command**, **Polish**, **Screen**, **Screenshot**, **Read aloud**, **Done**, **Error**) symmetrical with its right-side action capsules, with expanded invisible touch hit targets on pill buttons, overlay close buttons, and Settings switches.
+- Settings hotkey & Shortcuts cheat sheet: press `Ctrl+Alt+,` anytime to open or focus Settings, and `Ctrl+Alt+/` to toggle a two-column floating keyboard shortcuts cheat sheet.
+- History & Stats: Launcher actions, voice commands (with local vs AI routing timings), and inline Launcher AI asks now appear in History and Stats, alongside a dedicated **Launcher and commands** section (including top launched apps and local match rate) and a **Fun facts** section.
+
 ## [0.3.0] - 2026-12-10
 
 Native macOS support and `.dmg` releases for Apple Silicon and Intel.
@@ -41,7 +53,8 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/andreas-glaser/my-ai-buddy/releases/tag/v0.1.0
