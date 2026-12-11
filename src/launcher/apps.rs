@@ -3,7 +3,9 @@
 //! Applications are discovered strictly from OS desktop directories and launched
 //! directly via explicit argv arrays (never through a shell).
 
-use std::collections::{HashMap, HashSet};
+#[cfg(target_os = "linux")]
+use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -645,26 +647,41 @@ fn decode_raster_icon(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
 
 /// Tokenizes a freedesktop `Exec=` line into `(program, args)` and strips
 /// desktop field codes (`%u`, `%U`, `%f`, `%F`, `%i`, `%c`, `%k`, etc.).
+///
+/// Supports both double quotes (`"..."`) and single quotes (`'...'`), matching
+/// GLib's `g_shell_parse_argv` used by Linux desktops (for example Mint WebApp
+/// entries and Steam wrappers like `sh -c '...'`).
 pub(crate) fn parse_desktop_exec(exec: &str) -> Option<(String, Vec<String>)> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+
     let mut tokens = Vec::new();
     let mut current = String::new();
-    let mut in_quotes = false;
+    let mut quote = Quote::None;
     let mut chars = exec.chars().peekable();
 
     while let Some(c) = chars.next() {
-        if in_quotes {
-            match c {
-                '"' => in_quotes = false,
+        match quote {
+            Quote::Single => match c {
+                '\'' => quote = Quote::None,
+                _ => current.push(c),
+            },
+            Quote::Double => match c {
+                '"' => quote = Quote::None,
                 '\\' => {
                     if let Some(next) = chars.next() {
                         current.push(next);
                     }
                 }
                 _ => current.push(c),
-            }
-        } else {
-            match c {
-                '"' => in_quotes = true,
+            },
+            Quote::None => match c {
+                '\'' => quote = Quote::Single,
+                '"' => quote = Quote::Double,
                 '\\' => {
                     if let Some(next) = chars.next() {
                         current.push(next);
@@ -676,7 +693,7 @@ pub(crate) fn parse_desktop_exec(exec: &str) -> Option<(String, Vec<String>)> {
                     }
                 }
                 _ => current.push(c),
-            }
+            },
         }
     }
     if !current.is_empty() {
@@ -695,8 +712,9 @@ pub(crate) fn parse_desktop_exec(exec: &str) -> Option<(String, Vec<String>)> {
         }
         if tok.contains('%') {
             let stripped = strip_inline_field_codes(&tok);
+            let stripped = stripped.trim_end();
             if !stripped.is_empty() {
-                cleaned.push(stripped);
+                cleaned.push(stripped.to_string());
             }
         } else {
             cleaned.push(tok);
@@ -711,14 +729,25 @@ pub(crate) fn parse_desktop_exec(exec: &str) -> Option<(String, Vec<String>)> {
 
 fn strip_inline_field_codes(token: &str) -> String {
     let mut out = String::with_capacity(token.len());
-    let mut chars = token.chars();
+    let mut chars = token.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '%' {
             match chars.next() {
                 Some('%') => out.push('%'),
                 Some(
-                    'f' | 'F' | 'u' | 'U' | 'd' | 'D' | 'n' | 'N' | 'i' | 'c' | 'k' | 'v' | 'm',
-                ) => {}
+                    code @ ('f' | 'F' | 'u' | 'U' | 'd' | 'D' | 'n' | 'N' | 'i' | 'c' | 'k' | 'v'
+                    | 'm'),
+                ) => {
+                    // Preserve URL percent-encoding such as `%F0%9F` where the
+                    // code letter is immediately followed by another alphanumeric char.
+                    if chars
+                        .peek()
+                        .is_some_and(|next| next.is_ascii_alphanumeric())
+                    {
+                        out.push('%');
+                        out.push(code);
+                    }
+                }
                 Some(other) => {
                     out.push('%');
                     out.push(other);
@@ -1061,6 +1090,33 @@ mod tests {
         assert_eq!(
             parse_desktop_exec("app --percent=100%%"),
             Some(("app".into(), vec!["--percent=100%".into()]))
+        );
+        // Single-quoted wrapper used by Linux Mint WebApp Manager and Steam.
+        assert_eq!(
+            parse_desktop_exec(
+                "sh -c 'XAPP_FORCE_GTKWINDOW_ICON=\"web-whatsapp\" firefox --class WebApp-WhatsApp --no-remote \"https://web.whatsapp.com/\"'"
+            ),
+            Some((
+                "sh".into(),
+                vec![
+                    "-c".into(),
+                    "XAPP_FORCE_GTKWINDOW_ICON=\"web-whatsapp\" firefox --class WebApp-WhatsApp --no-remote \"https://web.whatsapp.com/\"".into(),
+                ]
+            ))
+        );
+        assert_eq!(
+            parse_desktop_exec("sh -c 'STEAM_FRAME_FORCE_CLOSE=1 steam %U'"),
+            Some((
+                "sh".into(),
+                vec!["-c".into(), "STEAM_FRAME_FORCE_CLOSE=1 steam".into()]
+            ))
+        );
+        assert_eq!(
+            parse_desktop_exec("browser \"https://example.com/?q=%F0%9F%98%80\""),
+            Some((
+                "browser".into(),
+                vec!["https://example.com/?q=%F0%9F%98%80".into()]
+            ))
         );
     }
 

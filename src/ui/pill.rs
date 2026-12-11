@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Ui};
 
-use super::theme::{self, ERROR, OK};
-use super::widgets;
+use super::theme::{self, ERROR, OK, Tint};
 use crate::engine::{NoticeKind, Phase, Reading, Role, Status, notice_is_fresh};
 
-pub const SIZE: [f32; 2] = [380.0, 44.0];
+pub const SIZE: [f32; 2] = [440.0, 44.0];
+const CHIP_HEIGHT: f32 = 28.0;
+const CHIP_RADIUS: u8 = 14;
+const PILL_INSET_X: i8 = 7;
 
 pub enum PillAction {
     Cancel,
@@ -155,27 +157,52 @@ fn reading_shown(status: &Status, hold_notice: bool) -> Option<&Reading> {
     }
 }
 
-/// "Reading aloud", "Paused", with the piece number for long texts, or the
-/// wait for the first piece.
-fn reading_label(reading: &Reading) -> String {
+/// Secondary progress text beside the left Read aloud / Paused badge.
+fn reading_detail(reading: &Reading) -> String {
     if reading.paused {
         if reading.parts > 1 && reading.part >= 1 {
-            format!("Paused \u{b7} {}/{}", reading.part, reading.parts)
+            format!("{}/{}", reading.part, reading.parts)
         } else {
-            "Paused".into()
+            String::new()
         }
     } else if reading.waiting && reading.part <= 1 {
-        "Preparing speech…".into()
+        "Preparing…".into()
     } else if reading.parts > 1 && reading.part >= 1 {
-        format!("Reading \u{b7} {}/{}", reading.part, reading.parts)
+        format!("{}/{}", reading.part, reading.parts)
     } else {
-        "Reading aloud".into()
+        String::new()
     }
 }
 
 pub fn format_elapsed(elapsed: Duration) -> String {
     let secs = elapsed.as_secs();
     format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Short left-side pill badge label and semantic tint for each role.
+fn role_badge(role: Role) -> (&'static str, Tint) {
+    match role {
+        Role::Dictation => ("Dictate", Tint::Blue),
+        Role::Translate => ("Translate", Tint::Purple),
+        Role::Ask => ("Ask", Tint::Green),
+        Role::VoiceCommand => ("Command", Tint::Amber),
+        Role::Polish => ("Polish", Tint::Rose),
+        Role::Image | Role::ImageFull => ("Screen", Tint::Amber),
+        Role::ScreenshotArea | Role::ScreenshotFull => ("Screenshot", Tint::Teal),
+        Role::ReadAloud => ("Read aloud", Tint::Blue),
+        Role::Transcribe => ("Transcribe", Tint::Purple),
+        Role::Launcher | Role::Settings | Role::Shortcuts => ("Launcher", Tint::Blue),
+    }
+}
+
+fn phase_role(phase: &Phase) -> Option<Role> {
+    match *phase {
+        Phase::Recording { role, .. }
+        | Phase::Uploading { role, .. }
+        | Phase::Transcribing { role, .. }
+        | Phase::Working { role, .. } => Some(role),
+        Phase::Idle | Phase::Capturing { .. } => None,
+    }
 }
 
 /// Text and dot colour for a phase, if the phase has any.
@@ -201,13 +228,16 @@ pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool
                 .fill(p.overlay_bg)
                 .stroke(egui::Stroke::new(1.0, p.overlay_border))
                 .corner_radius(CornerRadius::same(22))
-                .inner_margin(Margin::symmetric(15, 0))
+                .inner_margin(Margin::symmetric(PILL_INSET_X, 0))
                 .show(ui, |ui| {
-                    // The 1 px border is part of the window size.
-                    let inner = egui::vec2(SIZE[0] - 32.0, SIZE[1] - 2.0);
+                    // 1 px border + 7 px inner margin on each side = 8 px concentric inset
+                    // so 28 px chips (radius 14) sit concentrically inside the 44 px (radius 22) pill.
+                    let inner =
+                        egui::vec2(SIZE[0] - 2.0 - 2.0 * f32::from(PILL_INSET_X), SIZE[1] - 2.0);
                     ui.set_min_size(inner);
                     ui.set_max_size(inner);
                     ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         if window_handles_phase(status) {
                             action = notice_row(ui, status, &p);
                             return;
@@ -235,6 +265,133 @@ pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool
     PillResponse { action, hovered }
 }
 
+enum BadgeLead {
+    Dot(Color32),
+    Spinner(Color32),
+    Speaker { paused: bool },
+}
+
+/// Exact `28 px` tall concentric pill badge on the left edge (`radius = 14`),
+/// matching the height, radius, font scale, and border weight of the right buttons.
+fn draw_status_badge(
+    ui: &mut Ui,
+    label: &str,
+    accent: Color32,
+    lead: BadgeLead,
+    p: &theme::Palette,
+) {
+    const PAD_LEFT: f32 = 10.0;
+    const PAD_RIGHT: f32 = 11.0;
+    const GAP: f32 = 6.0;
+    let lead_w = match lead {
+        BadgeLead::Dot(_) => 8.0,
+        BadgeLead::Spinner(_) => 11.0,
+        BadgeLead::Speaker { .. } => 14.0,
+    };
+    let font = egui::FontId::proportional(12.5);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, accent);
+    let total_w = PAD_LEFT + lead_w + GAP + galley.size().x + PAD_RIGHT;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(total_w, CHIP_HEIGHT), egui::Sense::hover());
+
+    let fill = accent.gamma_multiply(if p.is_dark { 0.16 } else { 0.11 });
+    let border = accent.gamma_multiply(if p.is_dark { 0.32 } else { 0.24 });
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(CHIP_RADIUS), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(CHIP_RADIUS),
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let lead_center = egui::pos2(rect.left() + PAD_LEFT + lead_w / 2.0, rect.center().y);
+    match lead {
+        BadgeLead::Dot(color) => {
+            painter.circle_filled(lead_center, 4.0, color);
+        }
+        BadgeLead::Spinner(color) => {
+            let spin_rect = egui::Rect::from_center_size(lead_center, egui::vec2(11.0, 11.0));
+            // Isolated child Ui so the spinner never rewinds the parent horizontal cursor.
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(spin_rect));
+            child.add(egui::Spinner::new().size(11.0).color(color));
+        }
+        BadgeLead::Speaker { paused } => {
+            let icon_rect = egui::Rect::from_center_size(lead_center, egui::vec2(14.0, 12.0));
+            draw_speaker(ui, icon_rect, paused, p);
+        }
+    }
+
+    let text_pos = egui::pos2(
+        rect.left() + PAD_LEFT + lead_w + GAP,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text_pos, galley, accent);
+}
+
+/// Visual `28 px` tall concentric capsule (`radius = 14`) centered inside a
+/// full-pill-height (`42 px`, effective `44 px` with outer frame) invisible
+/// touch hit target, following Apple's macOS touchscreen guidance: keep desktop
+/// visuals compact while expanding invisible tap zones to comfortable touch size.
+fn pill_button(ui: &mut Ui, label: &str, min_width: f32, p: &theme::Palette) -> bool {
+    const PAD_X: f32 = 12.0;
+    const MIN_TOUCH_WIDTH: f32 = 38.0;
+    let font = egui::FontId::proportional(12.5);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, p.text);
+    let visual_w = (galley.size().x + 2.0 * PAD_X).max(min_width);
+    let hit_w = visual_w.max(MIN_TOUCH_WIDTH);
+    let hit_h = SIZE[1] - 2.0;
+    let (hit_rect, response) =
+        ui.allocate_exact_size(egui::vec2(hit_w, hit_h), egui::Sense::click());
+    let visual_rect =
+        egui::Rect::from_center_size(hit_rect.center(), egui::vec2(visual_w, CHIP_HEIGHT));
+
+    let enabled = ui.is_enabled();
+    let active = enabled && response.is_pointer_button_down_on();
+    let hovered = enabled && (response.hovered() || response.has_focus());
+    let (fill, stroke, text_color) = if !enabled {
+        (
+            p.pill_fill.gamma_multiply(0.5),
+            egui::Stroke::new(1.0, p.overlay_border.gamma_multiply(0.5)),
+            p.muted.gamma_multiply(0.6),
+        )
+    } else if active {
+        (
+            p.pill_active,
+            egui::Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+            p.text,
+        )
+    } else if hovered {
+        (
+            p.pill_hover,
+            egui::Stroke::new(1.0, p.pill_hover_border),
+            p.text,
+        )
+    } else {
+        (
+            p.pill_fill,
+            egui::Stroke::new(1.0, p.overlay_border),
+            p.text,
+        )
+    };
+
+    let painter = ui.painter();
+    painter.rect_filled(visual_rect, CornerRadius::same(CHIP_RADIUS), fill);
+    painter.rect_stroke(
+        visual_rect,
+        CornerRadius::same(CHIP_RADIUS),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        visual_rect.center() - galley.size() / 2.0,
+        galley,
+        text_color,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
 fn busy_row(
     ui: &mut Ui,
     text: &str,
@@ -243,50 +400,77 @@ fn busy_row(
     waveform: &Waveform,
     p: &theme::Palette,
 ) -> bool {
+    let role = phase_role(phase).unwrap_or(Role::Dictation);
+    let (badge_label, tint) = role_badge(role);
+    let badge_color = theme::tint(tint, p.is_dark);
+
     if matches!(phase, Phase::Recording { .. }) {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 5.5, dot);
-        // Room left after the elapsed time and the Cancel button.
-        let width = (ui.available_width() - 120.0).max(BAR_WIDTH);
+        draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(dot), p);
+        // Room left after the elapsed time (36 px), Cancel button (66 px), and spacing (16 px).
+        let width = (ui.available_width() - 122.0).max(BAR_WIDTH);
         let (area, _) =
             ui.allocate_exact_size(egui::vec2(width, BAR_MAX_HEIGHT), egui::Sense::hover());
         draw_waveform(ui, area, waveform, p.text);
+        ui.add_sized(
+            egui::vec2(36.0, CHIP_HEIGHT),
+            egui::Label::new(RichText::new(text).color(p.muted).size(12.5)),
+        );
     } else {
-        ui.add(egui::Spinner::new().size(12.0).color(dot));
+        draw_status_badge(
+            ui,
+            badge_label,
+            badge_color,
+            BadgeLead::Spinner(badge_color),
+            p,
+        );
+        ui.label(RichText::new(text).color(p.text).size(13.0));
     }
-    ui.label(RichText::new(text).color(p.text).size(14.0));
-    action_button(ui, "Cancel")
+    action_button(ui, "Cancel", p)
 }
 
 fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<PillAction> {
     let mut action = None;
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 14.0), egui::Sense::hover());
-    draw_speaker(ui, rect, reading.paused, p);
-    ui.label(
-        RichText::new(reading_label(reading))
-            .color(p.text)
-            .size(13.5),
+    let badge_color = if reading.paused {
+        p.muted
+    } else {
+        theme::tint(Tint::Blue, p.is_dark)
+    };
+    let badge_label = if reading.paused {
+        "Paused"
+    } else {
+        "Read aloud"
+    };
+    draw_status_badge(
+        ui,
+        badge_label,
+        badge_color,
+        BadgeLead::Speaker {
+            paused: reading.paused,
+        },
+        p,
     );
+    let detail = reading_detail(reading);
+    if !detail.is_empty() {
+        ui.label(RichText::new(detail).color(p.muted).size(12.5));
+    }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        if widgets::overlay_button(ui, "Stop", egui::vec2(46.0, 26.0), true) {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if pill_button(ui, "Stop", 48.0, p) {
             action = Some(PillAction::Cancel);
         }
         let pause_label = if reading.paused { "Play" } else { "Pause" };
-        if widgets::overlay_button(ui, pause_label, egui::vec2(50.0, 26.0), true) {
+        if pill_button(ui, pause_label, 52.0, p) {
             action = Some(PillAction::PauseResume);
         }
         if reading.parts > 1 {
             let next_enabled = reading.part < reading.parts;
             if ui
-                .add_enabled_ui(next_enabled, |ui| {
-                    widgets::overlay_button(ui, "›", egui::vec2(24.0, 26.0), true)
-                })
+                .add_enabled_ui(next_enabled, |ui| pill_button(ui, "›", 28.0, p))
                 .inner
             {
                 action = Some(PillAction::NextPart);
             }
-            if widgets::overlay_button(ui, "‹", egui::vec2(24.0, 26.0), true) {
+            if pill_button(ui, "‹", 28.0, p) {
                 action = Some(PillAction::PrevPart);
             }
         }
@@ -295,10 +479,10 @@ fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<Pil
 }
 
 /// The button on the pill's right edge; true when clicked.
-fn action_button(ui: &mut Ui, label: &str) -> bool {
+fn action_button(ui: &mut Ui, label: &str, p: &theme::Palette) -> bool {
     let mut clicked = false;
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        clicked = widgets::overlay_button(ui, label, egui::vec2(64.0, 26.0), false);
+        clicked = pill_button(ui, label, 64.0, p);
     });
     clicked
 }
@@ -363,24 +547,29 @@ fn draw_waveform(ui: &Ui, area: egui::Rect, waveform: &Waveform, color: Color32)
 fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAction> {
     let notice = status.notice.as_ref()?;
     let mut action = None;
-    let (dot, text_color, saved) = match &notice.kind {
-        NoticeKind::Error => (ERROR, p.error_text, None),
-        NoticeKind::Info => (OK, p.text, None),
-        NoticeKind::Screenshot { saved } => (OK, p.text, saved.as_deref()),
+    let (badge_label, badge_color, text_color, saved) = match &notice.kind {
+        NoticeKind::Error => ("Error", ERROR, p.error_text, None),
+        NoticeKind::Info => ("Done", OK, p.text, None),
+        NoticeKind::Screenshot { saved } => (
+            "Screenshot",
+            theme::tint(Tint::Teal, p.is_dark),
+            p.text,
+            saved.as_deref(),
+        ),
     };
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 5.5, dot);
+    draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(badge_color), p);
     if let Some(path) = saved {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if widgets::overlay_button(ui, "Folder", egui::vec2(52.0, 26.0), true) {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            if pill_button(ui, "Folder", 54.0, p) {
                 action = Some(PillAction::RevealPath(path.to_path_buf()));
             }
-            if widgets::overlay_button(ui, "Open", egui::vec2(52.0, 26.0), true) {
+            if pill_button(ui, "Open", 50.0, p) {
                 action = Some(PillAction::OpenPath(path.to_path_buf()));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(
-                    egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.5))
+                    egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
                         .truncate(),
                 )
                 .on_hover_text(&notice.text);
@@ -388,7 +577,7 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
         });
     } else {
         ui.add(
-            egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.5)).truncate(),
+            egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0)).truncate(),
         )
         .on_hover_text(&notice.text);
     }
@@ -494,29 +683,17 @@ mod tests {
 
     #[test]
     fn reading_labels() {
+        assert_eq!(reading_detail(&reading(0, 0, true, false)), "Preparing…");
+        assert_eq!(reading_detail(&reading(1, 4, true, false)), "Preparing…");
+        assert_eq!(reading_detail(&reading(1, 1, false, false)), "");
+        assert_eq!(reading_detail(&reading(2, 5, false, false)), "2/5");
         assert_eq!(
-            reading_label(&reading(0, 0, true, false)),
-            "Preparing speech…"
-        );
-        assert_eq!(
-            reading_label(&reading(1, 4, true, false)),
-            "Preparing speech…"
-        );
-        assert_eq!(reading_label(&reading(1, 1, false, false)), "Reading aloud");
-        assert_eq!(
-            reading_label(&reading(2, 5, false, false)),
-            "Reading \u{b7} 2/5"
-        );
-        assert_eq!(
-            reading_label(&reading(3, 5, true, false)),
-            "Reading \u{b7} 3/5",
+            reading_detail(&reading(3, 5, true, false)),
+            "3/5",
             "waiting between later pieces keeps the count"
         );
-        assert_eq!(reading_label(&reading(1, 1, false, true)), "Paused");
-        assert_eq!(
-            reading_label(&reading(2, 5, false, true)),
-            "Paused \u{b7} 2/5"
-        );
+        assert_eq!(reading_detail(&reading(1, 1, false, true)), "");
+        assert_eq!(reading_detail(&reading(2, 5, false, true)), "2/5");
     }
 
     #[test]
@@ -618,6 +795,18 @@ mod tests {
                 since: now
             })
             .is_some_and(|t| t.starts_with("0:0"))
+        );
+        assert_eq!(role_badge(Role::Dictation).0, "Dictate");
+        assert_eq!(role_badge(Role::Translate).0, "Translate");
+        assert_eq!(role_badge(Role::Ask).0, "Ask");
+        assert_eq!(role_badge(Role::VoiceCommand).0, "Command");
+        assert_eq!(role_badge(Role::Polish).0, "Polish");
+        assert_eq!(
+            phase_role(&Phase::Recording {
+                role: Role::VoiceCommand,
+                since: now
+            }),
+            Some(Role::VoiceCommand)
         );
     }
 

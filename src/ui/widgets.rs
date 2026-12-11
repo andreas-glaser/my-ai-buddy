@@ -561,10 +561,21 @@ pub fn refresh_button(ui: &mut Ui, enabled: bool) -> bool {
     .clicked()
 }
 
-/// An on/off switch. Returns true when it was toggled.
+/// An on/off switch. Keeps compact `34 x 20 px` desktop visuals inside an
+/// expanded `44 x 28 px` touch hit target. Returns true when it was toggled.
 pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
-    let size = Vec2::new(34.0, 20.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hit_size = Vec2::new(44.0, CONTROL_HEIGHT);
+    let visual_size = Vec2::new(34.0, 20.0);
+    let (hit_rect, response) = ui.allocate_exact_size(hit_size, Sense::click());
+    // Align visual track flush with the right edge of its row slot while
+    // expanding the tap area cleanly into the padding on the left and top/bottom.
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(
+            hit_rect.right() - visual_size.x,
+            hit_rect.center().y - visual_size.y / 2.0,
+        ),
+        visual_size,
+    );
     let toggled = response.clicked();
     if toggled {
         *on = !*on;
@@ -597,15 +608,15 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
         Color32::from_rgb(190, 190, 197)
     };
     let painter = ui.painter();
-    painter.rect_filled(rect, size.y / 2.0, track);
+    painter.rect_filled(rect, visual_size.y / 2.0, track);
     let knob_x = if *on {
-        rect.right() - size.y / 2.0
+        rect.right() - visual_size.y / 2.0
     } else {
-        rect.left() + size.y / 2.0
+        rect.left() + visual_size.y / 2.0
     };
     painter.circle_filled(
         egui::pos2(knob_x, rect.center().y),
-        size.y / 2.0 - 2.5,
+        visual_size.y / 2.0 - 2.5,
         Color32::WHITE,
     );
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, "switch"));
@@ -1040,7 +1051,7 @@ pub fn overlay_button_resp(
         let w = &mut ui.visuals_mut().widgets;
         w.inactive.weak_bg_fill = p.pill_fill;
         w.inactive.bg_fill = p.pill_fill;
-        w.inactive.bg_stroke = Stroke::NONE;
+        w.inactive.bg_stroke = Stroke::new(1.0, p.overlay_border);
         w.hovered.weak_bg_fill = p.pill_hover;
         w.hovered.bg_fill = p.pill_hover;
         w.hovered.bg_stroke = Stroke::new(1.0, p.pill_hover_border);
@@ -1116,7 +1127,7 @@ pub fn overlay_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) -> 
             hdr.label(RichText::new(title).color(p.text).size(14.5).strong());
             hdr.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if overlay_button(ui, "×", Vec2::new(26.0, 26.0), false) {
+                if overlay_close_button(ui, &p) {
                     close_clicked = true;
                 }
                 right(ui);
@@ -1125,6 +1136,41 @@ pub fn overlay_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) -> 
             ui.painter().rect_filled(div, 0.0, p.divider);
         });
     close_clicked
+}
+
+/// Compact `28 x 28 px` visual close button inside a `40 x 44 px` touch hit
+/// target spanning the full overlay header height.
+fn overlay_close_button(ui: &mut Ui, p: &theme::Palette) -> bool {
+    let (hit_rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 44.0), Sense::click());
+    let visual_rect = egui::Rect::from_center_size(
+        egui::pos2(hit_rect.right() - 14.0, hit_rect.center().y),
+        Vec2::splat(28.0),
+    );
+    let active = response.is_pointer_button_down_on();
+    let hovered = response.hovered() || response.has_focus();
+    let (fill, stroke) = if active {
+        (
+            p.pill_active,
+            Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+        )
+    } else if hovered {
+        (p.pill_hover, Stroke::new(1.0, p.pill_hover_border))
+    } else {
+        (p.pill_fill, Stroke::new(1.0, p.overlay_border))
+    };
+    let painter = ui.painter();
+    painter.rect_filled(visual_rect, egui::CornerRadius::same(14), fill);
+    painter.rect_stroke(
+        visual_rect,
+        egui::CornerRadius::same(14),
+        stroke,
+        StrokeKind::Inside,
+    );
+    let galley = painter.layout_no_wrap("×".to_string(), egui::FontId::proportional(14.5), p.text);
+    painter.galley(visual_rect.center() - galley.size() / 2.0, galley, p.text);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 #[cfg(test)]

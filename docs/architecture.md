@@ -522,15 +522,20 @@ Alt-Tab MRU ordering intact.
   (`src/ui/shortcuts.rs`, `Ctrl+Alt+/`, tray, Launcher, or Settings -> Hotkeys)
   showing every configured hotkey across two balanced columns with live keycap
   chips, voice hotkey mode summary, and an Edit hotkeys jump button.
-- **Status pill:** a compact dark pill with a 1 px border near the bottom center of the screen
-  while recording or processing: a red dot, a scrolling waveform (one bar per
-  70 ms holding that span's loudest level, dim dots in silence), and the elapsed
-  time ("0:07") while recording; "Uploading…", "Transcribing…", "Polishing…",
-  "Translating…", "Thinking…", or "Reading the image…" afterwards, and
-  "Saving screenshot…" then Open and Folder buttons for a saved screenshot; a Cancel button; errors in red for a few seconds.
-  While reading aloud with nothing else running: a speaker glyph (muted when
-  paused), "Preparing speech…", "Reading · 2/5", or "Paused · 2/5", Previous/Next
-  part buttons (`‹`/`›`) for multi-part readings, Pause/Play, and Stop.
+- **Status pill:** a themed floating pill (`440x44`, 1 px border) near the bottom center of the screen
+  while recording, processing, reading aloud, or showing a notice. A concentric
+  tinted role/state badge on the left edge (**Dictate**, **Translate**, **Ask**,
+  **Command**, **Polish**, **Screen**, **Screenshot**, **Read aloud** / **Paused**,
+  **Done**, or **Error**) holds the live red recording dot, inline spinner, or
+  speaker glyph, balanced against matching `28 px` right-side capsule buttons
+  whose invisible hit targets span the full `44 px` pill height for touchscreens.
+  While recording, a scrolling waveform (one bar per 70 ms holding that span's
+  loudest level, dim dots in silence) and elapsed time ("0:07") fill the middle;
+  afterwards it shows "Uploading…", "Transcribing…", "Polishing…",
+  "Translating…", "Thinking…", "Understanding…", or "Reading the image…", and
+  Open/Folder buttons for saved screenshots. While reading aloud with nothing
+  else running, it shows progress ("Preparing…" or "2/5"), Previous/Next part
+  buttons (`‹`/`›`), Pause/Play, and Stop.
   It never takes keyboard focus because it is an override-redirect X11 window
   (window type `_NET_WM_WINDOW_TYPE_NOTIFICATION`): the window manager neither
   manages nor focuses such windows, and clicks reach it without moving focus.

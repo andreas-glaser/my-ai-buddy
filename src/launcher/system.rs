@@ -327,6 +327,7 @@ fn linux_read_wpctl_volume() -> Option<(u8, bool)> {
 }
 
 /// Parses `wpctl get-volume` output like `Volume: 0.45` or `Volume: 0.45 [MUTED]`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn parse_wpctl_volume(output: &str) -> Option<(u8, bool)> {
     let muted = output.contains("MUTED");
     let number = output
