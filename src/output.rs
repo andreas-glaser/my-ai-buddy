@@ -185,7 +185,7 @@ pub fn deliver_after_focus_leaves(text: &str, config: &OutputConfig) -> Result<D
     }
     // Wait for any held shortcut keys (e.g. Cmd+Return / Ctrl+Enter) to lift,
     // and give the newly focused app a moment before it takes keys.
-    wait_for_modifiers_release();
+    let _ = wait_for_modifiers_release();
     thread::sleep(Duration::from_millis(120));
     deliver(text, config)
 }
@@ -260,6 +260,50 @@ pub fn selected_text() -> Option<String> {
     first_text([Selection::Primary, Selection::Clipboard].map(read_selection))
 }
 
+/// Captures ONLY the text actively selected right now in the focused app.
+///
+/// Unlike [`grab_selection`], this never falls back to stale clipboard text when
+/// nothing is highlighted, so voice-directed edits can fail fast before opening
+/// the microphone.
+pub fn grab_active_selection() -> Option<String> {
+    remember_frontmost_app();
+    let is_terminal =
+        focused_window_class().is_some_and(|n| keys_for_window(&n) != PasteKeys::CtrlV);
+    if is_terminal {
+        return read_selection(Selection::Primary).filter(|t| !t.trim().is_empty());
+    }
+    let released = wait_for_modifiers_release();
+    if !released {
+        // Modifiers stayed held (e.g. Hold hotkey mode): fall back to X11 PRIMARY
+        // rather than sending Ctrl+C while Alt/Super are still down.
+        return read_selection(Selection::Primary).filter(|t| !t.trim().is_empty());
+    }
+    let before = read_selection(Selection::Clipboard);
+    let (modifiers, key) = copy_keys();
+    if send_chord(&modifiers, key, "copy").is_ok() {
+        for _ in 0..8 {
+            thread::sleep(Duration::from_millis(20));
+            let after = read_selection(Selection::Clipboard);
+            if after != before
+                && let Some(text) = after
+                && !text.trim().is_empty()
+            {
+                if let Some(old) = before {
+                    let _ = write_selection(Selection::Clipboard, &old);
+                }
+                return Some(text);
+            }
+        }
+    }
+    // If the user highlighted the exact same text that was already on the clipboard,
+    // X11 PRIMARY still holds it while an empty selection leaves PRIMARY empty or different.
+    let primary = read_selection(Selection::Primary).filter(|t| !t.trim().is_empty());
+    match (primary, before) {
+        (Some(p), Some(b)) if p == b => Some(p),
+        _ => None,
+    }
+}
+
 /// Captures the currently highlighted text from the focused app.
 ///
 /// In regular apps (browsers, WhatsApp, Telegram, editors), keyboard selections
@@ -275,7 +319,7 @@ pub fn grab_selection() -> Option<String> {
     if is_terminal {
         return selected_text();
     }
-    wait_for_modifiers_release();
+    let _ = wait_for_modifiers_release();
     let before = read_selection(Selection::Clipboard);
     let (modifiers, key) = copy_keys();
     if send_chord(&modifiers, key, "copy").is_ok() {
@@ -547,7 +591,7 @@ fn copy_keys() -> (Vec<Key>, Key) {
 /// Waits briefly for physical hotkey modifiers (Ctrl/Alt/Shift/Super) to lift
 /// before synthesizing `Ctrl+C`, so held modifiers never corrupt the chord.
 #[cfg(target_os = "linux")]
-fn wait_for_modifiers_release() {
+fn wait_for_modifiers_release() -> bool {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::ConnectionExt as _;
 
@@ -555,10 +599,10 @@ fn wait_for_modifiers_release() {
     const MODS: u16 = 0x01 | 0x04 | 0x08 | 0x40;
     let Ok((conn, screen_num)) = x11rb::connect(None) else {
         thread::sleep(Duration::from_millis(80));
-        return;
+        return true;
     };
     let Some(screen) = conn.setup().roots.get(screen_num) else {
-        return;
+        return true;
     };
     let deadline = std::time::Instant::now() + Duration::from_millis(450);
     while std::time::Instant::now() < deadline {
@@ -568,14 +612,15 @@ fn wait_for_modifiers_release() {
             .and_then(|c| c.reply().ok())
             .is_some_and(|r| (u16::from(r.mask) & MODS) != 0);
         if !held {
-            break;
+            return true;
         }
         thread::sleep(Duration::from_millis(15));
     }
+    false
 }
 
 #[cfg(target_os = "macos")]
-fn wait_for_modifiers_release() {
+fn wait_for_modifiers_release() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventSourceFlagsState(state_id: i32) -> u64;
@@ -588,15 +633,17 @@ fn wait_for_modifiers_release() {
     let deadline = std::time::Instant::now() + Duration::from_millis(450);
     while std::time::Instant::now() < deadline {
         if (unsafe { CGEventSourceFlagsState(COMBINED_SESSION_STATE) } & MODS) == 0 {
-            break;
+            return true;
         }
         thread::sleep(Duration::from_millis(15));
     }
+    false
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn wait_for_modifiers_release() {
+fn wait_for_modifiers_release() -> bool {
     thread::sleep(Duration::from_millis(120));
+    true
 }
 
 fn send_paste_keys(keys: PasteKeys) -> Result<(), String> {

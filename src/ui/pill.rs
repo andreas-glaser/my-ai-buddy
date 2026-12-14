@@ -21,6 +21,7 @@ pub enum PillAction {
     NextPart,
     OpenPath(PathBuf),
     RevealPath(PathBuf),
+    OpenInbox(String),
 }
 
 pub struct PillResponse {
@@ -118,6 +119,18 @@ pub fn window_handles_phase(status: &Status) -> bool {
         } => status.image.is_some(),
         Phase::Working {
             role: Role::Polish, ..
+        }
+        | Phase::Uploading {
+            role: Role::VoiceEdit,
+            ..
+        }
+        | Phase::Transcribing {
+            role: Role::VoiceEdit,
+            ..
+        }
+        | Phase::Working {
+            role: Role::VoiceEdit,
+            ..
         } => status.polish.is_some(),
         _ => false,
     }
@@ -187,6 +200,8 @@ fn role_badge(role: Role) -> (&'static str, Tint) {
         Role::Ask => ("Ask", Tint::Green),
         Role::VoiceCommand => ("Command", Tint::Amber),
         Role::Polish => ("Polish", Tint::Rose),
+        Role::VoiceEdit => ("Edit", Tint::Rose),
+        Role::InboxCapture | Role::Inbox => ("Inbox", Tint::Amber),
         Role::Image | Role::ImageFull => ("Screen", Tint::Amber),
         Role::ScreenshotArea | Role::ScreenshotFull => ("Screenshot", Tint::Teal),
         Role::ReadAloud => ("Read aloud", Tint::Blue),
@@ -547,39 +562,54 @@ fn draw_waveform(ui: &Ui, area: egui::Rect, waveform: &Waveform, color: Color32)
 fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAction> {
     let notice = status.notice.as_ref()?;
     let mut action = None;
-    let (badge_label, badge_color, text_color, saved) = match &notice.kind {
-        NoticeKind::Error => ("Error", ERROR, p.error_text, None),
-        NoticeKind::Info => ("Done", OK, p.text, None),
-        NoticeKind::Screenshot { saved } => (
-            "Screenshot",
-            theme::tint(Tint::Teal, p.is_dark),
-            p.text,
-            saved.as_deref(),
-        ),
+    let (badge_label, badge_color, text_color) = match &notice.kind {
+        NoticeKind::Error => ("Error", ERROR, p.error_text),
+        NoticeKind::Info => ("Done", OK, p.text),
+        NoticeKind::Screenshot { .. } => ("Screenshot", theme::tint(Tint::Teal, p.is_dark), p.text),
+        NoticeKind::Inbox { .. } => ("Inbox", theme::tint(Tint::Amber, p.is_dark), p.text),
     };
     draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(badge_color), p);
-    if let Some(path) = saved {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            if pill_button(ui, "Folder", 54.0, p) {
-                action = Some(PillAction::RevealPath(path.to_path_buf()));
-            }
-            if pill_button(ui, "Open", 50.0, p) {
-                action = Some(PillAction::OpenPath(path.to_path_buf()));
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
-                        .truncate(),
-                )
-                .on_hover_text(&notice.text);
+    match &notice.kind {
+        NoticeKind::Screenshot { saved: Some(path) } => {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                if pill_button(ui, "Folder", 54.0, p) {
+                    action = Some(PillAction::RevealPath(path.to_path_buf()));
+                }
+                if pill_button(ui, "Open", 50.0, p) {
+                    action = Some(PillAction::OpenPath(path.to_path_buf()));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
+                            .truncate(),
+                    )
+                    .on_hover_text(&notice.text);
+                });
             });
-        });
-    } else {
-        ui.add(
-            egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0)).truncate(),
-        )
-        .on_hover_text(&notice.text);
+        }
+        NoticeKind::Inbox { note_id } => {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                if pill_button(ui, "Open", 50.0, p) {
+                    action = Some(PillAction::OpenInbox(note_id.clone()));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
+                            .truncate(),
+                    )
+                    .on_hover_text(&notice.text);
+                });
+            });
+        }
+        _ => {
+            ui.add(
+                egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
+                    .truncate(),
+            )
+            .on_hover_text(&notice.text);
+        }
     }
     action
 }

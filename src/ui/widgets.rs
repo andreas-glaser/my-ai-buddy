@@ -561,6 +561,719 @@ pub fn refresh_button(ui: &mut Ui, enabled: bool) -> bool {
     .clicked()
 }
 
+// Reuse(ui, icon, vector): shared crisp vector icons for buttons across all screens
+/// Recognizable everyday action icons painted natively with egui's vector painter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Mic,
+    Copy,
+    Paste,
+    Check,
+    Close,
+    Stop,
+    Speaker,
+    Play,
+    Pause,
+    Folder,
+    Trash,
+    Pin,
+    Edit,
+    Sparkle,
+    Plus,
+    Download,
+    Refresh,
+    Camera,
+}
+
+/// Paints a crisp ~13 px vector icon centered at `center` in `color`.
+pub fn paint_icon(painter: &egui::Painter, center: egui::Pos2, icon: Icon, color: Color32) {
+    let stroke = Stroke::new(1.35, color);
+    let cx = center.x;
+    let cy = center.y;
+    match icon {
+        Icon::Mic => draw_mic_icon(painter, center, color),
+        Icon::Stop => draw_stop_square(painter, center, color),
+        Icon::Copy => {
+            // Two overlapping document sheets (universal copy/clipboard icon).
+            let front =
+                egui::Rect::from_min_size(egui::pos2(cx - 5.0, cy - 2.5), Vec2::new(7.5, 8.5));
+            painter.rect_stroke(
+                front,
+                egui::CornerRadius::same(2),
+                stroke,
+                StrokeKind::Inside,
+            );
+            // Back sheet top + right edge peeking out cleanly.
+            let pts = vec![
+                egui::pos2(cx - 2.0, cy - 3.0),
+                egui::pos2(cx - 2.0, cy - 5.5),
+                egui::pos2(cx + 5.0, cy - 5.5),
+                egui::pos2(cx + 5.0, cy + 2.5),
+                egui::pos2(cx + 3.0, cy + 2.5),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        Icon::Paste => {
+            // Clipboard board with top clip bar.
+            let board =
+                egui::Rect::from_min_size(egui::pos2(cx - 4.8, cy - 4.0), Vec2::new(9.6, 10.2));
+            painter.rect_stroke(
+                board,
+                egui::CornerRadius::same(2),
+                stroke,
+                StrokeKind::Inside,
+            );
+            let clip = egui::Rect::from_center_size(egui::pos2(cx, cy - 4.4), Vec2::new(4.6, 2.4));
+            painter.rect_filled(clip, egui::CornerRadius::same(1), color);
+            // Two small text lines inside clipboard.
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 2.2, cy + 0.5),
+                    egui::pos2(cx + 2.2, cy + 0.5),
+                ],
+                Stroke::new(1.2, color),
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 2.2, cy + 3.0),
+                    egui::pos2(cx + 1.2, cy + 3.0),
+                ],
+                Stroke::new(1.2, color),
+            );
+        }
+        Icon::Check => {
+            let pts = vec![
+                egui::pos2(cx - 4.8, cy + 0.2),
+                egui::pos2(cx - 1.4, cy + 3.8),
+                egui::pos2(cx + 5.0, cy - 3.6),
+            ];
+            painter.add(egui::Shape::line(pts, Stroke::new(1.6, color)));
+        }
+        Icon::Close => {
+            let r = 3.8;
+            let s = Stroke::new(1.5, color);
+            painter.line_segment([egui::pos2(cx - r, cy - r), egui::pos2(cx + r, cy + r)], s);
+            painter.line_segment([egui::pos2(cx + r, cy - r), egui::pos2(cx - r, cy + r)], s);
+        }
+        Icon::Speaker => {
+            let x = cx - 5.5;
+            painter.rect_filled(
+                egui::Rect::from_min_max(egui::pos2(x, cy - 2.2), egui::pos2(x + 2.6, cy + 2.2)),
+                egui::CornerRadius::same(1),
+                color,
+            );
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(x + 2.4, cy - 2.2),
+                    egui::pos2(x + 6.2, cy - 5.0),
+                    egui::pos2(x + 6.2, cy + 5.0),
+                    egui::pos2(x + 2.4, cy + 2.2),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            for (rad, alpha) in [(2.8_f32, 1.0), (5.2, 0.65)] {
+                let arc: Vec<egui::Pos2> = (-3..=3)
+                    .map(|i| {
+                        let a = i as f32 * 0.21 * std::f32::consts::PI;
+                        egui::pos2(x + 6.6 + rad * a.cos(), cy + rad * a.sin())
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(
+                    arc,
+                    Stroke::new(1.25, color.gamma_multiply(alpha)),
+                ));
+            }
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    egui::pos2(cx - 3.2, cy - 4.6),
+                    egui::pos2(cx + 4.8, cy),
+                    egui::pos2(cx - 3.2, cy + 4.6),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Pause => {
+            let left = egui::Rect::from_center_size(egui::pos2(cx - 2.6, cy), Vec2::new(2.6, 8.8));
+            let right = egui::Rect::from_center_size(egui::pos2(cx + 2.6, cy), Vec2::new(2.6, 8.8));
+            painter.rect_filled(left, egui::CornerRadius::same(1), color);
+            painter.rect_filled(right, egui::CornerRadius::same(1), color);
+        }
+        Icon::Folder => {
+            let pts = vec![
+                egui::pos2(cx - 5.5, cy - 4.2),
+                egui::pos2(cx - 1.5, cy - 4.2),
+                egui::pos2(cx - 0.2, cy - 2.4),
+                egui::pos2(cx + 5.5, cy - 2.4),
+                egui::pos2(cx + 5.5, cy + 4.4),
+                egui::pos2(cx - 5.5, cy + 4.4),
+                egui::pos2(cx - 5.5, cy - 4.2),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        Icon::Trash => {
+            // Lid + handle.
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 5.0, cy - 3.4),
+                    egui::pos2(cx + 5.0, cy - 3.4),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 2.0, cy - 5.2),
+                    egui::pos2(cx + 2.0, cy - 5.2),
+                ],
+                stroke,
+            );
+            // Bin body.
+            let body = vec![
+                egui::pos2(cx - 3.8, cy - 3.4),
+                egui::pos2(cx - 3.2, cy + 5.0),
+                egui::pos2(cx + 3.2, cy + 5.0),
+                egui::pos2(cx + 3.8, cy - 3.4),
+            ];
+            painter.add(egui::Shape::line(body, stroke));
+            // Inner ribs.
+            let rib = Stroke::new(1.1, color);
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 1.2, cy - 1.0),
+                    egui::pos2(cx - 1.2, cy + 3.2),
+                ],
+                rib,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(cx + 1.2, cy - 1.0),
+                    egui::pos2(cx + 1.2, cy + 3.2),
+                ],
+                rib,
+            );
+        }
+        Icon::Pin => {
+            // Angled thumbtack.
+            let head = vec![
+                egui::pos2(cx - 1.2, cy - 5.2),
+                egui::pos2(cx + 4.8, cy + 0.8),
+                egui::pos2(cx + 2.4, cy + 2.0),
+                egui::pos2(cx - 2.4, cy - 2.8),
+                egui::pos2(cx - 1.2, cy - 5.2),
+            ];
+            painter.add(egui::Shape::line(head, stroke));
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 0.6, cy + 0.6),
+                    egui::pos2(cx - 4.8, cy + 4.8),
+                ],
+                Stroke::new(1.5, color),
+            );
+        }
+        Icon::Edit => {
+            // Diagonal pencil.
+            let s = Stroke::new(1.35, color);
+            let pts = vec![
+                egui::pos2(cx - 4.6, cy + 4.6),
+                egui::pos2(cx - 4.0, cy + 1.6),
+                egui::pos2(cx + 2.2, cy - 4.6),
+                egui::pos2(cx + 4.6, cy - 2.2),
+                egui::pos2(cx - 1.6, cy + 4.0),
+                egui::pos2(cx - 4.6, cy + 4.6),
+            ];
+            painter.add(egui::Shape::line(pts, s));
+        }
+        Icon::Sparkle => {
+            // Crisp 4-point star.
+            let outer = 5.4;
+            let inner = 1.6;
+            let pts = [
+                egui::pos2(cx, cy - outer),
+                egui::pos2(cx + inner, cy - inner),
+                egui::pos2(cx + outer, cy),
+                egui::pos2(cx + inner, cy + inner),
+                egui::pos2(cx, cy + outer),
+                egui::pos2(cx - inner, cy + inner),
+                egui::pos2(cx - outer, cy),
+                egui::pos2(cx - inner, cy - inner),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                vec![pts[0], pts[1], pts[4], pts[5]],
+                color,
+                Stroke::NONE,
+            ));
+            painter.add(egui::Shape::convex_polygon(
+                vec![pts[2], pts[3], pts[6], pts[7]],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Plus => {
+            let r = 4.4;
+            let s = Stroke::new(1.55, color);
+            painter.line_segment([egui::pos2(cx - r, cy), egui::pos2(cx + r, cy)], s);
+            painter.line_segment([egui::pos2(cx, cy - r), egui::pos2(cx, cy + r)], s);
+        }
+        Icon::Download => {
+            let s = Stroke::new(1.4, color);
+            // Down arrow.
+            painter.line_segment([egui::pos2(cx, cy - 5.0), egui::pos2(cx, cy + 1.8)], s);
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(cx - 3.0, cy - 0.8),
+                    egui::pos2(cx, cy + 2.2),
+                    egui::pos2(cx + 3.0, cy - 0.8),
+                ],
+                s,
+            ));
+            // Tray.
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(cx - 4.8, cy + 2.4),
+                    egui::pos2(cx - 4.8, cy + 4.8),
+                    egui::pos2(cx + 4.8, cy + 4.8),
+                    egui::pos2(cx + 4.8, cy + 2.4),
+                ],
+                s,
+            ));
+        }
+        Icon::Refresh => {
+            let radius = 4.5;
+            let at = |deg: f32| {
+                let rad = deg.to_radians();
+                center + Vec2::new(rad.cos(), -rad.sin()) * radius
+            };
+            let pts: Vec<egui::Pos2> = (0..=14).map(|i| at(55.0 + i as f32 * 18.0)).collect();
+            painter.add(egui::Shape::line(pts, stroke));
+            let end = 310.0_f32;
+            let base = at(end);
+            let rad = end.to_radians();
+            let fwd = Vec2::new(-rad.sin(), -rad.cos());
+            let side = Vec2::new(-fwd.y, fwd.x);
+            painter.add(egui::Shape::convex_polygon(
+                vec![base + fwd * 3.6, base + side * 2.8, base - side * 2.8],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Camera => {
+            let body =
+                egui::Rect::from_min_size(egui::pos2(cx - 5.5, cy - 3.0), Vec2::new(11.0, 7.8));
+            painter.rect_stroke(
+                body,
+                egui::CornerRadius::same(2),
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(cx - 2.2, cy - 4.5),
+                    egui::pos2(cx + 2.2, cy - 4.5),
+                ],
+                stroke,
+            );
+            painter.circle_stroke(egui::pos2(cx, cy + 0.9), 2.1, Stroke::new(1.2, color));
+        }
+    }
+}
+
+/// Visual variant for shared icon+label buttons.
+#[derive(Clone, Copy)]
+enum ButtonStyle {
+    Standard,
+    Primary,
+    Danger,
+    Chip,
+    Overlay { small: bool },
+}
+
+fn styled_icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    style: ButtonStyle,
+    min_width: f32,
+    height: f32,
+) -> egui::Response {
+    let dark = theme::is_dark(ui);
+    let p = theme::palette(ui);
+    let enabled = ui.is_enabled();
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let small_text = matches!(
+        style,
+        ButtonStyle::Chip | ButtonStyle::Overlay { small: true }
+    );
+    let font = if small_text {
+        egui::TextStyle::Small.resolve(ui.style())
+    } else {
+        egui::TextStyle::Button.resolve(ui.style())
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), Color32::PLACEHOLDER);
+    let icon_w = if small_text { 12.0 } else { 13.0 };
+    let gap = if small_text { 5.0 } else { 6.0 };
+    let pad_x = if small_text { 8.0 } else { 10.0 };
+    let content_w = icon_w + gap + galley.size().x;
+    let width = (content_w + pad_x * 2.0).max(min_width);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+    let visuals = ui.style().interact(&response);
+    let radius = match style {
+        ButtonStyle::Overlay { .. } => egui::CornerRadius::same(12),
+        _ => egui::CornerRadius::same(theme::RADIUS),
+    };
+    let (fill, stroke, fg) = match style {
+        ButtonStyle::Primary => {
+            let bg = if !enabled {
+                theme::accent(dark).gamma_multiply(0.45)
+            } else if response.is_pointer_button_down_on() {
+                theme::accent_active(dark)
+            } else if response.hovered() {
+                theme::accent_hover(dark)
+            } else {
+                theme::accent(dark)
+            };
+            let fg = if enabled {
+                Color32::WHITE
+            } else {
+                Color32::WHITE.gamma_multiply(0.75)
+            };
+            (bg, Stroke::NONE, fg)
+        }
+        ButtonStyle::Danger => {
+            if !enabled {
+                (
+                    visuals.weak_bg_fill,
+                    visuals.bg_stroke,
+                    ERROR.gamma_multiply(0.45),
+                )
+            } else if response.is_pointer_button_down_on() {
+                (
+                    ERROR.gamma_multiply(if dark { 0.24 } else { 0.14 }),
+                    Stroke::new(1.0, ERROR),
+                    ERROR,
+                )
+            } else if response.hovered() {
+                (
+                    ERROR.gamma_multiply(if dark { 0.16 } else { 0.08 }),
+                    Stroke::new(1.0, ERROR.gamma_multiply(0.75)),
+                    ERROR,
+                )
+            } else {
+                (visuals.weak_bg_fill, visuals.bg_stroke, ERROR)
+            }
+        }
+        ButtonStyle::Chip => {
+            let fg = if enabled {
+                visuals.fg_stroke.color
+            } else {
+                theme::muted(ui).gamma_multiply(0.55)
+            };
+            let (fill, stroke) =
+                if !enabled || (!response.hovered() && !response.is_pointer_button_down_on()) {
+                    (
+                        theme::card_fill(dark),
+                        Stroke::new(1.0, theme::card_border(dark)),
+                    )
+                } else {
+                    (visuals.weak_bg_fill, visuals.bg_stroke)
+                };
+            (fill, stroke, fg)
+        }
+        ButtonStyle::Overlay { .. } => {
+            if !enabled {
+                (
+                    p.pill_fill.gamma_multiply(0.6),
+                    Stroke::new(1.0, p.overlay_border.gamma_multiply(0.6)),
+                    p.muted.gamma_multiply(0.6),
+                )
+            } else if response.is_pointer_button_down_on() {
+                (
+                    p.pill_active,
+                    Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+                    p.text,
+                )
+            } else if response.hovered() {
+                (p.pill_hover, Stroke::new(1.0, p.pill_hover_border), p.text)
+            } else {
+                (p.pill_fill, Stroke::new(1.0, p.overlay_border), p.text)
+            }
+        }
+        ButtonStyle::Standard => {
+            let fg = if enabled {
+                visuals.fg_stroke.color
+            } else {
+                theme::muted(ui).gamma_multiply(0.55)
+            };
+            (visuals.weak_bg_fill, visuals.bg_stroke, fg)
+        }
+    };
+    let painter = ui.painter();
+    painter.rect(rect, radius, fill, stroke, StrokeKind::Inside);
+    let content_left = rect.center().x - content_w / 2.0;
+    let icon_center = egui::pos2(content_left + icon_w / 2.0, rect.center().y);
+    paint_icon(painter, icon_center, icon, fg);
+    let text_pos = egui::pos2(content_left + icon_w + gap, rect.center().y);
+    painter.text(text_pos, egui::Align2::LEFT_CENTER, label, font, fg);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Standard framed button with a leading vector icon.
+pub fn icon_button_labeled(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
+    styled_icon_button(ui, icon, label, ButtonStyle::Standard, 0.0, CONTROL_HEIGHT)
+}
+
+/// Standard framed button with a leading vector icon and explicit minimum width.
+pub fn icon_button_sized(ui: &mut Ui, icon: Icon, label: &str, min_width: f32) -> egui::Response {
+    styled_icon_button(
+        ui,
+        icon,
+        label,
+        ButtonStyle::Standard,
+        min_width,
+        CONTROL_HEIGHT,
+    )
+}
+
+/// Accent-filled primary button with a leading vector icon.
+pub fn icon_primary_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
+    styled_icon_button(ui, icon, label, ButtonStyle::Primary, 76.0, CONTROL_HEIGHT)
+}
+
+/// Red-accented destructive button with a leading vector icon.
+pub fn icon_danger_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
+    styled_icon_button(ui, icon, label, ButtonStyle::Danger, 0.0, CONTROL_HEIGHT)
+}
+
+/// Compact rounded action chip with a leading vector icon.
+pub fn icon_chip_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
+    styled_icon_button(ui, icon, label, ButtonStyle::Chip, 0.0, 24.0)
+}
+
+/// Translucent glass pill button with a leading vector icon (for overlay headers & footers).
+pub fn icon_overlay_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    height: f32,
+    small: bool,
+) -> egui::Response {
+    styled_icon_button(ui, icon, label, ButtonStyle::Overlay { small }, 0.0, height)
+}
+
+/// Quiet inline action button with a leading vector icon (hover reveals a subtle pill).
+pub fn icon_quiet_button(ui: &mut Ui, icon: Icon, text: &str) -> bool {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let dark = theme::is_dark(ui);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), Color32::PLACEHOLDER);
+    let icon_w = 12.0;
+    let gap = 4.0;
+    let pad_x = 6.0;
+    let size = Vec2::new(
+        pad_x + icon_w + gap + galley.size().x + pad_x,
+        galley.size().y + 4.0,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let active = response.is_pointer_button_down_on();
+    let hovered = response.hovered() || response.has_focus();
+    let (fill, text_color) = if active {
+        let accent = theme::accent(dark);
+        (
+            accent.gamma_multiply(if dark { 0.22 } else { 0.14 }),
+            accent,
+        )
+    } else if hovered {
+        let fg = ui.visuals().text_color();
+        (fg.gamma_multiply(if dark { 0.10 } else { 0.07 }), fg)
+    } else {
+        (Color32::TRANSPARENT, theme::muted(ui))
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(theme::RADIUS), fill);
+    }
+    let icon_center = egui::pos2(rect.left() + pad_x + icon_w / 2.0, rect.center().y);
+    paint_icon(ui.painter(), icon_center, icon, text_color);
+    let text_pos = egui::pos2(rect.left() + pad_x + icon_w + gap, rect.center().y);
+    ui.painter()
+        .text(text_pos, egui::Align2::LEFT_CENTER, text, font, text_color);
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+// Reuse(ui, icon, microphone): paint a crisp vector microphone silhouette
+/// Paints a clean 14 px vector microphone icon centered at `center`.
+pub fn draw_mic_icon(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    // Capsule head.
+    let head =
+        egui::Rect::from_center_size(egui::pos2(center.x, center.y - 2.4), Vec2::new(4.8, 7.6));
+    painter.rect_filled(head, egui::CornerRadius::same(3), color);
+    // U-shaped cradle around the bottom half of the capsule.
+    let arc_center = egui::pos2(center.x, center.y - 0.8);
+    let radius = 4.6;
+    let arc: Vec<egui::Pos2> = (0..=12)
+        .map(|i| {
+            let angle = std::f32::consts::PI * (i as f32 / 12.0);
+            egui::pos2(
+                arc_center.x + radius * angle.cos(),
+                arc_center.y + radius * angle.sin(),
+            )
+        })
+        .collect();
+    painter.add(egui::Shape::line(arc, stroke));
+    // Vertical stem + base bar.
+    let stem_top = arc_center.y + radius;
+    let base_y = center.y + 6.4;
+    painter.line_segment(
+        [egui::pos2(center.x, stem_top), egui::pos2(center.x, base_y)],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(center.x - 2.6, base_y),
+            egui::pos2(center.x + 2.6, base_y),
+        ],
+        stroke,
+    );
+}
+
+fn draw_stop_square(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let rect = egui::Rect::from_center_size(center, Vec2::splat(7.5));
+    painter.rect_filled(rect, egui::CornerRadius::same(2), color);
+}
+
+// Reuse(ui, button, microphone): square microphone toggle button beside input fields
+/// A control-height square button showing a vector microphone (or a red stop square while recording).
+pub fn mic_icon_button(ui: &mut Ui, enabled: bool, recording: bool) -> egui::Response {
+    let dark = theme::is_dark(ui);
+    let clickable = enabled || recording;
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(CONTROL_HEIGHT), sense);
+    let visuals = ui.style().interact(&response);
+    let (fill, stroke, icon_color) = if recording {
+        let base_alpha = if response.hovered() { 0.30 } else { 0.20 };
+        (
+            theme::ERROR.gamma_multiply(if dark { base_alpha } else { base_alpha * 0.75 }),
+            Stroke::new(1.0, theme::ERROR.gamma_multiply(0.85)),
+            theme::ERROR,
+        )
+    } else if enabled {
+        (
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            visuals.fg_stroke.color,
+        )
+    } else {
+        (
+            visuals.weak_bg_fill,
+            visuals.bg_stroke,
+            theme::muted(ui).gamma_multiply(0.6),
+        )
+    };
+    let painter = ui.painter();
+    painter.rect(rect, theme::RADIUS, fill, stroke, StrokeKind::Inside);
+    let icon = if recording { Icon::Stop } else { Icon::Mic };
+    paint_icon(painter, rect.center(), icon, icon_color);
+    if clickable {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+// Reuse(ui, button, microphone): labeled pill/button with a vector microphone icon
+/// A labeled button with a vector microphone icon on the left (or a red stop icon + "Stop" while recording).
+pub fn mic_pill_button(
+    ui: &mut Ui,
+    label: &str,
+    enabled: bool,
+    recording: bool,
+    height: f32,
+) -> egui::Response {
+    let dark = theme::is_dark(ui);
+    let p = theme::palette(ui);
+    let clickable = enabled || recording;
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let text = if recording { "Stop" } else { label };
+    let font = if height <= 26.0 {
+        egui::FontId::proportional(12.0)
+    } else {
+        egui::TextStyle::Button.resolve(ui.style())
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), Color32::PLACEHOLDER);
+    let icon_w = 14.0;
+    let gap = 5.0;
+    let pad_x = 10.0;
+    let width = pad_x + icon_w + gap + galley.size().x + pad_x;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+    let radius = if height <= 26.0 {
+        egui::CornerRadius::same((height / 2.0) as u8)
+    } else {
+        egui::CornerRadius::same(theme::RADIUS)
+    };
+    let (fill, stroke, fg) = if recording {
+        let base_alpha = if response.hovered() { 0.30 } else { 0.20 };
+        (
+            theme::ERROR.gamma_multiply(if dark { base_alpha } else { base_alpha * 0.75 }),
+            Stroke::new(1.0, theme::ERROR.gamma_multiply(0.85)),
+            theme::ERROR,
+        )
+    } else if !enabled {
+        (
+            p.pill_fill.gamma_multiply(0.6),
+            Stroke::new(1.0, p.overlay_border.gamma_multiply(0.6)),
+            p.muted.gamma_multiply(0.6),
+        )
+    } else if response.is_pointer_button_down_on() {
+        (
+            p.pill_active,
+            Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+            p.text,
+        )
+    } else if response.hovered() {
+        (p.pill_hover, Stroke::new(1.0, p.pill_hover_border), p.text)
+    } else {
+        (p.pill_fill, Stroke::new(1.0, p.overlay_border), p.text)
+    };
+    let painter = ui.painter();
+    painter.rect(rect, radius, fill, stroke, StrokeKind::Inside);
+    let icon_center = egui::pos2(rect.left() + pad_x + icon_w / 2.0, rect.center().y);
+    let icon = if recording { Icon::Stop } else { Icon::Mic };
+    paint_icon(painter, icon_center, icon, fg);
+    let text_pos = egui::pos2(rect.left() + pad_x + icon_w + gap, rect.center().y);
+    painter.text(text_pos, egui::Align2::LEFT_CENTER, text, font, fg);
+    if clickable {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 /// An on/off switch. Keeps compact `34 x 20 px` desktop visuals inside an
 /// expanded `44 x 28 px` touch hit target. Returns true when it was toggled.
 pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
@@ -696,11 +1409,6 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
 }
 
 // Reuse(ui, button, primary): accent-filled primary button with hover and press feedback
-/// A primary (accent-filled) button with distinct hover/active shading.
-pub fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
-    primary_button_sized(ui, text, Vec2::new(72.0, CONTROL_HEIGHT))
-}
-
 /// A primary (accent-filled) button with an explicit minimum size.
 pub fn primary_button_sized(ui: &mut Ui, text: &str, min_size: Vec2) -> egui::Response {
     let dark = theme::is_dark(ui);

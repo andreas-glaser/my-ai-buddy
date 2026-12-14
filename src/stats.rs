@@ -29,10 +29,20 @@ pub struct Stats {
     pub dictations: u64,
     pub translations: u64,
     pub questions: u64,
-    /// Selected-text polish requests completed.
+    /// Selected-text polish requests completed (including voice-directed edits).
     pub polishes: u64,
     /// Words produced by selected-text polish requests.
     pub polish_words: u64,
+    /// Subset of polish requests driven by spoken edit instructions.
+    pub voice_edits: u64,
+    /// Notes captured into Voice Inbox (voice + typed).
+    pub inbox_notes: u64,
+    /// Voice Inbox notes captured by speaking.
+    pub inbox_voice_notes: u64,
+    /// Words saved in Voice Inbox notes.
+    pub inbox_words: u64,
+    /// Voice Inbox notes marked Done / archived.
+    pub inbox_archived: u64,
     /// Requests about pictures: reading, describing, translating, questions.
     pub images: u64,
     /// Distinct pictures worked on (counted on the first finished request per picture).
@@ -146,6 +156,17 @@ pub struct LauncherAiAsk<'a> {
     pub llm_model: &'a str,
 }
 
+/// Counts-only details of one Voice Inbox note capture (voice or typed).
+pub struct InboxNoteEvent<'a> {
+    pub voice: bool,
+    pub note_words: u64,
+    pub spoken_words: u64,
+    pub timings: Timings,
+    pub usage: Usage,
+    pub stt_model: Option<&'a str>,
+    pub llm_model: Option<&'a str>,
+}
+
 /// Counts-only details about one finished image request.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImageInfo {
@@ -209,10 +230,12 @@ impl Stats {
             Role::Dictation => self.dictations += 1,
             Role::Translate => self.translations += 1,
             Role::Ask => self.questions += 1,
-            Role::Polish => self.polishes += 1,
+            Role::Polish | Role::VoiceEdit => self.polishes += 1,
             Role::Image | Role::ImageFull => self.images += 1,
-            // Reading aloud and general screenshots use their own counters.
-            Role::ReadAloud
+            // Reading aloud, Voice Inbox, and general screenshots use their own counters.
+            Role::InboxCapture
+            | Role::Inbox
+            | Role::ReadAloud
             | Role::Transcribe
             | Role::ScreenshotArea
             | Role::ScreenshotFull
@@ -248,7 +271,12 @@ impl Stats {
         self.words_spoken += spoken;
         match job.role {
             Role::Ask => self.answer_words += written,
-            Role::Polish => self.polish_words += written,
+            Role::Polish | Role::VoiceEdit => {
+                self.polish_words += written;
+                if job.role == Role::VoiceEdit {
+                    self.voice_edits += 1;
+                }
+            }
             Role::Image | Role::ImageFull => {
                 self.image_words += written;
                 self.image_input_tokens += job.usage.input;
@@ -272,7 +300,9 @@ impl Stats {
                     }
                 }
             }
-            Role::ReadAloud
+            Role::InboxCapture
+            | Role::Inbox
+            | Role::ReadAloud
             | Role::Transcribe
             | Role::ScreenshotArea
             | Role::ScreenshotFull
@@ -436,11 +466,48 @@ impl Stats {
         self.shortcuts_opened += 1;
     }
 
+    pub fn add_inbox_note(&mut self, event: &InboxNoteEvent<'_>, now: u64) {
+        if self.since == 0 {
+            self.since = now;
+        }
+        self.inbox_notes += 1;
+        self.inbox_words += event.note_words;
+        if event.voice {
+            self.inbox_voice_notes += 1;
+            self.voice_jobs += 1;
+            let t = event.timings;
+            self.audio_ms += t.audio_ms;
+            self.longest_recording_ms = self.longest_recording_ms.max(t.audio_ms);
+            self.transcribe_ms += t.transcribe_ms;
+            if t.total_ms > 0 && (self.fastest_ms == 0 || t.total_ms < self.fastest_ms) {
+                self.fastest_ms = t.total_ms.max(1);
+            }
+            self.words_spoken += event.spoken_words;
+            if let Some(model) = event.stt_model {
+                bump(&mut self.stt_models, model);
+            }
+        }
+        if let Some(llm_ms) = event.timings.llm_ms {
+            self.llm_ms += llm_ms;
+            self.llm_jobs += 1;
+        }
+        self.input_tokens += event.usage.input;
+        self.output_tokens += event.usage.output;
+        if let Some(model) = event.llm_model {
+            bump(&mut self.llm_models, model);
+        }
+    }
+
+    pub fn add_inbox_archived(&mut self) {
+        self.inbox_archived += 1;
+    }
+
     pub fn jobs(&self) -> u64 {
         self.dictations
             + self.translations
             + self.questions
             + self.polishes
+            + self.inbox_notes
             + self.images
             + self.readings
             + self.audio_saved
@@ -450,13 +517,14 @@ impl Stats {
             + self.voice_commands
     }
 
-    /// How many distinct features have been used at least once (out of 10).
+    /// How many distinct features have been used at least once (out of 11).
     pub fn active_features(&self) -> u64 {
         [
             self.dictations > 0,
             self.translations > 0,
             self.questions > 0,
             self.polishes > 0,
+            self.inbox_notes > 0,
             self.images > 0,
             self.screenshots > 0,
             self.readings + self.audio_saved > 0,
@@ -622,6 +690,14 @@ impl Store {
 
     pub fn record_shortcuts_opened(&self) -> Result<(), String> {
         self.update(|stats| stats.add_shortcuts_opened())
+    }
+
+    pub fn record_inbox_note(&self, event: &InboxNoteEvent<'_>, now: u64) -> Result<(), String> {
+        self.update(|stats| stats.add_inbox_note(event, now))
+    }
+
+    pub fn record_inbox_archived(&self) -> Result<(), String> {
+        self.update(|stats| stats.add_inbox_archived())
     }
 
     fn update(&self, change: impl FnOnce(&mut Stats)) -> Result<(), String> {

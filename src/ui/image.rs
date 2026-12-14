@@ -174,21 +174,30 @@ pub fn show(
         close |= widgets::overlay_header(ui, &header_title, |ui| {
             let loading = state.loading.running() || state.picking.running();
             if ui
-                .add_enabled(!loading, egui::Button::new("Open…"))
+                .add_enabled_ui(!loading, |ui| {
+                    widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open…")
+                })
+                .inner
                 .clicked()
             {
                 state.error = None;
                 state.picking.spawn(&ctx, pick::image_file);
             }
             if ui
-                .add_enabled(!loading, egui::Button::new("Paste"))
+                .add_enabled_ui(!loading, |ui| {
+                    widgets::icon_button_labeled(ui, widgets::Icon::Paste, "Paste")
+                })
+                .inner
                 .on_hover_text(format!("{}+V", super::CMD_LABEL))
                 .clicked()
             {
                 state.load(&ctx, picture::from_clipboard);
             }
             let capture_full = ui
-                .add_enabled(!busy, egui::Button::new("Full screen"))
+                .add_enabled_ui(!busy, |ui| {
+                    widgets::icon_button_labeled(ui, widgets::Icon::Camera, "Full screen")
+                })
+                .inner
                 .on_hover_text(if hints.capture_full_hotkey.is_empty() {
                     "Capture the full screen".to_string()
                 } else {
@@ -198,7 +207,10 @@ pub fn show(
                 commands.push(Command::Toggle(Role::ImageFull));
             }
             let capture = ui
-                .add_enabled(!busy, egui::Button::new("Capture area"))
+                .add_enabled_ui(!busy, |ui| {
+                    widgets::icon_button_labeled(ui, widgets::Icon::Camera, "Capture area")
+                })
+                .inner
                 .on_hover_text(if hints.capture_hotkey.is_empty() {
                     "Select an area of the screen".to_string()
                 } else {
@@ -235,8 +247,19 @@ pub fn show(
                         .inner_margin(Margin::symmetric(18, 12)),
                 )
                 .show(ui, |ui| {
-                    let (request, close_clicked) = action_bar(ui, state, busy, hints);
+                    let recording_ask = matches!(
+                        status.phase,
+                        crate::engine::Phase::Recording {
+                            role: crate::engine::Role::Ask,
+                            ..
+                        }
+                    );
+                    let (request, speak_clicked, close_clicked) =
+                        action_bar(ui, state, busy, recording_ask, hints);
                     commands.extend(request.map(Command::ImageAsk));
+                    if speak_clicked {
+                        commands.push(Command::Toggle(crate::engine::Role::Ask));
+                    }
                     close |= close_clicked;
                 });
 
@@ -373,8 +396,9 @@ fn action_bar(
     ui: &mut Ui,
     state: &mut ImageState,
     busy: bool,
+    recording_ask: bool,
     hints: &Hints,
-) -> (Option<ImageRequest>, bool) {
+) -> (Option<ImageRequest>, bool, bool) {
     let mut request = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -412,13 +436,15 @@ fn action_bar(
         }
     });
     ui.add_space(8.0);
+    let mut speak_clicked = false;
     ui.horizontal(|ui| {
         let ask_width = 64.0;
+        let mic_width = theme::CONTROL_HEIGHT;
         let field = ui
-            .add_enabled_ui(!busy, |ui| {
+            .add_enabled_ui(!busy && !recording_ask, |ui| {
                 ui.add_sized(
                     [
-                        ui.available_width() - ask_width - 8.0,
+                        (ui.available_width() - ask_width - mic_width - 16.0).max(120.0),
                         theme::CONTROL_HEIGHT,
                     ],
                     egui::TextEdit::singleline(&mut state.question)
@@ -427,8 +453,19 @@ fn action_bar(
                 )
             })
             .inner;
+        let mic_tip = if recording_ask {
+            "Stop recording and ask your spoken question"
+        } else {
+            "Speak a question about this image"
+        };
+        if widgets::mic_icon_button(ui, !busy, recording_ask)
+            .on_hover_text(mic_tip)
+            .clicked()
+        {
+            speak_clicked = true;
+        }
         let submitted = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let ready = !busy && !state.question.trim().is_empty();
+        let ready = !busy && !recording_ask && !state.question.trim().is_empty();
         let clicked = ui
             .add_enabled_ui(ready, |ui| {
                 widgets::primary_button_sized(
@@ -459,12 +496,10 @@ fn action_bar(
             .color(theme::muted(ui)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = ui
-                .add(egui::Button::new("Close").min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)))
-                .clicked();
+            close = widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0).clicked();
         });
     });
-    (request, close)
+    (request, speak_clicked, close)
 }
 
 /// The picture, then every request and its result, then what is in progress.
@@ -622,23 +657,26 @@ fn turn_card(
                 widgets::badge(ui, kind.map_or("Result", ReplyKind::label), color);
                 let asked = turn_subtitle(turn);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button("Insert")
+                    if widgets::icon_button_labeled(ui, widgets::Icon::Check, "Insert")
                         .on_hover_text("Close this window and paste into the app you were using")
                         .clicked()
                     {
                         *command = Some(Command::Insert(turn.reply.text.clone()));
                         *close = true;
                     }
-                    let read = if state.reading { "Stop" } else { "Read aloud" };
-                    if ui.button(read).clicked() {
+                    let (icon, read) = if state.reading {
+                        (widgets::Icon::Stop, "Stop")
+                    } else {
+                        (widgets::Icon::Speaker, "Read aloud")
+                    };
+                    if widgets::icon_button_labeled(ui, icon, read).clicked() {
                         *command = Some(if state.reading {
                             Command::StopReading
                         } else {
                             Command::Read(turn.reply.text.clone())
                         });
                     }
-                    if widgets::primary_button(ui, "Copy").clicked() {
+                    if widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked() {
                         match output::copy_text(&turn.reply.text) {
                             Ok(()) => state.copied = Some((index, Instant::now())),
                             Err(e) => state.error = Some(e),
@@ -767,7 +805,7 @@ fn pending_card(
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Stop").clicked() {
+                    if widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop").clicked() {
                         *command = Some(Command::Cancel);
                     }
                 });

@@ -8,7 +8,7 @@ use eframe::egui::{self, Color32, Margin, RichText, Stroke, TextFormat, Ui, text
 
 use super::theme::{self, ERROR, OK, Tint};
 use super::widgets;
-use crate::engine::{Command, PolishSession, Status};
+use crate::engine::{Command, Phase, PolishSession, Role, Status};
 use crate::output;
 
 pub const SIZE: [f32; 2] = [780.0, 560.0];
@@ -152,6 +152,13 @@ pub fn show(
         state.sync(session);
     }
     let busy = session.is_some_and(|s| s.pending.is_some());
+    let recording_voice = matches!(
+        status.phase,
+        Phase::Recording {
+            role: Role::VoiceEdit,
+            ..
+        }
+    );
     let has_draft = session.is_some() && !state.draft.trim().is_empty();
     let reading = status.reading.is_some();
 
@@ -236,7 +243,15 @@ pub fn show(
             )
             .show(ui, |ui| {
                 if let Some(session) = session {
-                    refinement_bar(ui, state, session, hints, busy, &mut commands);
+                    refinement_bar(
+                        ui,
+                        state,
+                        session,
+                        hints,
+                        busy,
+                        recording_voice,
+                        &mut commands,
+                    );
                     ui.add_space(10.0);
                 }
                 ui.horizontal(|ui| {
@@ -253,7 +268,11 @@ pub fn show(
                         };
                         if ui
                             .add_enabled_ui(!busy && has_draft, |ui| {
-                                widgets::primary_button(ui, primary_label)
+                                widgets::icon_primary_button(
+                                    ui,
+                                    widgets::Icon::Check,
+                                    primary_label,
+                                )
                             })
                             .inner
                             .on_hover_text(primary_tip)
@@ -266,7 +285,10 @@ pub fn show(
                             close = true;
                         }
                         if ui
-                            .add_enabled(!busy && has_draft, egui::Button::new("Copy"))
+                            .add_enabled_ui(!busy && has_draft, |ui| {
+                                widgets::icon_button_labeled(ui, widgets::Icon::Copy, "Copy")
+                            })
+                            .inner
                             .clicked()
                         {
                             match output::copy_text(&state.draft) {
@@ -282,8 +304,12 @@ pub fn show(
                             }
                         }
                         if has_draft {
-                            let read_label = if reading { "Stop" } else { "Read aloud" };
-                            if ui.button(read_label).clicked() {
+                            let (icon, read_label) = if reading {
+                                (widgets::Icon::Stop, "Stop")
+                            } else {
+                                (widgets::Icon::Speaker, "Read aloud")
+                            };
+                            if widgets::icon_button_labeled(ui, icon, read_label).clicked() {
                                 commands.push(if reading {
                                     Command::StopReading
                                 } else {
@@ -294,7 +320,9 @@ pub fn show(
                     } else {
                         let can_start = !state.manual_input.trim().is_empty();
                         if ui
-                            .add_enabled_ui(can_start, |ui| widgets::primary_button(ui, "Polish"))
+                            .add_enabled_ui(can_start, |ui| {
+                                widgets::icon_primary_button(ui, widgets::Icon::Sparkle, "Polish")
+                            })
                             .inner
                             .on_hover_text(format!("Polish this text ({}+Enter)", super::CMD_LABEL))
                             .clicked()
@@ -317,11 +345,7 @@ pub fn show(
                         ui.colored_label(ERROR, err);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("Cancel")
-                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                            )
+                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Cancel", 80.0)
                             .clicked()
                         {
                             close = true;
@@ -342,7 +366,8 @@ pub fn show(
                     ui.horizontal(|ui| {
                         if !busy
                             && let Some(session) = session
-                            && ui.button("Retry").clicked()
+                            && widgets::icon_button_labeled(ui, widgets::Icon::Refresh, "Retry")
+                                .clicked()
                         {
                             if session.revisions.is_empty() {
                                 commands.push(Command::PolishStart {
@@ -433,9 +458,10 @@ fn refinement_bar(
     session: &PolishSession,
     hints: &Hints,
     busy: bool,
+    recording_voice: bool,
     commands: &mut Vec<Command>,
 ) {
-    let can_refine = !busy && !session.revisions.is_empty();
+    let can_refine = !busy && !recording_voice && !session.revisions.is_empty();
     let edited = state.is_edited(session).then(|| state.draft.clone());
 
     ui.horizontal_wrapped(|ui| {
@@ -486,19 +512,30 @@ fn refinement_bar(
     let mut submit = false;
     ui.horizontal(|ui| {
         let btn_w = 72.0;
-        let field_w = (ui.available_width() - btn_w - 8.0).max(120.0);
+        let mic_w = theme::CONTROL_HEIGHT;
+        let field_w = (ui.available_width() - btn_w - mic_w - 16.0).max(120.0);
         let response = ui.add_enabled(
             can_refine,
             egui::TextEdit::singleline(&mut state.instruction)
-                .hint_text("Ask for changes… (e.g. mention I'll be 10 min late)")
+                .hint_text("Ask for changes… or click the mic to speak")
                 .margin(Margin::symmetric(8, 5))
                 .desired_width(field_w),
         );
+        let mic_tip = if recording_voice {
+            "Stop recording and apply your spoken edit"
+        } else {
+            "Speak an editing instruction for this draft"
+        };
+        if widgets::mic_icon_button(ui, can_refine, recording_voice)
+            .on_hover_text(mic_tip)
+            .clicked()
+        {
+            commands.push(Command::PolishVoiceRefine {
+                current_text: edited.clone(),
+            });
+        }
         if busy {
-            if ui
-                .add(egui::Button::new("Stop").min_size(egui::vec2(btn_w, theme::CONTROL_HEIGHT)))
-                .clicked()
-            {
+            if widgets::icon_button_sized(ui, widgets::Icon::Stop, "Stop", btn_w).clicked() {
                 commands.push(Command::Cancel);
             }
         } else {

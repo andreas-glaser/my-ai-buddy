@@ -59,7 +59,7 @@ pub fn show(
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Ok(answer) = &content.answer
-                        && widgets::primary_button(ui, "Copy").clicked()
+                        && widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked()
                     {
                         match output::copy_text(answer) {
                             Ok(()) => {
@@ -70,8 +70,12 @@ pub fn show(
                         }
                     }
                     if let Ok(answer) = &content.answer {
-                        let label = if reading { "Stop" } else { "Read aloud" };
-                        if ui.button(label).clicked() {
+                        let (icon, label) = if reading {
+                            (widgets::Icon::Stop, "Stop")
+                        } else {
+                            (widgets::Icon::Speaker, "Read aloud")
+                        };
+                        if widgets::icon_button_labeled(ui, icon, label).clicked() {
                             shared.send(if reading {
                                 Command::StopReading
                             } else {
@@ -91,11 +95,7 @@ pub fn show(
                         ui.colored_label(ERROR, e);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("Close")
-                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                            )
+                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0)
                             .clicked()
                         {
                             close = true;

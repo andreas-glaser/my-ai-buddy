@@ -25,7 +25,7 @@ use crate::picture::Picture;
 use crate::reader::{self, Progress};
 use crate::secrets::{self, Account};
 use crate::stats;
-use crate::{capture, history, hotkeys, launcher, llm, stt};
+use crate::{capture, history, hotkeys, inbox, launcher, llm, stt};
 
 /// What a hotkey does. New kinds of job slot in here and in `run_job`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,6 +39,12 @@ pub enum Role {
     ImageFull,
     /// Polishes selected written text in a before/after review window.
     Polish,
+    /// Records a spoken editing instruction and applies it to the selected text (or active Polish draft).
+    VoiceEdit,
+    /// Captures a quick voice note directly into the Voice Inbox without stealing focus.
+    InboxCapture,
+    /// Opens or toggles the Voice Inbox triage window. Runs no job.
+    Inbox,
     /// Captures a screen area as a general screenshot (clipboard and/or file).
     ScreenshotArea,
     /// Captures the full desktop as a general screenshot (clipboard and/or file).
@@ -59,13 +65,16 @@ pub enum Role {
 
 impl Role {
     /// Every role with a hotkey, in the order Settings lists them.
-    pub const ALL: [Role; 14] = [
+    pub const ALL: [Role; 17] = [
         Role::Launcher,
         Role::VoiceCommand,
         Role::Dictation,
         Role::Ask,
         Role::Translate,
         Role::Polish,
+        Role::VoiceEdit,
+        Role::InboxCapture,
+        Role::Inbox,
         Role::Image,
         Role::ImageFull,
         Role::ScreenshotArea,
@@ -82,6 +91,9 @@ impl Role {
             Role::Ask => "Ask",
             Role::Translate => "Translate",
             Role::Polish => "Polish selected text",
+            Role::VoiceEdit => "Voice edit selection",
+            Role::InboxCapture => "Capture voice note",
+            Role::Inbox => "Voice Inbox",
             Role::Image => "Read screen area",
             Role::ImageFull => "Read full screen",
             Role::ScreenshotArea => "Screenshot area",
@@ -103,6 +115,9 @@ impl Role {
     pub fn working_label(self) -> &'static str {
         match self {
             Role::Dictation | Role::Polish => "Polishing",
+            Role::VoiceEdit => "Applying edit",
+            Role::InboxCapture => "Saving note",
+            Role::Inbox => "Opening inbox",
             Role::Translate => "Translating",
             Role::Ask => "Thinking",
             Role::Image | Role::ImageFull => "Reading the image",
@@ -185,6 +200,12 @@ pub enum Command {
     ImageClosed,
     /// From the image window: paste the text into the app focus returns to.
     Insert(String),
+    /// Selection capture finished for the Voice edit shortcut (before recording starts).
+    VoiceEditCaptured {
+        id: u64,
+        text: Option<String>,
+        pressed_at: Instant,
+    },
     /// Selection capture finished for the Polish selected text shortcut.
     PolishCaptured(Option<String>),
     /// From the Polish window: start polishing this original text.
@@ -196,6 +217,23 @@ pub enum Command {
     PolishRefine {
         instruction: String,
         current_text: Option<String>,
+    },
+    /// From the Polish window: toggle voice recording to speak a refinement instruction.
+    PolishVoiceRefine {
+        current_text: Option<String>,
+    },
+    /// Updates the pending label on the active Polish session once speech is transcribed.
+    PolishPending(u64, String),
+    /// Records an archived Voice Inbox note in local stats.
+    RecordInboxArchived,
+    /// From the Voice Inbox window: toggle voice recording to speak edits for a specific note.
+    InboxVoiceEdit {
+        note_id: String,
+    },
+    /// Reports a saved Voice Inbox note on the Status Pill.
+    InboxNotice {
+        note_id: String,
+        title: String,
     },
     /// From the Polish window: apply (replace or copy) the chosen polished text
     /// and record the before/after pair in History when enabled.
@@ -309,6 +347,7 @@ pub enum NoticeKind {
     Error,
     Info,
     Screenshot { saved: Option<PathBuf> },
+    Inbox { note_id: String },
 }
 
 #[derive(Debug, Clone)]
@@ -419,6 +458,8 @@ pub struct Status {
     /// True while a general screenshot capture (area or full screen) is running
     /// independently of AI jobs, so the status pill stays out of the frame.
     pub capturing_screenshot: bool,
+    /// Note id currently being voice-edited inside the Voice Inbox window.
+    pub inbox_editing_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +489,10 @@ pub enum UiRequest {
     ShowTranscribe(Option<PathBuf>),
     /// Open the Polish window (for pasting/typing text when opened from Settings/tray).
     ShowPolish,
+    /// Toggle the floating Voice Inbox triage window.
+    ToggleInbox,
+    /// Open the Voice Inbox window, optionally highlighting a specific note id.
+    OpenInbox(Option<String>),
     /// Open the built-in screen region selector overlay (Linux).
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     StartCapture(CaptureTarget),
@@ -504,6 +549,7 @@ impl Shared {
                 hotkey_errors: Vec::new(),
                 reading: None,
                 capturing_screenshot: false,
+                inbox_editing_note: None,
             }),
             level: Arc::new(AtomicU32::new(0)),
             commands: OnceLock::new(),
@@ -594,6 +640,19 @@ pub enum Outcome {
         revision: PolishRevision,
         llm_model: Option<String>,
         llm_ms: u64,
+    },
+    /// Global voice-directed edit ready for diff review in the Polish window.
+    VoiceEditReview {
+        original: String,
+        instruction: String,
+        edited: String,
+        llm_model: Option<String>,
+        llm_ms: u64,
+    },
+    /// A Voice Inbox capture finished and was written to disk.
+    InboxSaved {
+        note_id: String,
+        title: String,
     },
     /// Nothing to show: the user backed out of the screenshot tool (macOS).
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -884,7 +943,9 @@ fn stats_kind_for_action(action: &launcher::Action) -> Option<stats::LauncherAct
         | launcher::Action::Reboot
         | launcher::Action::Shutdown
         | launcher::Action::LogOut => Some(stats::LauncherActionKind::System),
-        launcher::Action::RunTool(_) | launcher::Action::AskAi(_) => None,
+        launcher::Action::RunTool(_)
+        | launcher::Action::AddInboxNote(_)
+        | launcher::Action::AskAi(_) => None,
     }
 }
 
@@ -1048,10 +1109,95 @@ fn run_job(
         | Role::Shortcuts
         | Role::ScreenshotArea
         | Role::ScreenshotFull
-        | Role::Polish => {
+        | Role::Polish
+        | Role::Inbox => {
             return Err("Internal error: this role runs no voice job"
                 .to_string()
                 .into());
+        }
+        Role::VoiceEdit => {
+            return Err("Internal error: voice edit runs through its dedicated job"
+                .to_string()
+                .into());
+        }
+        Role::InboxCapture => {
+            let organized = if job.config.inbox.organize
+                && !server.base_url.trim().is_empty()
+                && !job.config.llm.model.trim().is_empty()
+            {
+                stage(Stage::Working);
+                let started = Instant::now();
+                let completion = llm::complete(
+                    &server,
+                    &llm::inbox_organize_system_prompt(&job.config.inbox.prompt),
+                    &llm::inbox_organize_user_message(&transcript),
+                    Timeouts::LLM,
+                )?;
+                llm_took = Some(started.elapsed());
+                log::info!("inbox organize model finished in {:?}", started.elapsed());
+                usage = completion.usage;
+                Some(llm::parse_organized_note(&completion.text, &transcript))
+            } else {
+                None
+            };
+            if cancelled() {
+                return Err("Cancelled".to_string().into());
+            }
+            let (title, body, tags, raw_transcript, llm_model) = match organized {
+                Some(org) => (
+                    org.title,
+                    org.body,
+                    org.tags,
+                    Some(transcript.clone()),
+                    Some(job.config.llm.model.as_str()),
+                ),
+                None => (String::new(), transcript.clone(), Vec::new(), None, None),
+            };
+            let store = inbox::Store::open(&job.config)?;
+            let note = store.create(inbox::NewNote {
+                title,
+                body,
+                transcript: raw_transcript,
+                tags,
+                source: inbox::NoteSource::Voice,
+                created: history::unix_now(),
+            })?;
+            let note_words = note.body.split_whitespace().count() as u64;
+            let spoken_words = transcript.split_whitespace().count() as u64;
+            let job_timings = timings(transcribe_took, llm_took);
+            let now = history::unix_now();
+            let event = stats::InboxNoteEvent {
+                voice: true,
+                note_words,
+                spoken_words,
+                timings: job_timings,
+                usage,
+                stt_model: Some(job.config.stt.model.as_str()),
+                llm_model,
+            };
+            if stats::Store::open()
+                .and_then(|s| s.record_inbox_note(&event, now))
+                .is_err()
+            {
+                log::warn!("stats write failed");
+            }
+            if job.config.history.enabled {
+                let entry = history::Entry::now(
+                    history::Kind::Inbox,
+                    transcript.clone(),
+                    note.plain_markdown(),
+                )
+                .with_models(&job.config.stt.model, llm_model)
+                .with_timings(job_timings)
+                .with_file(&note.file);
+                let _ = history::Store::open()
+                    .and_then(|s| s.append(&entry, job.config.history.max_entries as usize));
+            }
+            data_changed();
+            return Ok(Outcome::InboxSaved {
+                note_id: note.id,
+                title: note.title,
+            });
         }
         Role::VoiceCommand => {
             let apps = launcher::installed_apps();
@@ -1522,6 +1668,341 @@ fn run_polish_job(job: &PolishJob, link: &JobLink) -> Result<Outcome, JobError> 
     })
 }
 
+struct VoiceEditJob {
+    selected: String,
+    wav: Vec<u8>,
+    audio_ms: u64,
+    stopped_at: Instant,
+    config: Config,
+    keys: Keys,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Global voice-directed edit: transcribes the spoken instruction, transforms
+/// the already-captured selection, and either delivers in place or returns a Polish diff review.
+fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    let selected = job.selected.clone();
+    if selected.trim().is_empty() {
+        return Err("Select some text first, then use Voice edit."
+            .to_string()
+            .into());
+    }
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let started = Instant::now();
+    link.stage(Stage::Uploading);
+    let instruction = stt::transcribe_with_progress(
+        &stt::Server {
+            base_url: &job.config.stt.base_url,
+            model: &job.config.stt.model,
+            language: &job.config.stt.language,
+            api_key: job.keys.stt.as_deref(),
+        },
+        &job.wav,
+        stt::timeouts_for_wav(job.wav.len()),
+        || link.stage(Stage::Transcribing),
+    )?;
+    let transcribe_took = started.elapsed();
+    if instruction.trim().is_empty() {
+        return Err("No edit instruction was detected".to_string().into());
+    }
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    link.stage(Stage::Working);
+    let server = llm_server(&job.config, &job.keys);
+    let system = llm::voice_edit_system_prompt(job.config.polish_style());
+    let user_msg = llm::voice_edit_user_message(&selected, &instruction);
+    let llm_started = Instant::now();
+    let completion = llm::complete(&server, &system, &user_msg, Timeouts::LLM)?;
+    let llm_took = llm_started.elapsed();
+    log::info!("voice edit language model finished in {llm_took:?}");
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let llm_ms = millis(llm_took);
+    let timings = history::Timings {
+        audio_ms: job.audio_ms,
+        transcribe_ms: millis(transcribe_took),
+        llm_ms: Some(llm_ms),
+        total_ms: millis(job.stopped_at.elapsed()),
+    };
+    let stats_entry = stats::Job {
+        role: Role::VoiceEdit,
+        transcript: &instruction,
+        output: &completion.text,
+        timings,
+        usage: completion.usage,
+        stt_model: Some(job.config.stt.model.as_str()),
+        llm_model: Some(job.config.llm.model.as_str()),
+        target_language: None,
+        image: None,
+    };
+    if stats::Store::open()
+        .and_then(|store| store.record(&stats_entry, history::unix_now()))
+        .is_err()
+    {
+        log::warn!("stats write failed");
+    }
+    if job.config.polish.voice_edit_instant {
+        let delivery = output::deliver(&completion.text, &job.config.output)?;
+        if job.config.history.enabled {
+            let mut entry =
+                history::Entry::now(history::Kind::Polish, selected, completion.text.clone());
+            entry = entry
+                .with_models(&job.config.stt.model, Some(job.config.llm.model.as_str()))
+                .with_timings(timings);
+            if history::Store::open()
+                .and_then(|store| store.append(&entry, job.config.history.max_entries as usize))
+                .is_err()
+            {
+                log::warn!("history write failed");
+            }
+        }
+        link.data_changed();
+        return Ok(Outcome::Delivered(delivery));
+    }
+    link.data_changed();
+    Ok(Outcome::VoiceEditReview {
+        original: selected,
+        instruction,
+        edited: completion.text,
+        llm_model: history::known_name(&job.config.llm.model),
+        llm_ms,
+    })
+}
+
+struct PolishVoiceRefineJob {
+    original: String,
+    revisions: Vec<PolishRevision>,
+    current_text: Option<String>,
+    wav: Vec<u8>,
+    audio_ms: u64,
+    stopped_at: Instant,
+    config: Config,
+    keys: Keys,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Spoken follow-up refinement inside an already open Polish session.
+fn run_polish_voice_refine_job(
+    job: &PolishVoiceRefineJob,
+    link: &JobLink,
+) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let started = Instant::now();
+    link.stage(Stage::Uploading);
+    let instruction = stt::transcribe_with_progress(
+        &stt::Server {
+            base_url: &job.config.stt.base_url,
+            model: &job.config.stt.model,
+            language: &job.config.stt.language,
+            api_key: job.keys.stt.as_deref(),
+        },
+        &job.wav,
+        stt::timeouts_for_wav(job.wav.len()),
+        || link.stage(Stage::Transcribing),
+    )?;
+    let transcribe_took = started.elapsed();
+    let instruction = instruction.trim().to_string();
+    if instruction.is_empty() {
+        return Err("No edit instruction was detected".to_string().into());
+    }
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    link.send(Command::PolishPending(link.id, instruction.clone()));
+    link.stage(Stage::Working);
+    let server = llm_server(&job.config, &job.keys);
+    let system = llm::rewrite_system_prompt(&job.config.polish.prompt);
+    let turns = polish_conversation(
+        &job.original,
+        &job.revisions,
+        Some(&instruction),
+        job.current_text.as_deref(),
+    );
+    let llm_started = Instant::now();
+    let completion = llm::complete_turns(&server, &system, &turns, Timeouts::LLM)?;
+    let llm_took = llm_started.elapsed();
+    log::info!("polish voice refine finished in {llm_took:?}");
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let llm_ms = millis(llm_took);
+    let timings = history::Timings {
+        audio_ms: job.audio_ms,
+        transcribe_ms: millis(transcribe_took),
+        llm_ms: Some(llm_ms),
+        total_ms: millis(job.stopped_at.elapsed()),
+    };
+    let stats_entry = stats::Job {
+        role: Role::VoiceEdit,
+        transcript: &instruction,
+        output: &completion.text,
+        timings,
+        usage: completion.usage,
+        stt_model: Some(job.config.stt.model.as_str()),
+        llm_model: Some(job.config.llm.model.as_str()),
+        target_language: None,
+        image: None,
+    };
+    if stats::Store::open()
+        .and_then(|store| store.record(&stats_entry, history::unix_now()))
+        .is_err()
+    {
+        log::warn!("stats write failed");
+    }
+    link.data_changed();
+    Ok(Outcome::Polish {
+        revision: PolishRevision {
+            instruction: Some(instruction),
+            text: completion.text,
+        },
+        llm_model: history::known_name(&job.config.llm.model),
+        llm_ms,
+    })
+}
+
+struct InboxVoiceEditJob {
+    note_id: String,
+    wav: Vec<u8>,
+    audio_ms: u64,
+    stopped_at: Instant,
+    config: Config,
+    keys: Keys,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Applies a spoken editing instruction to an existing Voice Inbox note and writes it back atomically.
+fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let started = Instant::now();
+    link.stage(Stage::Uploading);
+    let instruction = stt::transcribe_with_progress(
+        &stt::Server {
+            base_url: &job.config.stt.base_url,
+            model: &job.config.stt.model,
+            language: &job.config.stt.language,
+            api_key: job.keys.stt.as_deref(),
+        },
+        &job.wav,
+        stt::timeouts_for_wav(job.wav.len()),
+        || link.stage(Stage::Transcribing),
+    )?;
+    let transcribe_took = started.elapsed();
+    let instruction = instruction.trim().to_string();
+    if instruction.is_empty() {
+        return Err("No edit instruction was detected".to_string().into());
+    }
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    let store = inbox::Store::open(&job.config)?;
+    let mut note = store
+        .list()?
+        .into_iter()
+        .find(|n| n.id == job.note_id)
+        .ok_or_else(|| "That Voice Inbox note no longer exists".to_string())?;
+
+    let server = llm_server(&job.config, &job.keys);
+    let mut llm_took = None;
+    let mut usage = llm::Usage::default();
+    let mut llm_model = None;
+    if !server.base_url.trim().is_empty() && !job.config.llm.model.trim().is_empty() {
+        link.stage(Stage::Working);
+        let llm_started = Instant::now();
+        let system = llm::inbox_edit_system_prompt(&job.config.inbox.prompt);
+        let user_msg =
+            llm::inbox_edit_user_message(&note.title, &note.tags, &note.body, &instruction);
+        let completion = llm::complete(&server, &system, &user_msg, Timeouts::LLM)?;
+        llm_took = Some(llm_started.elapsed());
+        usage = completion.usage;
+        llm_model = Some(job.config.llm.model.as_str());
+        if cancelled() {
+            return Err("Cancelled".to_string().into());
+        }
+        let updated = llm::parse_organized_note(&completion.text, &note.body);
+        let now = history::unix_now();
+        note.push_revision(
+            inbox::RevisionKind::VoiceEdit,
+            Some(instruction.clone()),
+            now,
+        );
+        note.title = updated.title;
+        note.body = updated.body;
+        if !updated.tags.is_empty() || completion.text.contains("TAGS:") {
+            note.tags = updated.tags;
+        }
+    } else {
+        // Without a configured LLM, append the spoken update cleanly to the note body.
+        note.push_revision(
+            inbox::RevisionKind::VoiceEdit,
+            Some(instruction.clone()),
+            history::unix_now(),
+        );
+        let is_checklist = note
+            .body
+            .lines()
+            .any(|l| inbox::checkbox_state(l).is_some());
+        let addition = if is_checklist {
+            format!("- [ ] {instruction}")
+        } else {
+            instruction.clone()
+        };
+        if note.body.trim().is_empty() {
+            note.body = addition;
+        } else {
+            note.body = format!("{}\n{addition}", note.body.trim_end());
+        }
+    }
+    store.save(&note)?;
+
+    let timings = history::Timings {
+        audio_ms: job.audio_ms,
+        transcribe_ms: millis(transcribe_took),
+        llm_ms: llm_took.map(millis),
+        total_ms: millis(job.stopped_at.elapsed()),
+    };
+    let stats_entry = stats::Job {
+        role: Role::VoiceEdit,
+        transcript: &instruction,
+        output: &note.body,
+        timings,
+        usage,
+        stt_model: Some(job.config.stt.model.as_str()),
+        llm_model,
+        target_language: None,
+        image: None,
+    };
+    let now = history::unix_now();
+    let _ = stats::Store::open().and_then(|s| s.record(&stats_entry, now));
+    if job.config.history.enabled {
+        let entry = history::Entry::now(
+            history::Kind::Inbox,
+            format!("Voice edit: {instruction}"),
+            note.plain_markdown(),
+        )
+        .with_models(&job.config.stt.model, llm_model)
+        .with_timings(timings)
+        .with_file(&note.file);
+        let _ = history::Store::open()
+            .and_then(|s| s.append(&entry, job.config.history.max_entries as usize));
+    }
+    link.data_changed();
+    Ok(Outcome::InboxSaved {
+        note_id: note.id,
+        title: format!("Updated {}", note.title),
+    })
+}
+
 /// A job thread's way back to the engine.
 struct JobLink {
     id: u64,
@@ -1586,6 +2067,14 @@ struct Engine {
     /// saving; kept separate from `state` so screenshots still work while an AI
     /// job is processing.
     screenshot_active: bool,
+    /// Optional hand-edited Polish draft held while recording a spoken refinement from the Polish window.
+    voice_edit_polish_draft: Option<String>,
+    /// Selected text captured right before starting a global Voice edit recording.
+    voice_edit_selection: Option<String>,
+    /// In-flight pre-recording selection grab for Voice edit (`(id, released_early)`).
+    voice_edit_pending: Option<(u64, bool)>,
+    /// Note id currently targeted by a Voice Inbox spoken edit.
+    inbox_edit_note: Option<String>,
 }
 
 /// Starts the engine thread and returns its command channel.
@@ -1605,6 +2094,10 @@ pub fn spawn(shared: &Arc<Shared>, config: Config) -> Result<Sender<Command>, St
         reading: None,
         next_read: 1,
         screenshot_active: false,
+        voice_edit_polish_draft: None,
+        voice_edit_selection: None,
+        voice_edit_pending: None,
+        inbox_edit_note: None,
     };
     engine.load_keys();
     engine.publish_indicator();
@@ -1677,6 +2170,7 @@ impl Engine {
                 Role::Image
                 | Role::ImageFull
                 | Role::Polish
+                | Role::Inbox
                 | Role::ScreenshotArea
                 | Role::ScreenshotFull
                 | Role::ReadAloud
@@ -1685,6 +2179,9 @@ impl Engine {
                 | Role::Settings
                 | Role::Shortcuts,
             ) => {}
+            Command::Toggle(Role::Inbox) | Command::Press(Role::Inbox) => {
+                self.shared.request_ui(UiRequest::ToggleInbox);
+            }
             Command::Toggle(Role::ReadAloud) | Command::Press(Role::ReadAloud) => {
                 if self.reading.is_some() {
                     self.stop_reading();
@@ -1707,7 +2204,7 @@ impl Engine {
             Command::Press(role) => self.on_press(role),
             Command::Release(role) => self.on_release(role),
             Command::Toggle(role) => match &self.state {
-                State::Idle => self.start_recording(role, Instant::now()),
+                State::Idle => self.begin_voice_role(role, Instant::now()),
                 State::Recording { role: active, .. } if *active == role => self.stop_recording(),
                 _ => {}
             },
@@ -1804,6 +2301,11 @@ impl Engine {
                 self.shared.update(|s| s.image = None);
             }
             Command::Insert(text) => self.insert(text),
+            Command::VoiceEditCaptured {
+                id,
+                text,
+                pressed_at,
+            } => self.on_voice_edit_captured(id, text, pressed_at),
             Command::PolishCaptured(text) => self.on_polish_captured(text),
             Command::PolishStart {
                 text,
@@ -1813,13 +2315,68 @@ impl Engine {
                 instruction,
                 current_text,
             } => self.on_polish_refine(instruction, current_text),
+            Command::PolishVoiceRefine { current_text } => match &self.state {
+                State::Idle => {
+                    if self.shared.status().polish.is_some() {
+                        self.voice_edit_polish_draft = current_text;
+                        self.start_recording(Role::VoiceEdit, Instant::now());
+                    }
+                }
+                State::Recording {
+                    role: Role::VoiceEdit,
+                    ..
+                } => self.stop_recording(),
+                _ => {}
+            },
+            Command::PolishPending(id, request) => {
+                if let Some(session) = self.job_session(id) {
+                    self.update_polish_session(session, |s| s.pending = Some(request));
+                }
+            }
+            Command::RecordInboxArchived => {
+                let shared = Arc::clone(&self.shared);
+                let _ = thread::Builder::new()
+                    .name("stats-inbox-archive".into())
+                    .spawn(move || {
+                        if stats::Store::open()
+                            .and_then(|s| s.record_inbox_archived())
+                            .is_ok()
+                        {
+                            shared.bump_data_rev();
+                        }
+                    });
+            }
+            Command::InboxVoiceEdit { note_id } => match &self.state {
+                State::Idle => {
+                    self.inbox_edit_note = Some(note_id.clone());
+                    self.shared.update(|s| s.inbox_editing_note = Some(note_id));
+                    self.start_recording(Role::InboxCapture, Instant::now());
+                }
+                State::Recording {
+                    role: Role::InboxCapture,
+                    ..
+                } => self.stop_recording(),
+                _ => {}
+            },
+            Command::InboxNotice { note_id, title } => {
+                self.shared.update(|s| {
+                    s.last_error = None;
+                    s.notice = Some(Notice {
+                        text: title,
+                        at: Instant::now(),
+                        kind: NoticeKind::Inbox { note_id },
+                    });
+                });
+            }
             Command::PolishApply { text, replace } => self.on_polish_apply(text, replace),
             Command::PolishOpen { original, polished } => self.on_polish_open(original, polished),
             Command::PolishClosed => {
+                self.voice_edit_polish_draft = None;
                 if matches!(
                     self.state,
                     State::Busy {
-                        role: Role::Polish,
+                        role: Role::Polish | Role::VoiceEdit,
+                        session: Some(_),
                         ..
                     }
                 ) {
@@ -1863,7 +2420,7 @@ impl Engine {
         match &self.state {
             State::Idle => {
                 if hotkeys::on_press(mode, false) == hotkeys::PressAction::Start {
-                    self.start_recording(role, pressed_at);
+                    self.begin_voice_role(role, pressed_at);
                 }
             }
             State::Recording { role: active, .. }
@@ -1877,6 +2434,12 @@ impl Engine {
     }
 
     fn on_release(&mut self, role: Role) {
+        if role == Role::VoiceEdit
+            && let Some((_, released)) = &mut self.voice_edit_pending
+        {
+            *released = true;
+            return;
+        }
         if let State::Recording {
             role: active,
             since,
@@ -1888,6 +2451,58 @@ impl Engine {
         {
             self.stop_recording();
         }
+    }
+
+    fn begin_voice_role(&mut self, role: Role, pressed_at: Instant) {
+        if role == Role::VoiceEdit && self.shared.status().polish.is_none() {
+            if self.voice_edit_pending.is_some() {
+                return;
+            }
+            output::remember_frontmost_app();
+            self.shared.update(|s| s.notice = None);
+            let id = self.next_job;
+            self.next_job += 1;
+            self.voice_edit_pending = Some((id, false));
+            let tx = self.tx.clone();
+            let spawned = thread::Builder::new()
+                .name("voice-edit-select".into())
+                .spawn(move || {
+                    let text = output::grab_active_selection();
+                    let _ = tx.send(Command::VoiceEditCaptured {
+                        id,
+                        text,
+                        pressed_at,
+                    });
+                });
+            if let Err(e) = spawned {
+                self.voice_edit_pending = None;
+                self.fail(format!("Could not read the selected text: {e}"));
+            }
+            return;
+        }
+        self.start_recording(role, pressed_at);
+    }
+
+    fn on_voice_edit_captured(&mut self, id: u64, text: Option<String>, pressed_at: Instant) {
+        let Some((pending_id, released_early)) = self.voice_edit_pending else {
+            return;
+        };
+        if pending_id != id {
+            return;
+        }
+        self.voice_edit_pending = None;
+        if !matches!(self.state, State::Idle) {
+            return;
+        }
+        let Some(selected) = text.filter(|t| !t.trim().is_empty()) else {
+            self.fail("Select some text first, then use Voice edit.".into());
+            return;
+        };
+        if released_early && self.config.hotkeys.mode == HotkeyMode::Hold {
+            return;
+        }
+        self.voice_edit_selection = Some(selected);
+        self.start_recording(Role::VoiceEdit, pressed_at);
     }
 
     fn tick(&mut self) {
@@ -1978,6 +2593,93 @@ impl Engine {
                 Phase::Uploading {
                     role: Role::Image,
                     since,
+                },
+            );
+            return;
+        }
+        // Voice edit: refine the active Polish session if one is open, else edit selected text.
+        if role == Role::VoiceEdit {
+            let current_text = self.voice_edit_polish_draft.take();
+            let config = self.config.clone();
+            if let Some(session) = self.shared.status().polish {
+                self.update_polish_session(session.id, |s| {
+                    s.pending = Some("Listening to your edit…".into());
+                    s.error = None;
+                });
+                self.spawn_job(
+                    Role::VoiceEdit,
+                    Some(session.id),
+                    Phase::Uploading {
+                        role: Role::VoiceEdit,
+                        since,
+                    },
+                    move |keys, cancel, link| {
+                        let job = PolishVoiceRefineJob {
+                            original: session.original,
+                            revisions: session.revisions,
+                            current_text,
+                            wav,
+                            audio_ms,
+                            stopped_at,
+                            config,
+                            keys,
+                            cancel,
+                        };
+                        run_polish_voice_refine_job(&job, link)
+                    },
+                );
+                return;
+            }
+            let Some(selected) = self.voice_edit_selection.take() else {
+                self.set_phase(Phase::Idle);
+                self.fail("Select some text first, then use Voice edit.".into());
+                return;
+            };
+            self.spawn_job(
+                Role::VoiceEdit,
+                None,
+                Phase::Uploading {
+                    role: Role::VoiceEdit,
+                    since,
+                },
+                move |keys, cancel, link| {
+                    let job = VoiceEditJob {
+                        selected,
+                        wav,
+                        audio_ms,
+                        stopped_at,
+                        config,
+                        keys,
+                        cancel,
+                    };
+                    run_voice_edit_job(&job, link)
+                },
+            );
+            return;
+        }
+        // Voice Inbox spoken edit targeting a specific existing note.
+        if role == Role::InboxCapture
+            && let Some(note_id) = self.inbox_edit_note.take()
+        {
+            let config = self.config.clone();
+            self.spawn_job(
+                Role::InboxCapture,
+                None,
+                Phase::Uploading {
+                    role: Role::InboxCapture,
+                    since,
+                },
+                move |keys, cancel, link| {
+                    let job = InboxVoiceEditJob {
+                        note_id,
+                        wav,
+                        audio_ms,
+                        stopped_at,
+                        config,
+                        keys,
+                        cancel,
+                    };
+                    run_inbox_voice_edit_job(&job, link)
                 },
             );
             return;
@@ -2597,6 +3299,60 @@ impl Engine {
         });
     }
 
+    fn on_inbox_quick_add(&mut self, text: String) {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let config = self.config.clone();
+        let tx = self.tx.clone();
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name("inbox-quick-add".into())
+            .spawn(move || {
+                let now = history::unix_now();
+                match inbox::Store::open(&config).and_then(|store| {
+                    store.create(inbox::NewNote {
+                        title: String::new(),
+                        body: trimmed.clone(),
+                        transcript: None,
+                        tags: Vec::new(),
+                        source: inbox::NoteSource::Typed,
+                        created: now,
+                    })
+                }) {
+                    Ok(note) => {
+                        let event = stats::InboxNoteEvent {
+                            voice: false,
+                            note_words: note.body.split_whitespace().count() as u64,
+                            spoken_words: 0,
+                            timings: history::Timings {
+                                audio_ms: 0,
+                                transcribe_ms: 0,
+                                llm_ms: None,
+                                total_ms: 0,
+                            },
+                            usage: llm::Usage::default(),
+                            stt_model: None,
+                            llm_model: None,
+                        };
+                        let _ = stats::Store::open().and_then(|s| s.record_inbox_note(&event, now));
+                        shared.bump_data_rev();
+                        let _ = tx.send(Command::InboxNotice {
+                            note_id: note.id,
+                            title: note.title,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Command::Notice(e));
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            self.fail(format!("Could not save note to Voice Inbox: {e}"));
+        }
+    }
+
     /// Pastes text from the image window into the app the user goes back to.
     fn insert(&mut self, text: String) {
         let config = self.config.output.clone();
@@ -2612,6 +3368,11 @@ impl Engine {
     }
 
     fn cancel(&mut self) {
+        self.voice_edit_polish_draft = None;
+        self.voice_edit_selection = None;
+        self.voice_edit_pending = None;
+        self.inbox_edit_note = None;
+        self.shared.update(|s| s.inbox_editing_note = None);
         if self.screenshot_active {
             self.set_screenshot_active(false);
         }
@@ -2627,7 +3388,7 @@ impl Engine {
                 cancel.store(true, Ordering::Relaxed);
                 log::info!("job cancelled");
                 if let Some(session) = session {
-                    if role == Role::Polish {
+                    if matches!(role, Role::Polish | Role::VoiceEdit) {
                         self.update_polish_session(session, |s| s.pending = None);
                     } else {
                         self.update_session(session, |s| s.pending = None);
@@ -2670,18 +3431,80 @@ impl Engine {
         let (role, session) = (*role, *session);
         self.state = State::Idle;
         self.set_phase(Phase::Idle);
+        if role == Role::InboxCapture {
+            self.inbox_edit_note = None;
+            self.shared.update(|s| s.inbox_editing_note = None);
+        }
         if role == Role::Image {
             self.on_image_done(session, result);
             return;
         }
-        if role == Role::Polish {
+        if role == Role::Polish || (role == Role::VoiceEdit && session.is_some()) {
             self.on_polish_done(session, result);
             return;
         }
         match result {
             Ok(Outcome::Delivered(delivery)) => {
                 log::info!("delivered: {delivery:?}");
-                self.shared.update(|s| s.last_error = None);
+                self.shared.update(|s| {
+                    s.last_error = None;
+                    if role == Role::VoiceEdit {
+                        s.notice = Some(Notice {
+                            text: "Edit applied".into(),
+                            at: Instant::now(),
+                            kind: NoticeKind::Info,
+                        });
+                    }
+                });
+            }
+            Ok(Outcome::VoiceEditReview {
+                original,
+                instruction,
+                edited,
+                llm_model,
+                llm_ms,
+            }) => {
+                let read = self
+                    .config
+                    .tts
+                    .read_polish_results
+                    .then(|| edited.clone())
+                    .filter(|t| !t.trim().is_empty());
+                let id = self.next_session;
+                self.next_session += 1;
+                let session = PolishSession {
+                    id,
+                    original,
+                    revisions: vec![PolishRevision {
+                        instruction: Some(instruction),
+                        text: edited,
+                    }],
+                    pending: None,
+                    error: None,
+                    from_selection: true,
+                    llm_model,
+                    llm_ms,
+                    last_recorded: None,
+                };
+                self.shared.update(|s| {
+                    s.last_error = None;
+                    s.polish = Some(session);
+                    s.polish_seq += 1;
+                    s.notice = None;
+                });
+                if let Some(text) = read {
+                    self.start_reading(Some(text), None);
+                }
+            }
+            Ok(Outcome::InboxSaved { note_id, title }) => {
+                self.shared.update(|s| {
+                    s.last_error = None;
+                    s.notice = Some(Notice {
+                        text: title,
+                        at: Instant::now(),
+                        kind: NoticeKind::Inbox { note_id },
+                    });
+                });
             }
             Ok(Outcome::Answer { question, answer }) => {
                 let read = self.config.tts.read_answers.then(|| answer.clone());
@@ -2904,6 +3727,15 @@ impl Engine {
                 launcher::ToolAction::Polish => {
                     self.shared.request_ui(UiRequest::ShowPolish);
                 }
+                launcher::ToolAction::VoiceEdit => {
+                    self.handle(Command::Toggle(Role::VoiceEdit));
+                }
+                launcher::ToolAction::InboxCapture => {
+                    self.handle(Command::Toggle(Role::InboxCapture));
+                }
+                launcher::ToolAction::Inbox => {
+                    self.shared.request_ui(UiRequest::ToggleInbox);
+                }
                 launcher::ToolAction::ReadScreenArea => {
                     self.handle(Command::Toggle(Role::Image));
                 }
@@ -2937,6 +3769,9 @@ impl Engine {
                     });
                     s.ask_seq += 1;
                 });
+            }
+            launcher::Action::AddInboxNote(text) => {
+                self.on_inbox_quick_add(text);
             }
             os_action => {
                 let tx = self.tx.clone();
@@ -3311,6 +4146,10 @@ mod tests {
             reading: None,
             next_read: 1,
             screenshot_active: false,
+            voice_edit_polish_draft: None,
+            voice_edit_selection: None,
+            voice_edit_pending: None,
+            inbox_edit_note: None,
         };
         (engine, rx)
     }
@@ -4252,5 +5091,85 @@ mod tests {
         // Closing drops the session.
         engine.handle(Command::PolishClosed);
         assert!(engine.shared.status().polish.is_none());
+    }
+
+    #[test]
+    fn inbox_toggle_and_voice_edit_review_outcomes_route_cleanly() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::Toggle(Role::Inbox));
+        let requests = engine.shared.take_ui_requests();
+        assert!(matches!(requests.as_slice(), [UiRequest::ToggleInbox]));
+
+        // Simulate a finished global VoiceEdit review job.
+        engine.state = State::Busy {
+            id: 42,
+            role: Role::VoiceEdit,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.handle(Command::JobDone(
+            42,
+            Ok(Outcome::VoiceEditReview {
+                original: "hello world".into(),
+                instruction: "make it formal".into(),
+                edited: "Good afternoon.".into(),
+                llm_model: Some("test-llm".into()),
+                llm_ms: 210,
+            }),
+        ));
+        let polish = engine
+            .shared
+            .status()
+            .polish
+            .expect("polish session opened");
+        assert!(polish.from_selection);
+        assert_eq!(polish.original, "hello world");
+        assert_eq!(polish.revisions.len(), 1);
+        assert_eq!(
+            polish.revisions[0].instruction.as_deref(),
+            Some("make it formal")
+        );
+        assert_eq!(polish.revisions[0].text, "Good afternoon.");
+
+        // Simulate a finished Voice Inbox capture job.
+        engine.state = State::Busy {
+            id: 43,
+            role: Role::InboxCapture,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        engine.handle(Command::JobDone(
+            43,
+            Ok(Outcome::InboxSaved {
+                note_id: "note-1".into(),
+                title: "Ask Alex about invoice".into(),
+            }),
+        ));
+        let notice = engine.shared.status().notice.expect("inbox notice set");
+        assert_eq!(notice.text, "Ask Alex about invoice");
+        assert_eq!(
+            notice.kind,
+            NoticeKind::Inbox {
+                note_id: "note-1".into()
+            }
+        );
+
+        // Voice edit fails fast BEFORE recording when nothing is selected.
+        engine.voice_edit_pending = Some((77, false));
+        engine.handle(Command::VoiceEditCaptured {
+            id: 77,
+            text: None,
+            pressed_at: Instant::now(),
+        });
+        assert!(engine.shared.status().phase.is_idle());
+        assert_eq!(
+            engine
+                .shared
+                .status()
+                .notice
+                .as_ref()
+                .map(|n| n.text.as_str()),
+            Some("Select some text first, then use Voice edit.")
+        );
     }
 }

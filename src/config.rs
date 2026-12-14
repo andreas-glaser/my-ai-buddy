@@ -14,6 +14,8 @@ pub const APP_NAME: &str = "my-ai-buddy";
 
 pub const DEFAULT_POLISH_PROMPT: &str = "Preserve my natural tone, voice, and writing style. Keep the output friendly, professional, human, and polished. Correct grammar, remove unnecessary filler, and improve clarity and flow without changing my intent or over-polishing. Avoid AI telltales such as em dashes, en dashes, curly brackets, overly formal phrasing, and unnecessary punctuation. Make it sound like something I would naturally say or write.";
 
+pub const DEFAULT_INBOX_PROMPT: &str = "Keep my natural voice and keep every concrete detail, name, date, and number. Turn action items into concise Markdown checkboxes (- [ ] ...) and keep free-form ideas as clean prose or short bullets.";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -26,6 +28,7 @@ pub struct Config {
     pub transcribe: TranscribeConfig,
     pub screenshot: ScreenshotConfig,
     pub tts: TtsConfig,
+    pub inbox: InboxConfig,
     pub launcher: LauncherConfig,
     pub hotkeys: HotkeyConfig,
     pub output: OutputConfig,
@@ -73,6 +76,8 @@ pub struct LlmConfig {
 pub struct PolishConfig {
     pub enabled: bool,
     pub prompt: String,
+    /// When true, Voice edit replaces selected text in place instead of opening the Polish review window.
+    pub voice_edit_instant: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,6 +159,12 @@ pub struct HotkeyConfig {
     pub translate: String,
     /// Polishes the currently selected text in a before/after review window.
     pub polish: String,
+    /// Records a spoken edit instruction and applies it to the selected text.
+    pub voice_edit: String,
+    /// Captures a quick voice note directly into the Voice Inbox without stealing focus.
+    pub inbox_capture: String,
+    /// Opens or toggles the Voice Inbox triage window.
+    pub inbox: String,
     /// Captures a screen area and reads it with the vision model.
     pub image: String,
     /// Captures the whole screen and reads it with the vision model.
@@ -190,6 +201,9 @@ impl HotkeyConfig {
             Role::Ask => "ask",
             Role::Translate => "translate",
             Role::Polish => "polish",
+            Role::VoiceEdit => "voice_edit",
+            Role::InboxCapture => "inbox_capture",
+            Role::Inbox => "inbox",
             Role::Image => "image",
             Role::ImageFull => "image_full",
             Role::ScreenshotArea => "screenshot_area",
@@ -244,6 +258,9 @@ impl HotkeyConfig {
             Role::Ask => &self.ask,
             Role::Translate => &self.translate,
             Role::Polish => &self.polish,
+            Role::VoiceEdit => &self.voice_edit,
+            Role::InboxCapture => &self.inbox_capture,
+            Role::Inbox => &self.inbox,
             Role::Image => &self.image,
             Role::ImageFull => &self.image_full,
             Role::ScreenshotArea => &self.screenshot_area,
@@ -263,6 +280,9 @@ impl HotkeyConfig {
             Role::Ask => &mut self.ask,
             Role::Translate => &mut self.translate,
             Role::Polish => &mut self.polish,
+            Role::VoiceEdit => &mut self.voice_edit,
+            Role::InboxCapture => &mut self.inbox_capture,
+            Role::Inbox => &mut self.inbox,
             Role::Image => &mut self.image,
             Role::ImageFull => &mut self.image_full,
             Role::ScreenshotArea => &mut self.screenshot_area,
@@ -394,6 +414,28 @@ impl Default for HistoryConfig {
     }
 }
 
+/// Local-first Voice Inbox: plain Markdown notes in a user-owned folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InboxConfig {
+    /// Folder for `.md` inbox notes; empty uses `~/Documents/MyAIBuddy`.
+    pub dir: String,
+    /// Use the configured language model to tidy voice captures into a title, clean note/tasks, and tags.
+    pub organize: bool,
+    /// Style guidance for organizing voice inbox notes.
+    pub prompt: String,
+}
+
+impl Default for InboxConfig {
+    fn default() -> Self {
+        Self {
+            dir: String::new(),
+            organize: true,
+            prompt: DEFAULT_INBOX_PROMPT.into(),
+        }
+    }
+}
+
 /// Settings and capability allowlist for the Spotlight-style launcher and OS voice commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -468,6 +510,7 @@ impl Default for Config {
             transcribe: TranscribeConfig::default(),
             screenshot: ScreenshotConfig::default(),
             tts: TtsConfig::default(),
+            inbox: InboxConfig::default(),
             launcher: LauncherConfig::default(),
             hotkeys: HotkeyConfig::default(),
             output: OutputConfig::default(),
@@ -505,6 +548,7 @@ impl Default for PolishConfig {
         Self {
             enabled: true,
             prompt: DEFAULT_POLISH_PROMPT.into(),
+            voice_edit_instant: false,
         }
     }
 }
@@ -524,6 +568,9 @@ impl Default for HotkeyConfig {
             ask: "Ctrl+.".into(),
             translate: "Ctrl+Shift+/".into(),
             polish: "Ctrl+Alt+P".into(),
+            voice_edit: "Ctrl+Alt+E".into(),
+            inbox_capture: "Ctrl+Alt+N".into(),
+            inbox: "Ctrl+Alt+I".into(),
             image: "Ctrl+Alt+4".into(),
             image_full: "Ctrl+Alt+3".into(),
             screenshot_area: "Alt+Shift+4".into(),
@@ -580,6 +627,9 @@ impl Config {
             &mut self.hotkeys.ask,
             &mut self.hotkeys.translate,
             &mut self.hotkeys.polish,
+            &mut self.hotkeys.voice_edit,
+            &mut self.hotkeys.inbox_capture,
+            &mut self.hotkeys.inbox,
             &mut self.hotkeys.image,
             &mut self.hotkeys.image_full,
             &mut self.hotkeys.screenshot_area,
@@ -591,6 +641,7 @@ impl Config {
             &mut self.hotkeys.settings,
             &mut self.hotkeys.shortcuts,
             &mut self.screenshot.save_dir,
+            &mut self.inbox.dir,
             &mut self.tts.base_url,
             &mut self.tts.model,
             &mut self.tts.voice,
@@ -767,6 +818,9 @@ impl Config {
                 // The default may be what another hotkey already uses (a file
                 // from before the hotkey existed): then that hotkey stays off.
                 field @ (Field::HotkeyPolish
+                | Field::HotkeyVoiceEdit
+                | Field::HotkeyInboxCapture
+                | Field::HotkeyInbox
                 | Field::HotkeyImage
                 | Field::HotkeyImageFull
                 | Field::HotkeyScreenshotArea
@@ -779,6 +833,9 @@ impl Config {
                 | Field::HotkeyShortcuts) => {
                     let role = match field {
                         Field::HotkeyPolish => Role::Polish,
+                        Field::HotkeyVoiceEdit => Role::VoiceEdit,
+                        Field::HotkeyInboxCapture => Role::InboxCapture,
+                        Field::HotkeyInbox => Role::Inbox,
                         Field::HotkeyImage => Role::Image,
                         Field::HotkeyImageFull => Role::ImageFull,
                         Field::HotkeyScreenshotArea => Role::ScreenshotArea,
@@ -826,6 +883,9 @@ impl Field {
             Field::HotkeyAsk => "Ask hotkey",
             Field::HotkeyTranslate => "Translate hotkey",
             Field::HotkeyPolish => "Polish selected text hotkey",
+            Field::HotkeyVoiceEdit => "Voice edit selection hotkey",
+            Field::HotkeyInboxCapture => "Capture voice note hotkey",
+            Field::HotkeyInbox => "Voice Inbox hotkey",
             Field::HotkeyImage => "Read image hotkey",
             Field::HotkeyImageFull => "Read full screen hotkey",
             Field::HotkeyScreenshotArea => "Screenshot area hotkey",
@@ -851,6 +911,9 @@ impl Field {
             Role::Ask => Field::HotkeyAsk,
             Role::Translate => Field::HotkeyTranslate,
             Role::Polish => Field::HotkeyPolish,
+            Role::VoiceEdit => Field::HotkeyVoiceEdit,
+            Role::InboxCapture => Field::HotkeyInboxCapture,
+            Role::Inbox => Field::HotkeyInbox,
             Role::Image => Field::HotkeyImage,
             Role::ImageFull => Field::HotkeyImageFull,
             Role::ScreenshotArea => Field::HotkeyScreenshotArea,
@@ -880,6 +943,9 @@ pub enum Field {
     HotkeyAsk,
     HotkeyTranslate,
     HotkeyPolish,
+    HotkeyVoiceEdit,
+    HotkeyInboxCapture,
+    HotkeyInbox,
     HotkeyImage,
     HotkeyImageFull,
     HotkeyScreenshotArea,
@@ -949,16 +1015,50 @@ pub fn default_screenshot_dir() -> Option<PathBuf> {
     Some(pictures.join("Screenshots"))
 }
 
+/// Default destination folder for Voice Inbox Markdown notes (`~/Documents/MyAIBuddy`).
+pub fn default_inbox_dir() -> Option<PathBuf> {
+    let user = UserDirs::new()?;
+    let docs = user
+        .document_dir()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| user.home_dir().join("Documents"));
+    Some(docs.join("MyAIBuddy"))
+}
+
 impl Config {
     /// Where screenshots are saved: the configured folder, else `~/Pictures/Screenshots`.
     pub fn screenshot_save_dir(&self) -> Option<PathBuf> {
         let custom = self.screenshot.save_dir.trim();
         if !custom.is_empty() {
-            Some(PathBuf::from(custom))
+            Some(expand_tilde(custom))
         } else {
             default_screenshot_dir()
         }
     }
+
+    /// Where Voice Inbox Markdown notes live: the configured folder, else `~/Documents/MyAIBuddy`.
+    pub fn inbox_dir(&self) -> Option<PathBuf> {
+        let custom = self.inbox.dir.trim();
+        if !custom.is_empty() {
+            Some(expand_tilde(custom))
+        } else {
+            default_inbox_dir()
+        }
+    }
+}
+
+fn expand_tilde(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("~/")
+        && let Some(user) = UserDirs::new()
+    {
+        return user.home_dir().join(rest);
+    }
+    if path == "~"
+        && let Some(user) = UserDirs::new()
+    {
+        return user.home_dir().to_path_buf();
+    }
+    PathBuf::from(path)
 }
 
 /// Optional directory overrides for isolated preview runs (macOS ignores XDG_*).
@@ -1223,11 +1323,18 @@ mod tests {
         assert_eq!(c.llm.api, LlmApi::Openai);
         assert_eq!(c.llm.model, "");
         assert!(c.polish.enabled);
+        assert!(!c.polish.voice_edit_instant);
         assert!(c.polish.prompt.starts_with("Preserve my natural tone"));
+        assert!(c.inbox.dir.is_empty());
+        assert!(c.inbox.organize);
+        assert!(c.inbox.prompt.starts_with("Keep my natural voice"));
         assert_eq!(c.translate.target_language, "English");
         assert_eq!(c.hotkeys.dictation, "Ctrl+/");
         assert_eq!(c.hotkeys.ask, "Ctrl+.");
         assert_eq!(c.hotkeys.translate, "Ctrl+Shift+/");
+        assert_eq!(c.hotkeys.voice_edit, "Ctrl+Alt+E");
+        assert_eq!(c.hotkeys.inbox_capture, "Ctrl+Alt+N");
+        assert_eq!(c.hotkeys.inbox, "Ctrl+Alt+I");
         assert_eq!(c.hotkeys.mode, HotkeyMode::Auto);
         assert_eq!(c.output.method, OutputMethod::Paste);
         assert_eq!(c.output.paste_shortcut, PasteShortcut::Auto);

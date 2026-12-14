@@ -217,8 +217,12 @@ pub fn show(
                 }
                 ui.horizontal(|ui| {
                     if let Some(active) = reading {
-                        let pause_label = if active.paused { "Resume" } else { "Pause" };
-                        if widgets::primary_button(ui, pause_label)
+                        let (pause_icon, pause_label) = if active.paused {
+                            (widgets::Icon::Play, "Resume")
+                        } else {
+                            (widgets::Icon::Pause, "Pause")
+                        };
+                        if widgets::icon_primary_button(ui, pause_icon, pause_label)
                             .on_hover_text(format!(
                                 "Pause or resume reading ({}+Space)",
                                 super::CTRL_LABEL
@@ -266,17 +270,13 @@ pub fn show(
                                 shared.send(Command::SeekReading(reader::Seek::Next));
                             }
                         }
-                        if ui
-                            .add(
-                                egui::Button::new("Stop")
-                                    .min_size(egui::vec2(56.0, theme::CONTROL_HEIGHT)),
-                            )
-                            .clicked()
-                        {
+                        if widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop").clicked() {
                             shared.send(Command::StopReading);
                         }
                     } else if ui
-                        .add_enabled_ui(has_text, |ui| widgets::primary_button(ui, "Read aloud"))
+                        .add_enabled_ui(has_text, |ui| {
+                            widgets::icon_primary_button(ui, widgets::Icon::Speaker, "Read aloud")
+                        })
                         .inner
                         .on_hover_text(format!("Read this text aloud ({}+Enter)", super::CMD_LABEL))
                         .clicked()
@@ -285,11 +285,16 @@ pub fn show(
                         shared.send(Command::Read(window.text.clone()));
                     }
                     if saving {
-                        if ui.button("Cancel saving").clicked() {
+                        if widgets::icon_button_labeled(ui, widgets::Icon::Close, "Cancel saving")
+                            .clicked()
+                        {
                             window.save_cancel.store(true, Ordering::Relaxed);
                         }
                     } else if ui
-                        .add_enabled(has_text, egui::Button::new("Save audio…"))
+                        .add_enabled_ui(has_text, |ui| {
+                            widgets::icon_button_labeled(ui, widgets::Icon::Download, "Save audio…")
+                        })
+                        .inner
                         .clicked()
                     {
                         window.message = None;
@@ -304,11 +309,7 @@ pub fn show(
                             .spawn(&ctx, move || save_audio(&text, &config, &cancel));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("Close")
-                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                            )
+                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0)
                             .clicked()
                         {
                             close = true;

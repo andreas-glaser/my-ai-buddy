@@ -749,15 +749,23 @@ impl Settings {
                     Some("Reads a short sample with this voice, speed, and volume."),
                     |ui| {
                         if let Some(active) = reading {
-                            if ui.button("Stop").clicked() {
+                            if widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop")
+                                .clicked()
+                            {
                                 self.previewing_voice = None;
                                 shared.send(Command::StopReading);
                             }
-                            let pause_label = if active.paused { "Resume" } else { "Pause" };
-                            if ui.button(pause_label).clicked() {
+                            let (pause_icon, pause_label) = if active.paused {
+                                (widgets::Icon::Play, "Resume")
+                            } else {
+                                (widgets::Icon::Pause, "Pause")
+                            };
+                            if widgets::icon_button_labeled(ui, pause_icon, pause_label).clicked() {
                                 shared.send(Command::TogglePauseReading);
                             }
-                        } else if ui.button("Play").clicked() {
+                        } else if widgets::icon_button_labeled(ui, widgets::Icon::Play, "Play")
+                            .clicked()
+                        {
                             self.try_voice = Some(None);
                             self.commit = true;
                         }
@@ -959,7 +967,9 @@ impl Settings {
                         }
                         let busy = library.delete.running();
                         if ui
-                            .add_enabled_ui(!busy, |ui| widgets::danger_button(ui, "Delete"))
+                            .add_enabled_ui(!busy, |ui| {
+                                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Delete")
+                            })
                             .inner
                             .clicked()
                         {
@@ -969,7 +979,9 @@ impl Settings {
                     } else {
                         let busy = library.delete.running();
                         if ui
-                            .add_enabled_ui(!busy, |ui| widgets::danger_button(ui, "Delete"))
+                            .add_enabled_ui(!busy, |ui| {
+                                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Delete")
+                            })
                             .inner
                             .clicked()
                         {
@@ -1125,26 +1137,37 @@ impl Settings {
             };
             rows.row("Recording", Some(&sub), |ui| {
                 if recording_for.is_some() {
-                    stop = ui.button("Stop").clicked();
+                    stop =
+                        widgets::mic_pill_button(ui, "Record", true, true, theme::CONTROL_HEIGHT)
+                            .clicked();
                 } else {
                     open = ui
-                        .add_enabled(may_record, egui::Button::new("Open file…"))
+                        .add_enabled_ui(may_record, |ui| {
+                            widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open file…")
+                        })
+                        .inner
                         .clicked();
                     let label = if form.sample.is_some() {
                         "Record again"
                     } else {
                         "Record"
                     };
-                    record = ui
-                        .add_enabled(may_record, egui::Button::new(label))
-                        .clicked();
+                    record = widgets::mic_pill_button(
+                        ui,
+                        label,
+                        may_record,
+                        false,
+                        theme::CONTROL_HEIGHT,
+                    )
+                    .clicked();
                     if playing_sample {
-                        stop_sample = ui.button("Stop").clicked();
+                        stop_sample =
+                            widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop").clicked();
                     } else if can_listen {
-                        play_sample = ui
-                            .button("Listen")
-                            .on_hover_text("Play back your reference recording before creating")
-                            .clicked();
+                        play_sample =
+                            widgets::icon_button_labeled(ui, widgets::Icon::Speaker, "Listen")
+                                .on_hover_text("Play back your reference recording before creating")
+                                .clicked();
                     }
                 }
             });

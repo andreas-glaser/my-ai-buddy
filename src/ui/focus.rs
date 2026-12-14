@@ -65,7 +65,8 @@ fn x11_activate_own_window(title: &str) {
 
     const WAIT_TIMEOUT: Duration = Duration::from_millis(600);
     const POLL_INTERVAL: Duration = Duration::from_millis(10);
-    const RETRY_DELAY: Duration = Duration::from_millis(30);
+    const RETRY_DELAY: Duration = Duration::from_millis(40);
+    const MAX_RETRIES: usize = 3;
 
     let Ok((conn, screen_num)) = x11rb::connect(None) else {
         return;
@@ -159,12 +160,15 @@ fn x11_activate_own_window(title: &str) {
     let initial_active = read_active();
     send_activate(win, initial_active);
 
-    // If the WM was still finishing initial map placement when the first message
-    // arrived, retry once after a brief settle — but only if the user hasn't
-    // already switched to a different window.
-    thread::sleep(RETRY_DELAY);
-    let now_active = read_active();
-    if should_retry_activation(win, initial_active, now_active) {
+    // If the WM was still finishing initial map placement or processing hotkey
+    // release when the first message arrived, retry briefly — stopping the
+    // moment our window is active or if the user switched to a third window.
+    for _ in 0..MAX_RETRIES {
+        thread::sleep(RETRY_DELAY);
+        let now_active = read_active();
+        if !should_retry_activation(win, initial_active, now_active) {
+            break;
+        }
         send_activate(win, now_active);
     }
 }

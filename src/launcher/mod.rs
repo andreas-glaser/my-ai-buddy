@@ -32,6 +32,9 @@ pub enum ToolAction {
     Ask,
     Translate,
     Polish,
+    VoiceEdit,
+    InboxCapture,
+    Inbox,
     ReadScreenArea,
     ReadScreenFull,
     ScreenshotArea,
@@ -49,6 +52,9 @@ impl ToolAction {
             ToolAction::Ask => "Ask (voice)",
             ToolAction::Translate => "Translate (voice)",
             ToolAction::Polish => "Polish selected text",
+            ToolAction::VoiceEdit => "Voice edit selected text",
+            ToolAction::InboxCapture => "Capture voice note",
+            ToolAction::Inbox => "Voice Inbox",
             ToolAction::ReadScreenArea => "Read screen area",
             ToolAction::ReadScreenFull => "Read full screen",
             ToolAction::ScreenshotArea => "Screenshot area",
@@ -66,6 +72,9 @@ impl ToolAction {
             ToolAction::Ask => "ask question ai voice",
             ToolAction::Translate => "translate language voice",
             ToolAction::Polish => "polish rewrite text edit",
+            ToolAction::VoiceEdit => "voice edit selection rewrite",
+            ToolAction::InboxCapture => "inbox note voice memo capture",
+            ToolAction::Inbox => "inbox notes scratchpad tasks triage",
             ToolAction::ReadScreenArea => "ocr read screen area vision image",
             ToolAction::ReadScreenFull => "ocr read full screen vision image",
             ToolAction::ScreenshotArea => "screenshot capture area snip",
@@ -119,6 +128,7 @@ pub enum Action {
     Shutdown,
     LogOut,
     RunTool(ToolAction),
+    AddInboxNote(String),
     AskAi(String),
 }
 
@@ -146,7 +156,7 @@ impl Action {
             | Action::Reboot
             | Action::Shutdown
             | Action::LogOut => Category::System,
-            Action::RunTool(_) => Category::Tool,
+            Action::RunTool(_) | Action::AddInboxNote(_) => Category::Tool,
             Action::AskAi(_) => Category::Ai,
         }
     }
@@ -170,6 +180,7 @@ impl Action {
             Action::Shutdown => "Shut down computer".into(),
             Action::LogOut => "Log out".into(),
             Action::RunTool(tool) => tool.title().into(),
+            Action::AddInboxNote(note) => format!("Save to Voice Inbox: {note}"),
             Action::AskAi(q) => format!("Ask AI: {q}"),
         }
     }
@@ -193,6 +204,7 @@ impl Action {
             Action::Shutdown => "Power off computer (asks for confirmation)".into(),
             Action::LogOut => "End desktop session (asks for confirmation)".into(),
             Action::RunTool(_) => "MyAIBuddy tool".into(),
+            Action::AddInboxNote(_) => "Save as a Markdown note in your Voice Inbox".into(),
             Action::AskAi(_) => "Answer with your configured language model".into(),
         }
     }
@@ -405,7 +417,7 @@ pub fn execute_os_action(action: &Action, apps: &[AppEntry]) -> Result<String, S
         Action::Reboot => system::reboot(),
         Action::Shutdown => system::shutdown(),
         Action::LogOut => system::log_out(),
-        Action::RunTool(_) | Action::AskAi(_) => {
+        Action::RunTool(_) | Action::AddInboxNote(_) | Action::AskAi(_) => {
             Err("Internal error: tool actions are handled by the engine".into())
         }
     }
@@ -592,6 +604,18 @@ fn builtin_system_entries() -> &'static [(Action, &'static str)] {
                 ToolAction::Polish.keywords(),
             ),
             (
+                Action::RunTool(ToolAction::VoiceEdit),
+                ToolAction::VoiceEdit.keywords(),
+            ),
+            (
+                Action::RunTool(ToolAction::InboxCapture),
+                ToolAction::InboxCapture.keywords(),
+            ),
+            (
+                Action::RunTool(ToolAction::Inbox),
+                ToolAction::Inbox.keywords(),
+            ),
+            (
                 Action::RunTool(ToolAction::ReadAloud),
                 ToolAction::ReadAloud.keywords(),
             ),
@@ -625,6 +649,26 @@ pub fn search(
 
     if trimmed.is_empty() {
         return default_items(&groups, apps, cfg);
+    }
+
+    // Quick-capture note prefix (`+ ...` or `note ...`) saves straight into Voice Inbox.
+    if let Some(note_text) = trimmed
+        .strip_prefix('+')
+        .or_else(|| {
+            let lower = trimmed.to_lowercase();
+            lower.starts_with("note ").then(|| &trimmed[5..])
+        })
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        return vec![SearchItem {
+            action: Action::AddInboxNote(note_text.to_string()),
+            secondary: None,
+            title: format!("Save to Voice Inbox: {note_text}"),
+            subtitle: "Press Enter to save as a Markdown note without leaving your app".into(),
+            score: 1000,
+            icon_path: None,
+        }];
     }
 
     // Explicit AI prefix (`? ...` or `ai ...`) jumps straight to Ask AI when enabled.
@@ -1944,5 +1988,19 @@ mod tests {
         let ai = search("? how do I rebase in git", &apps, &running, &cfg);
         assert_eq!(ai.len(), 1);
         assert_eq!(ai[0].action, Action::AskAi("how do I rebase in git".into()));
+
+        let plus_note = search("+ buy coffee #errands", &apps, &running, &cfg);
+        assert_eq!(plus_note.len(), 1);
+        assert_eq!(
+            plus_note[0].action,
+            Action::AddInboxNote("buy coffee #errands".into())
+        );
+
+        let word_note = search("note call Alex tomorrow", &apps, &running, &cfg);
+        assert_eq!(word_note.len(), 1);
+        assert_eq!(
+            word_note[0].action,
+            Action::AddInboxNote("call Alex tomorrow".into())
+        );
     }
 }

@@ -7,6 +7,7 @@ mod capture;
 mod focus;
 mod history_view;
 mod image;
+mod inbox;
 mod languages;
 mod launcher;
 mod pill;
@@ -34,6 +35,7 @@ use crate::tray::Tray;
 use ask::AskState;
 use capture::CaptureOverlay;
 use image::ImageState;
+use inbox::InboxState;
 use launcher::LauncherState;
 use polish::PolishState;
 use read_aloud::ReadWindow;
@@ -83,6 +85,7 @@ pub struct App {
     ask: AskState,
     image: ImageState,
     polish: PolishState,
+    inbox: InboxState,
     transcribe: TranscribeState,
     capture: CaptureOverlay,
     read_window: ReadWindow,
@@ -117,6 +120,7 @@ impl App {
             ask: AskState::default(),
             image: ImageState::default(),
             polish: PolishState::default(),
+            inbox: InboxState::default(),
             transcribe: TranscribeState::default(),
             capture: CaptureOverlay::default(),
             read_window: ReadWindow::default(),
@@ -194,6 +198,7 @@ pub(super) const ASK_TITLE: &str = concat!(display_name!(), ": Ask");
 pub(super) const IMAGE_TITLE: &str = concat!(display_name!(), ": Image");
 pub(super) const TRANSCRIBE_TITLE: &str = concat!(display_name!(), ": Transcribe");
 pub(super) const POLISH_TITLE: &str = concat!(display_name!(), ": Polish");
+pub(super) const INBOX_TITLE: &str = concat!(display_name!(), ": Voice Inbox");
 pub(super) const READ_TITLE: &str = concat!(display_name!(), ": Read aloud");
 pub(super) const LAUNCHER_TITLE: &str = concat!(display_name!(), ": Launcher");
 pub(super) const SHORTCUTS_TITLE: &str = concat!(display_name!(), ": Shortcuts");
@@ -328,6 +333,19 @@ fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     )
 }
 
+fn inbox_viewport(monitor: egui::Vec2) -> ViewportBuilder {
+    let [width, height] = inbox::SIZE;
+    overlay_viewport(
+        INBOX_TITLE,
+        inbox::SIZE,
+        inbox::MIN_SIZE,
+        [
+            ((monitor.x - width) / 2.0).max(0.0),
+            ((monitor.y - height) / 2.0).max(0.0),
+        ],
+    )
+}
+
 fn read_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = read_aloud::SIZE;
     overlay_viewport(
@@ -411,6 +429,8 @@ impl eframe::App for App {
                 }
                 UiRequest::ShowTranscribe(path) => self.transcribe.open_with(path),
                 UiRequest::ShowPolish => self.polish.open_empty(),
+                UiRequest::ToggleInbox => self.inbox.toggle(),
+                UiRequest::OpenInbox(note_id) => self.inbox.open_note(note_id),
                 UiRequest::StartCapture(target) => {
                     let hide_image = self.image.open
                         && matches!(
@@ -527,6 +547,11 @@ impl eframe::App for App {
                                 shared.send(Command::Notice(err));
                             }
                         }
+                        Some(pill::PillAction::OpenInbox(note_id)) => {
+                            dismissed = true;
+                            shared.update(|s| s.notice = None);
+                            shared.request_ui(UiRequest::OpenInbox(Some(note_id)));
+                        }
                         None => {}
                     }
                 },
@@ -641,6 +666,27 @@ impl eframe::App for App {
             if close {
                 polish.closed();
                 shared.send(Command::PolishClosed);
+                ctx.request_repaint();
+            }
+        }
+
+        if self.inbox.open {
+            let applied = self.settings.applied().clone();
+            let Self { inbox, shared, .. } = self;
+            let mut close = false;
+            ctx.show_viewport_immediate(
+                ViewportId::from_hash_of("inbox"),
+                inbox_viewport(monitor),
+                |ui, _class| {
+                    let (commands, closing) = inbox::show(ui, inbox, &status, &applied, shared);
+                    for command in commands {
+                        shared.send(command);
+                    }
+                    close = closing;
+                },
+            );
+            if close {
+                inbox.closed();
                 ctx.request_repaint();
             }
         }

@@ -22,12 +22,13 @@
 
 ## Features
 
-- **Launcher**: press <kbd>Ctrl</kbd>+<kbd>Space</kbd> for a fast, Spotlight-style bar to launch or switch to apps, close running windows (`Tab`), adjust system volume or mute, trigger guarded system actions (Sleep, Restart, Shut down, Log out), or ask AI inline (`?`).
+- **Launcher**: press <kbd>Ctrl</kbd>+<kbd>Space</kbd> for a fast, Spotlight-style bar to launch or switch to apps, close running windows (`Tab`), adjust system volume or mute, trigger guarded system actions (Sleep, Restart, Shut down, Log out), save a quick Voice Inbox note (`+`), or ask AI inline (`?`).
 - **Voice command**: press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> and say what you want (for example, *"start Firefox"*, *"close Firefox"*, *"set volume to 50%"*, *"lower volume by 10%"*, or *"mute"*). Clear commands execute immediately; ambiguous ones open the launcher to clarify, and destructive system commands always ask for confirmation.
 - **Voice typing**: press <kbd>Ctrl</kbd>+<kbd>/</kbd>, speak, and press again (or hold the key while you talk). Polished text is pasted where your cursor is.
 - **Ask**: <kbd>Ctrl</kbd>+<kbd>.</kbd>, speak a question, and the answer shows in a small window.
 - **Translate**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> dictates and translates in one go.
-- **Polish selected text**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> shows before and after with word-level changes, and replaces the selection.
+- **Polish & voice edit selected text**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> polishes selected text with before/after word-level diffs, quick tone chips, and spoken or typed follow-ups; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> lets you speak an editing instruction directly for the selection (reviewing in Polish first or replacing in place).
+- **Voice Inbox**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> captures a quick voice note anywhere without stealing focus (automatically titled, tidied, tagged, and turned into `- [ ]` tasks when an LLM is configured) as plain Obsidian-compatible Markdown files in `~/Documents/MyAIBuddy` (or any folder you choose); <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> opens the floating triage window with live folder sync, a **Tasks** tab with interactive checkboxes, in-card voice edit & AI prompt, per-note revision history with 1-click restore, pinning, archiving with Undo, handoff to Polish/Read aloud, and AI inbox digest.
 - **Read the screen**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>4</kbd> (area) or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>3</kbd> (full screen) reads text or tables, or describes a picture. Pasted, dropped, or opened images work too. Needs a model that reads images.
 - **Screenshots**: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>4</kbd> (area) or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> (full screen) to the clipboard and/or a PNG in `~/Pictures/Screenshots`.
 - **Read aloud**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> reads the selection or the clipboard, with preset or cloned voices, and can save the speech as a WAV file. Needs an OpenAI-compatible text-to-speech model.
@@ -90,7 +91,7 @@ it all. Then press <kbd>Ctrl</kbd>+<kbd>/</kbd> and talk.
 
 It uses open standards and common formats: OpenAI-compatible APIs, the Secret
 Service / macOS Keychain, XDG / Application Support folders, plain JSON
-settings, PNG, and WAV, and it keeps dependencies to a minimum.
+settings, Markdown notes, PNG, and WAV, and it keeps dependencies to a minimum.
 
 Where things live on Linux:
 
@@ -98,11 +99,13 @@ Where things live on Linux:
 - API keys: your system keyring, under the service `my-ai-buddy`.
 - History and stats: `~/.local/share/my-ai-buddy/` (`history.jsonl`,
   `history-images/`, `stats.json`), readable by your user only.
+- Voice Inbox notes: `~/Documents/MyAIBuddy/` (plain `.md` files, configurable in Settings).
 
 Where things live on macOS:
 
 - Settings, history, and stats: `~/Library/Application Support/my-ai-buddy/`
   (`config.json`, `history.jsonl`, `history-images/`, `stats.json`).
+- Voice Inbox notes: `~/Documents/MyAIBuddy/` (plain `.md` files, configurable in Settings).
 - API keys: macOS Keychain, under the service `my-ai-buddy`.
 - Autostart: `~/Library/LaunchAgents/my-ai-buddy.plist`.
 

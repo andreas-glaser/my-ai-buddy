@@ -24,12 +24,19 @@ Only the latest release receives security fixes.
   to `history.jsonl` in `~/.local/share/my-ai-buddy/` (Linux) or
   `~/Library/Application Support/my-ai-buddy/` (macOS): what you said and the
   resulting text, Ask questions and answers, the original and polished text
-  you applied, image requests and results, and screenshot file names. Pictures
-  and screenshots get a 1280 px JPEG preview in `history-images/` next to it.
+  you applied, Voice Inbox captures, image requests and results, and screenshot
+  file names. Pictures and screenshots get a 1280 px JPEG preview in
+  `history-images/` next to it.
   These files are readable by your user only. Clear history deletes both.
 - **Stats** in `stats.json` next to the history hold counts, durations, model
   names, and translation languages, never text. Reset deletes the file.
-- **Recordings** for dictation, Ask, and Translate stay in memory and are never
+- **Voice Inbox** notes captured with the Voice Inbox hotkey or Launcher `+`
+  command are stored as plain `.md` files (mode 0600, atomic writes) in
+  `~/Documents/MyAIBuddy` (or a folder you choose in Settings). Original voice
+  transcripts and per-note revision snapshots are kept inside hidden HTML
+  comments within each note's `.md` file so edits can be restored. Deleting a
+  note removes its file from disk.
+- **Recordings** for dictation, Ask, Translate, Voice edit, and Voice Inbox stay in memory and are never
   written to disk.
 - **Screenshots** taken with the screenshot hotkeys are saved as PNG files to
   `~/Pictures/Screenshots` (or the folder you choose) when "Save to file" is on,

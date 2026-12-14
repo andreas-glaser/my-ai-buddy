@@ -1,6 +1,6 @@
 # MyAIBuddy: Vision
 
-Status: Agreed 2026-11-28, updated 2026-12-10. Released for Linux (X11
+Status: Agreed 2026-11-28, updated 2026-12-14. Released for Linux (X11
 AppImages for x86_64 and arm64) and macOS (`.dmg` for arm64 and x86_64), built
 by GitHub Actions. How it is built:
 [architecture](architecture.md).
@@ -9,9 +9,10 @@ by GitHub Actions. How it is built:
 
 MyAIBuddy is a set of lightning-fast, private, useful everyday tools for
 getting work done on a computer. Each tool sits behind a global hotkey and
-works in whatever app you are using: voice typing, Ask, Translate, Polish
-selected text, reading text from the screen or an image, screenshots, read
-aloud, and transcribing audio files, with an optional local history and usage stats.
+works in whatever app you are using: app & AI launcher, direct voice commands,
+voice typing, Ask, Translate, Polish & voice-directed edits, Voice Inbox,
+reading text from the screen or an image, screenshots, read aloud, and
+transcribing audio files, with an optional local history and usage stats.
 
 Voice typing is the flagship: press a hotkey, speak, and clean, polished text
 appears at the cursor. The other tools follow the same pattern of one hotkey
@@ -45,7 +46,7 @@ binary with no account, no cloud service of its own, and no telemetry.
    Messages API), the Secret Service API for keys, freedesktop conventions
    (XDG folders, desktop entries for the menu and autostart, the settings
    portal for light and dark mode), plain JSON settings, JSON Lines history,
-   PNG screenshots, WAV audio, and AppImage packaging. It depends on as little
+   Markdown notes, PNG screenshots, WAV audio, and AppImage packaging. It depends on as little
    as the job allows: a short list of direct crates, only common desktop libraries at run time,
    and no services beyond the AI servers you configure.
 7. **Minimal, native UI.** One Rust binary with a native UI: no web view, no
@@ -62,17 +63,20 @@ binary with no account, no cloud service of its own, and no telemetry.
 
 | Feature | Description |
 |---|---|
+| Launcher | Hotkey (`Ctrl+Space`): Spotlight-style bar to launch or switch apps, close running windows (`Tab`), control volume/mute, run guarded system commands, add a Voice Inbox note (`+`), or ask AI inline (`?`) |
+| Voice commands | Hotkey (`Ctrl+Shift+Space`): speak desktop commands (open/close apps, adjust volume/mute, guarded system actions) routed locally first with an allowlisted LLM fallback |
 | Voice typing | Hotkey (`Ctrl+/`) → speech-to-text → LLM polish with your own prompt (optional) → text typed into the active app |
 | Ask | Hotkey (`Ctrl+.`): speak a question to the LLM and see the answer in a small window |
 | Translate | Hotkey (`Ctrl+Shift+/`): dictate, then translate into the target language (English by default) and type the result |
-| Polish selected text | Select text in any app and press `Ctrl+Alt+P` to polish it in a before/after window with a word-level diff, refine it with quick tone chips or your own instructions, and replace the selection. With history on, the original is kept there |
+| Polish & voice edits | Select text in any app and press `Ctrl+Alt+P` to polish it in a before/after window with a word-level diff, tone chips, and spoken or typed follow-ups; press `Ctrl+Alt+E` to speak an editing instruction directly for the selection (reviewing in Polish or replacing in place) |
+| Voice Inbox | Hotkey (`Ctrl+Alt+N`) captures a quick voice note anywhere without stealing focus into plain Obsidian-compatible `.md` files in `~/Documents/MyAIBuddy`; `Ctrl+Alt+I` opens the floating triage window with live folder sync, Tasks tab and checkboxes, voice edit & AI prompt per note, per-note revision history & restore, pinning, archiving with Undo, and AI inbox digest |
 | Read screen and images | Hotkeys capture a screen area (`Ctrl+Alt+4`) or the full screen (`Ctrl+Alt+3`) with the built-in capture, or you paste, drop, or open a picture; the language model returns its text, a table, or a description, and answers typed or spoken questions about it. Needs a model that reads images |
 | Screenshots | Area (`Alt+Shift+4`) and full-screen (`Alt+Shift+3`) screenshots without AI: copy to the clipboard and/or save as PNG (by default to `~/Pictures/Screenshots`), optionally opening the file or folder |
 | Read aloud | A hotkey (`Ctrl+Alt+R`) reads the selected text aloud (or the clipboard), a window reads pasted text and saves it as WAV, and Ask answers, image results, and polished text can be read too, through a text-to-speech model with preset or cloned voices |
 | Transcribe | A hotkey (`Ctrl+Alt+F`) or the tray opens a window that sends an audio file you open, paste, or drop to the speech-to-text server and shows the transcript to copy, read aloud, polish, translate, summarize, or ask about; only a file the server refuses as too long is decoded locally and sent in pieces |
-| History | Optional, off by default: a local, searchable list of dictations, translations, questions and answers, polished text, image results, transcribed files, and screenshots (with previews), stored only on the device |
-| Stats | Running totals, never text: words written, time saved, time talked, jobs per feature, tokens, top languages and models; stored only on the device, with Reset |
-| Hotkeys | Global and configurable, and each can be switched off; recording hotkeys work as toggle, hold, or auto (tap toggles, hold talks); any key, including a laptop's Copilot key |
+| History | Optional, off by default: a local, searchable list of dictations, translations, questions and answers, polished text, Voice Inbox captures, image results, transcribed files, and screenshots (with previews), stored only on the device |
+| Stats | Running totals, never text: words written, time saved, time talked, jobs per feature (ordered most used first), tokens, top languages and models; stored only on the device, with Reset |
+| Hotkeys & shortcuts sheet | Global and configurable, and each can be switched off; recording hotkeys work as toggle, hold, or auto (tap toggles, hold talks); any key, including a laptop's Copilot key; `Ctrl+Alt+/` opens a floating shortcuts cheat sheet |
 | Tray and autostart | Runs in the tray, starts at login (on by default), closes to the tray |
 | API keys | Optional keys for the speech, language, and voice servers, stored in the OS keychain (the Secret Service on Linux). Blank means no auth header |
 
@@ -143,7 +147,17 @@ app's default, and any OpenAI-compatible server works.
    file clipboard, `.app` and `.dmg` packaging) and GitHub Actions macOS CI and
    release builds; on-device Apple Speech as an alternative to the Whisper
    server may follow.
-6. **Later: Windows.** A Windows backend for hotkeys, typing, capture, tray,
+6. **Done: Launcher, voice commands, themes, and shortcuts sheet.** `v0.4.0`:
+   Spotlight-style app & AI launcher (`Ctrl+Space`), direct voice commands
+   (`Ctrl+Shift+Space`), unified Light/Dark/Dead dark floating overlays, and
+   floating shortcuts cheat sheet (`Ctrl+Alt+/`).
+7. **Done: Voice-directed edits, Voice Inbox, and unified UI icons.** `v0.5.0`:
+   speak editing instructions directly for selected text (`Ctrl+Alt+E`),
+   local-first Markdown Voice Inbox (`Ctrl+Alt+N` / `Ctrl+Alt+I`) in
+   `~/Documents/MyAIBuddy` with live folder sync, checkboxes, in-card voice edit
+   and AI prompt, revision history & restore, and unified native vector icon
+   buttons across every screen.
+8. **Later: Windows.** A Windows backend for hotkeys, typing, capture, tray,
    credential storage, and autostart, plus an installer.
 
 ## Open questions

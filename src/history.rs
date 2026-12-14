@@ -29,6 +29,7 @@ pub enum Kind {
     Ask,
     Translate,
     Polish,
+    Inbox,
     Image,
     Screenshot,
     Transcribe,
@@ -43,12 +44,15 @@ impl Kind {
             Role::Dictation => Some(Kind::Dictation),
             Role::Ask => Some(Kind::Ask),
             Role::Translate => Some(Kind::Translate),
-            Role::Polish => Some(Kind::Polish),
+            Role::Polish | Role::VoiceEdit => Some(Kind::Polish),
+            Role::InboxCapture => Some(Kind::Inbox),
             Role::Image | Role::ImageFull => Some(Kind::Image),
             Role::ScreenshotArea | Role::ScreenshotFull => Some(Kind::Screenshot),
             Role::Launcher => Some(Kind::Launcher),
             Role::VoiceCommand => Some(Kind::VoiceCommand),
-            Role::ReadAloud | Role::Transcribe | Role::Settings | Role::Shortcuts => None,
+            Role::Inbox | Role::ReadAloud | Role::Transcribe | Role::Settings | Role::Shortcuts => {
+                None
+            }
         }
     }
 
@@ -58,6 +62,7 @@ impl Kind {
             Kind::Ask => "Ask",
             Kind::Translate => "Translate",
             Kind::Polish => "Polish",
+            Kind::Inbox => "Voice Inbox",
             Kind::Image => "Image",
             Kind::Screenshot => "Screenshot",
             Kind::Transcribe => "Transcribe",

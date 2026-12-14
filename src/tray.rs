@@ -20,6 +20,9 @@ const ID_DICTATION: &str = "dictation";
 const ID_ASK: &str = "ask";
 const ID_TRANSLATE: &str = "translate";
 const ID_POLISH: &str = "polish";
+const ID_VOICE_EDIT: &str = "voice-edit";
+const ID_INBOX_CAPTURE: &str = "inbox-capture";
+const ID_INBOX: &str = "inbox";
 const ID_CAPTURE: &str = "capture";
 const ID_CAPTURE_FULL: &str = "capture-full";
 const ID_IMAGE: &str = "image";
@@ -74,6 +77,9 @@ fn menu() -> Result<Menu, String> {
     let ask = item(ID_ASK, "Ask");
     let translate = item(ID_TRANSLATE, "Translate");
     let polish = item(ID_POLISH, "Polish selected text");
+    let voice_edit = item(ID_VOICE_EDIT, "Voice edit selection");
+    let inbox_capture = item(ID_INBOX_CAPTURE, "Capture voice note");
+    let inbox = item(ID_INBOX, "Voice Inbox");
     let capture = item(ID_CAPTURE, "Read a screen area");
     let capture_full = item(ID_CAPTURE_FULL, "Read full screen");
     let image = item(ID_IMAGE, "Image window");
@@ -99,6 +105,9 @@ fn menu() -> Result<Menu, String> {
         &ask,
         &translate,
         &polish,
+        &voice_edit,
+        &inbox_capture,
+        &inbox,
         &sep_screen,
         &capture,
         &capture_full,
@@ -129,6 +138,9 @@ fn handle_menu(shared: &Shared, id: &str) {
         ID_ASK => shared.send(Command::Toggle(Role::Ask)),
         ID_TRANSLATE => shared.send(Command::Toggle(Role::Translate)),
         ID_POLISH => shared.send(Command::Toggle(Role::Polish)),
+        ID_VOICE_EDIT => shared.send(Command::Toggle(Role::VoiceEdit)),
+        ID_INBOX_CAPTURE => shared.send(Command::Toggle(Role::InboxCapture)),
+        ID_INBOX => shared.request_ui(UiRequest::ToggleInbox),
         ID_CAPTURE => shared.send(Command::Toggle(Role::Image)),
         ID_CAPTURE_FULL => shared.send(Command::Toggle(Role::ImageFull)),
         ID_IMAGE => shared.request_ui(UiRequest::ShowImage),

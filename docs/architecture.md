@@ -11,12 +11,36 @@ no JavaScript, no Tauri.
 | Voice command | Hotkey (`Ctrl+Shift+Space`) → record → speech-to-text → fast deterministic local command parser first, falling back to a strictly allowlisted JSON LLM router → executes safe unambiguous commands immediately, opens the Launcher to clarify ambiguous requests, and unconditionally gates destructive system commands behind confirmation |
 | Dictation | Hotkey → record → speech-to-text → polish (optional) → paste at the cursor |
 | Translate | Hotkey → record → speech-to-text → polish and translate into the target language → paste at the cursor |
-| Polish text | Hotkey (`Ctrl+Alt+P`) → captures the selected text (`Ctrl+C`/`Cmd+C` with clipboard restore, or X11 `PRIMARY` in terminals) → LLM polishes it → opens the Polish window showing Before/After and a word-level Changes diff, with quick tone chips, custom follow-up instructions, revision history, and one-click Replace (recorded in History, when it is on, so you can get the original back) |
+| Polish & voice edits | Hotkey (`Ctrl+Alt+P`) captures the selected text (`Ctrl+C`/`Cmd+C` with clipboard restore, or X11 `PRIMARY` in terminals) → LLM polishes it → opens the Polish window showing Before/After and a word-level Changes diff, with quick tone chips, spoken or typed follow-up instructions, revision history, and one-click Replace (recorded in History, when it is on, so you can get the original back). Voice edit (`Ctrl+Alt+E`) grabs the active selection first (failing early if nothing is selected), records your spoken editing instruction, applies it with the LLM, and either opens Polish for diff review or replaces in place (`polish.voice_edit_instant`) |
+| Voice Inbox | Hotkey (`Ctrl+Alt+N`) records a quick voice note anywhere without stealing focus → speech-to-text → optional LLM organization (title, cleaned Markdown/tasks, tags) → saves a plain `.md` file in `~/Documents/MyAIBuddy` (configurable), showing a toast pill with an **Open** button. Hotkey (`Ctrl+Alt+I`) opens the floating Voice Inbox triage window with live folder sync, Tasks/Pinned/Archived tabs, search & `#tag` filters, interactive checkboxes, in-card voice edit & AI prompt, per-note revision history & restore, Undo banner, handoff to Polish/Read aloud, and AI inbox digest. Typing `+ <note>` or `note <text>` in the Launcher saves a typed note directly |
 | Ask | Hotkey → record → speech-to-text → the question goes to the LLM → the answer shows in the Ask window (copyable) |
 | Images | Hotkey → the built-in screen selector (or macOS `screencapture`) selects an area → the picture goes to the LLM → the text, a table, or a description shows in the image window (copied by itself when it is text). Pictures also come from Ctrl+V, a dropped file, or Open. Follow-ups (Text only, Describe, Translate, a typed question, or the Ask hotkey) continue one conversation about the picture |
 | Screenshots | Hotkey (`Alt+Shift+4` area, `Alt+Shift+3` full screen) → reuses the built-in capture path → copies native-resolution pixels to the clipboard and/or saves a PNG to the configured folder, optionally opening the file or folder (selecting the new file, skipping duplicate windows, and optionally raising an already-open folder window) and offering one-click Open/Folder buttons on the status pill |
 | Read aloud | Hotkey → the selected text (else the clipboard) → split into pieces → each piece rendered by the voice model while the one before it plays. Also from the Read aloud window, the Ask and image windows, and Ask answers as they arrive |
 | Transcribe | Hotkey (`Ctrl+Alt+F`) or tray opens the window (a copied audio file starts at once); open, paste, or drop an audio file (also onto the Image window) → the file goes unchanged to the speech-to-text server (one refused as too long is decoded here and sent in pieces) → the transcript shows and is copied; chips under it read it aloud, polish, translate, summarize, or answer questions about it |
+
+### Voice Inbox
+
+`src/inbox.rs` stores each note as one plain UTF-8 Markdown file named
+`YYYY-MM-DD-slug.md` (with `-2`, `-3`, … suffixes on collision) inside the
+configured folder (`~/Documents/MyAIBuddy` by default, configurable in Settings
+→ Features → Voice Inbox, with `~` expansion). Any external `.md` file created
+or edited in that folder (for example in Obsidian or a text editor) is picked
+up automatically via lightweight metadata fingerprinting (~1.5 s poll while the
+window is open).
+
+Each file uses Obsidian-compatible YAML frontmatter (`id`, `title`, `created`,
+`updated`, `source`, `status`, `tags`, preserving any unknown user frontmatter
+fields and supporting both inline `[a, b]` and YAML block-list tags), followed
+by the Markdown body (supporting interactive `- [ ]` / `- [x]` task items and
+inline `#tags`). Original voice transcripts are kept in a hidden
+`<!-- transcript ... -->` HTML comment, and per-note revision snapshots
+(recorded before manual edits, AI prompt edits, voice edits, and restores,
+capped at 20 per note) are kept in a hidden `<!-- revisions ... -->` JSON
+comment with `-->` escaped so the file stays valid Markdown. Writes use atomic
+mode-0600 temp-file replacement (`src/private_file.rs`) without altering the
+user's folder permissions, and every file operation enforces a canonical path
+boundary check inside the inbox directory.
 
 ### Transcribe
 
@@ -226,8 +250,8 @@ In `auto` mode the hold is measured from the moment the engine receives the
 press, so the time the microphone takes to open counts toward it.
 
 History is off by default (`history.enabled`). When on, each successful
-Dictation, Translate, Ask, Image, and Screenshot job, each applied Polish
-result, and each transcribed file and Transcribe follow-up
+Dictation, Translate, Ask, Voice Inbox capture, Image, and Screenshot job, each applied Polish
+or Voice edit result, Launcher action, Voice command, and each transcribed file and Transcribe follow-up
 ([Transcribe](#transcribe)) appends an entry: the raw transcript (for Polish the original text,
 for Image the request, for Screenshot its size), the final text (pasted,
 translated, polished, the answer, or the image result), for Translate the
@@ -241,10 +265,11 @@ entries have no timings or models. A failed history write is logged as a
 category only and never fails the job.
 
 Stats are always on and hold counts only, never text: every successful job,
-launcher action, voice command, reading aloud, saved audio file, and transcribed
+launcher action, voice command, voice edit, Voice Inbox note (voice/typed, words,
+and archived count), reading aloud, saved audio file, and transcribed
 file adds to `stats.json` beside the history (`src/stats.rs`, mode 0600, written
 atomically). It keeps jobs per kind (Launcher, Voice command, Dictation,
-Translate, Ask, Polish, Images, Screenshots, Read aloud, saved audio,
+Translate, Ask, Polish, Voice Inbox, Images, Screenshots, Read aloud, saved audio,
 Transcribe), launcher app launches/switches/closes, volume/system action counts,
 most launched app names, local vs AI-routed voice command counts, cheat sheet
 peeks, words transcribed from files, distinct pictures
@@ -341,17 +366,22 @@ modes in Settings -> General -> Appearance. On macOS, system theme changes come
 through winit; on Linux through the freedesktop settings portal's `color-scheme`
 and its change signal (`ui/system_theme.rs`), falling back to the `GTK_THEME`
 name. winit reports no theme on X11, so egui alone would stay dark. All quick
-overlays (Launcher, Shortcuts cheat sheet, Ask, Polish, Image, Transcribe, and
+overlays (Launcher, Shortcuts cheat sheet, Ask, Polish, Voice Inbox, Image, Transcribe, and
 Read aloud) share a borderless floating rounded glass shell with a draggable
 header (`ui/widgets.rs`), while Settings stays a standard resizable OS window
-using the same active palette.
+using the same active palette. Common actions across all windows (Copy, Paste,
+Mic/Speak, Stop, Close/Cancel, Done, Read aloud, Play/Pause, Folder, Delete,
+Pin, Edit, Polish/Prompt, New, Save, Refresh, Capture) use a unified set of
+crisp native vector icons (`widgets::Icon` and `widgets::icon_*_button`) painted
+directly with `egui::Painter` so labels and glyphs match the active Light, Dark,
+or Dead dark theme cleanly.
 
 The official logo lives in `assets/logo/`: `logo-dark.svg` (the original, a
 dark tile) and `logo-light.svg` (light tile, dark head) for light surfaces.
 `src/icon.rs` embeds both and rasterizes them with `resvg`, so the SVGs are the
 only source. The dark logo is the window and tray icon; the Settings sidebar shows the
 variant matching the current theme, cached as a texture per size. Every
-viewport (root, Settings, pill, Ask, image, Polish, Read aloud) sets that icon and the app id
+viewport (root, Settings, pill, Ask, image, Polish, Voice Inbox, Read aloud, Transcribe, Launcher, Shortcuts) sets that icon and the app id
 `my-ai-buddy`, which is the X11 WM_CLASS, so the windows group under one panel
 entry. Preview images: `cargo test -- --ignored export_icons` writes PAM
 files to `.cache/shots/icons/`.
@@ -389,8 +419,8 @@ Alt-Tab MRU ordering intact.
   The sidebar (190 px) shows the app name with a live status line (a colored
   dot and Ready, Recording, Working, Reading aloud, or Error, from the shared
   engine state),
-  nine sections in three muted groups, **Setup** (General, Models, Hotkeys),
-  **Features** (Dictation & writing, Screen & images, Read aloud, Launcher & OS), and
+  ten sections in three muted groups, **Setup** (General, Models, Hotkeys),
+  **Features** (Dictation & writing, Voice Inbox, Screen & images, Read aloud, Launcher & OS), and
   **Activity** (History, Stats), as 32 px items with a subtle accent fill when
   selected, and at the bottom a muted "Dictate with Ctrl+/" hint from the
   configured hotkey (hidden when Dictation has none). The page is one column of at most 560 px: a 20 px title, a
@@ -421,8 +451,9 @@ Alt-Tab MRU ordering intact.
   so screenshot auto-open can skip duplicate windows and optionally raise an
   existing one).
   **Models** unifies all three AI model connections: a top **Connected models**
-  overview card lists **Speech-to-text** (Dictation, Ask & Translate voice
-  input), **Language & vision** (Polish, Translate, Ask, Read screen & images),
+  overview card lists **Speech-to-text** (Dictation, Ask, Translate, Voice edit
+  & Voice Inbox), **Language & vision** (Polish, Voice edit, Voice Inbox,
+  Translate, Ask & Vision),
   and **Text-to-speech** (Read aloud, Ask spoken answers) with their active
   model name, live status dot or spinner, and a header **Test all** action.
   Clicking any row selects its Server, Authentication (hidden when sharing the
@@ -453,8 +484,12 @@ Alt-Tab MRU ordering intact.
   a running hotkey capture, resumes the hotkeys, and drops the app into the
   tray.
   **Dictation & writing** groups Dictation (spoken language, longest recording,
-  polish dictation), Polish (open Polish window and shared style instructions
+  polish dictation), Polish & Voice edit (open Polish window, instant voice-edit
+  replace toggle, and shared style instructions
   with Reset to default), and Translate (target language).
+  **Voice Inbox** configures the Notes folder (default `~/Documents/MyAIBuddy`,
+  with Browse and Open folder), Organize with AI switch, organization prompt
+  with Reset to default, and a button to open Voice Inbox.
   **Screen & images** pairs **Read screen with AI** (Read now Area/Full screen,
   Copy text automatically, Image window Open button) with **Screenshots** (Take
   a screenshot now, Copy to clipboard, Save to file, Save folder, and After
@@ -485,8 +520,9 @@ Alt-Tab MRU ordering intact.
   inline "Clear all?" confirmation), and the entries newest first as cards paginated 25 per page, read
   from disk only while the section is open. When matching entries span more than one page, a pinned bottom pagination bar shows `Page X of Y`, Prev/Next buttons, and clickable page numbers (elided to at most 7 slots). A card's header has a kind badge in
   its own tint (Dictation blue, Translate purple "Translate to German", Ask
-  green, Polish rose, Image amber, Screenshot teal), the age, the muted "0:07 · 0.9 s" (recording length and total
-  processing time, omitted for entries without timings), and Copy; below it are
+  green, Polish rose, Voice Inbox amber, Image amber, Screenshot teal), the age, the muted "0:07 · 0.9 s" (recording length and total
+  processing time, omitted for entries without timings), and Copy (plus **Open in
+  Inbox** on Voice Inbox cards); below it are
   two lines of the result (without an overlapping hover tooltip). A click expands the card into labeled, selectable
   blocks ("You said" and "Polished", "Translation (German)", "Question" and
   "Answer", "Original" and "Polished", or "Request" and "Result"; screenshots
@@ -503,10 +539,12 @@ Alt-Tab MRU ordering intact.
   against typing at 40 words a minute, time talked, jobs done with daily rate
   and feature count), a "By feature" breakdown card (a static proportional bar
   and one row for each of Launcher, Voice command, Dictation, Translate, Ask,
-  Polish, Images, Screenshots, Read aloud, and Transcribe),
+  Polish, Voice Inbox, Images, Screenshots, Read aloud, and Transcribe, ordered
+  by most used first),
   and dedicated groups for Launcher and commands (apps controlled, system
   controls, most launched apps, local vs AI voice command routing, confirmed
-  guarded commands, and quick AI asks), Images (pictures, requests, text/table/description/answer
+  guarded commands, and quick AI asks), Voice Inbox (notes captured, voice vs
+  typed split, words saved, and triaged-to-done count), Images (pictures, requests, text/table/description/answer
   results, words, spoken questions, auto-copies, average image model time, and
   image tokens), Screenshots (taken, area and full screen, saved), Read aloud (texts, listening time and pace, words, saved audio
   files), Speed (speaking pace vs typing, transcription speed and average,
@@ -521,19 +559,22 @@ Alt-Tab MRU ordering intact.
 - **Shortcuts cheat sheet:** a toggleable borderless floating glass overlay
   (`src/ui/shortcuts.rs`, `Ctrl+Alt+/`, tray, Launcher, or Settings -> Hotkeys)
   showing every configured hotkey across two balanced columns with live keycap
-  chips, voice hotkey mode summary, and an Edit hotkeys jump button.
+  chips, voice hotkey mode summary, and an Edit hotkeys jump button. Uses
+  `ui::focus::activate` so it grabs keyboard focus reliably on X11 and closes
+  immediately on `Escape`.
 - **Status pill:** a themed floating pill (`440x44`, 1 px border) near the bottom center of the screen
   while recording, processing, reading aloud, or showing a notice. A concentric
   tinted role/state badge on the left edge (**Dictate**, **Translate**, **Ask**,
-  **Command**, **Polish**, **Screen**, **Screenshot**, **Read aloud** / **Paused**,
+  **Command**, **Polish**, **Edit**, **Inbox**, **Screen**, **Screenshot**, **Read aloud** / **Paused**,
   **Done**, or **Error**) holds the live red recording dot, inline spinner, or
   speaker glyph, balanced against matching `28 px` right-side capsule buttons
   whose invisible hit targets span the full `44 px` pill height for touchscreens.
   While recording, a scrolling waveform (one bar per 70 ms holding that span's
   loudest level, dim dots in silence) and elapsed time ("0:07") fill the middle;
   afterwards it shows "Uploading…", "Transcribing…", "Polishing…",
-  "Translating…", "Thinking…", "Understanding…", or "Reading the image…", and
-  Open/Folder buttons for saved screenshots. While reading aloud with nothing
+  "Translating…", "Thinking…", "Understanding…", "Organizing note…", or "Reading the image…",
+  Open/Folder buttons for saved screenshots, and an **Open** button for saved
+  Voice Inbox notes. While reading aloud with nothing
   else running, it shows progress ("Preparing…" or "2/5"), Previous/Next part
   buttons (`‹`/`›`), Pause/Play, and Stop.
   It never takes keyboard focus because it is an override-redirect X11 window
@@ -552,12 +593,22 @@ Alt-Tab MRU ordering intact.
   Copy, or the error in red. The follow-up result cards scroll under the
   transcript; the chips and the question field stay pinned above Copy and
   Close. Escape closes it, except while a typed question is in the field.
-- **Polish window:** 780x560 (minimum 560x420), opened by the Polish hotkey
-  (`src/ui/polish.rs`). It compares Before and After, or shows a word-level
-  Changes view, offers tone chips (Shorter, Friendlier, More formal, Simpler)
-  and a field for your own instruction, keeps the revisions, and has Copy,
-  Read aloud, and Replace (`Ctrl+Enter`; Insert when the text did not come
-  from a selection).
+- **Polish window:** 780x560 (minimum 560x420), opened by the Polish (`Ctrl+Alt+P`)
+  or Voice edit (`Ctrl+Alt+E`) hotkey (`src/ui/polish.rs`). It compares Before
+  and After, or shows a word-level Changes view, offers tone chips (Shorter,
+  Friendlier, More formal, Simpler), an inline microphone button to speak
+  refinements, and a field for your own instruction, keeps the revisions, and
+  has Copy, Read aloud, and Replace (`Ctrl+Enter`; Insert when the text did not
+  come from a selection).
+- **Voice Inbox window:** 780x600 (minimum 560x420), opened by `Ctrl+Alt+I`,
+  the tray, the Launcher, or a saved-note toast (`src/ui/inbox.rs`). Offers
+  **Inbox**, **Tasks**, **Pinned**, and **Archived** tabs, search (`/`), `#tag`
+  filter pills, date group headers, live folder sync (~1.5 s), inline quick
+  composer (`n`), **Speak** capture button, interactive `- [ ]` task checkboxes,
+  per-card **Edit**, **Voice edit**, **Prompt** (`a`), **Copy**, **Polish**,
+  **Read**, **Pin** (`p`), **Done** (`e`), and **Delete** (with confirmation),
+  collapsible **History & transcript** with 1-click **Restore**, a 6-second
+  **Undo** bar, and **Digest inbox** to synthesize active notes with the LLM.
 - **Image window:** 760x680 (minimum 480x420), near the screen center (takes focus when opened, yields when you click away), opened by a new picture (taking focus so Ctrl+V and typing work), the
   tray, or Settings. The top bar shows the picture's size with Paste, Full
   screen, Capture area, and Open…. Without a picture the window is a drop zone that lights up
@@ -584,10 +635,12 @@ Alt-Tab MRU ordering intact.
   reading's progress or the save's outcome, and Close. Escape closes it when no
   field has focus; closing forgets the text.
 
-The tray menu is grouped by separators: Dictation (start or stop), Ask,
-Translate, Polish selected text; Read a screen area, Read full screen, Image
-window, Screenshot area, Full screen screenshot; Read aloud (start or stop),
-Read aloud window; Cancel (which also stops reading); Settings; Quit. Left click opens Settings where the platform reports clicks (macOS; the
+The tray menu is grouped by separators: Launcher, Voice command, Dictation
+(start or stop), Ask, Translate, Polish selected text, Voice edit selection,
+Capture voice note, Voice Inbox; Read a screen area, Read full screen, Image
+window, Screenshot area, Full screen screenshot; Transcribe audio file; Read
+aloud (start or stop), Read aloud window; Cancel (which also stops reading);
+Keyboard shortcuts, Settings; Quit. Left click opens Settings where the platform reports clicks (macOS; the
 Linux AppIndicator protocol does not). The icon is the dark logo; while
 recording, busy, or after an error (for about 3 seconds) a red, blue, or amber
 badge with a ring in the tile colour sits on its lower right corner, drawn in
@@ -605,14 +658,15 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "version": 1,
   "stt": { "provider": "whisper", "base_url": "http://localhost:8000/v1", "model": "whisper-large-v3-turbo", "language": "en" },
   "llm": { "api": "openai", "base_url": "http://localhost:11434/v1", "model": "", "same_server": false },
-  "polish": { "enabled": true, "prompt": "<default polish prompt>" },
+  "polish": { "enabled": true, "prompt": "<default polish prompt>", "voice_edit_instant": false },
+  "inbox": { "dir": "", "organize": true, "prompt": "<default inbox prompt>" },
   "translate": { "target_language": "English" },
   "image": { "auto_copy": true },
   "transcribe": { "language": "" },
   "screenshot": { "copy_to_clipboard": true, "save_to_file": true, "save_dir": "", "after_save": "nothing", "open_folder_only_if_closed": true, "bring_folder_to_front": true },
   "tts": { "same_server": true, "base_url": "http://localhost:8000/v1", "model": "", "voice": "", "speed": 1.0, "volume": 1.0, "normalize": true, "pause_ms": 300, "clean_text": true, "voices_url": "", "read_answers": false, "read_image_results": false, "read_polish_results": false },
   "launcher": { "allow_ai": true, "ai_routing": true, "volume_step": 10, "allow_apps": true, "allow_close_apps": true, "allow_volume": true, "allow_lock_screen": true, "allow_power_actions": true },
-  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "launcher": "Ctrl+Space", "voice_command": "Ctrl+Shift+Space", "settings": "Ctrl+Alt+,", "shortcuts": "Ctrl+Alt+/", "mode": "auto", "off": [] },
+  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "voice_edit": "Ctrl+Alt+E", "inbox_capture": "Ctrl+Alt+N", "inbox": "Ctrl+Alt+I", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "launcher": "Ctrl+Space", "voice_command": "Ctrl+Shift+Space", "settings": "Ctrl+Alt+,", "shortcuts": "Ctrl+Alt+/", "mode": "auto", "off": [] },
   "output": { "method": "paste", "paste_shortcut": "auto", "restore_clipboard": true },
   "recording": { "max_seconds": 120 },
   "history": { "enabled": false, "max_entries": 1000 },
@@ -632,16 +686,25 @@ Settings window and replaced only when the user saves. It holds no secrets.
   used nor validated. Off by default and for files written before it existed.
 - `polish.prompt`: appended to the built-in polish instructions. The default
   is the prompt shown under [Default polish prompt](#default-polish-prompt).
+  `polish.voice_edit_instant` (default false) replaces the selected text in
+  place after a Voice edit instead of opening Polish for diff review first.
+- `inbox`: Voice Inbox. `dir` (empty means `~/Documents/MyAIBuddy`, supports
+  `~` expansion), `organize` (default true; cleans up spoken notes into titled
+  Markdown/tasks with tags when an LLM is configured), and `prompt` (custom
+  organization instructions).
 - `hotkeys.mode`: `auto` (tap to toggle, hold to talk; the default), `toggle`, or `hold`.
-- `hotkeys.polish`, `hotkeys.image` (read a screen area), `hotkeys.image_full`
+- `hotkeys.polish`, `hotkeys.voice_edit`, `hotkeys.inbox_capture`,
+  `hotkeys.inbox`, `hotkeys.image` (read a screen area), `hotkeys.image_full`
   (read the full screen), `hotkeys.screenshot_area`, `hotkeys.screenshot_full`,
-  `hotkeys.read_aloud`, `hotkeys.transcribe`, `hotkeys.launcher`, and
-  `hotkeys.voice_command`: added after the first three. A file from before one
+  `hotkeys.read_aloud`, `hotkeys.transcribe`, `hotkeys.launcher`,
+  `hotkeys.voice_command`, `hotkeys.settings`, and `hotkeys.shortcuts`: added
+  after the first three. A file from before one
   existed whose other hotkeys already use its default loads with it empty
   (off).
 - `hotkeys.off`: the hotkeys switched off, by name (`dictation`, `ask`,
-  `translate`, `polish`, `image`, `image_full`, `screenshot_area`,
-  `screenshot_full`, `read_aloud`, `transcribe`, `launcher`, `voice_command`); their keys stay set so switching on restores them.
+  `translate`, `polish`, `voice_edit`, `inbox_capture`, `inbox`, `image`,
+  `image_full`, `screenshot_area`, `screenshot_full`, `read_aloud`,
+  `transcribe`, `launcher`, `voice_command`, `settings`, `shortcuts`); their keys stay set so switching on restores them.
   An empty hotkey is off too, and switching it on gives it its default. An
   off hotkey is neither registered nor checked for conflicts. Older builds
   ignore this field and keep every hotkey on.
@@ -777,7 +840,8 @@ stay in memory and are dropped when the window closes; the Linux capture reads
 the X11 screen directly, and macOS `screencapture` writes a file in a
 user-only temporary folder that is read and deleted at once. What does reach
 the disk: screenshots saved by the screenshot hotkeys (PNG, when "Save to
-file" is on, the default), files from Save audio…, and, only with history on,
+file" is on, the default), Voice Inbox Markdown notes in `~/Documents/MyAIBuddy`
+(or the folder you choose), files from Save audio…, and, only with history on,
 the history file and its JPEG previews.
 Text read aloud is sent only to the voice model, and only when the user asks
 (the hotkey reads the selection at that moment); speech audio is played from
@@ -870,11 +934,14 @@ src/tray.rs          tray icon states and menu
 src/instance.rs      single instance over a Unix socket
 src/autostart.rs     Linux .desktop and macOS LaunchAgent
 src/history.rs       the opt-in history (JSON Lines)
+src/inbox.rs         local-first Markdown Voice Inbox store (YAML frontmatter, checkboxes, revisions)
+src/launcher/        in-memory app index, fuzzy search, window switcher, voice command parser & router
 src/stats.rs         counts-only usage stats
 src/private_file.rs  user-only files written atomically
 src/ui/              mod.rs (root and viewports), focus.rs (X11 user-time window activation),
-                     theme.rs, system_theme.rs, widgets.rs, task.rs, languages.rs, settings.rs
-                     (settings/voice.rs: the Read aloud section), pill.rs, ask.rs, polish.rs,
+                     theme.rs, system_theme.rs, widgets.rs (overlays and unified vector icon buttons),
+                     task.rs, languages.rs, settings.rs (settings/voice.rs: the Read aloud section),
+                     pill.rs, launcher.rs, shortcuts.rs, ask.rs, polish.rs, inbox.rs,
                      capture.rs (built-in screen selector overlay), image.rs, transcribe.rs, read_aloud.rs,
                      history_view.rs, stats_view.rs
 ```

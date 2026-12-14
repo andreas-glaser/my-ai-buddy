@@ -22,6 +22,7 @@ mod history;
 mod hotkeys;
 mod http;
 mod icon;
+mod inbox;
 mod instance;
 mod launcher;
 mod llm;

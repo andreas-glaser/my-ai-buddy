@@ -626,12 +626,21 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
     widgets::overlay_shell(ui, |ui| {
         close |= widgets::overlay_header(ui, "Transcribe", |ui| {
             let idle = !loading;
-            if ui.add_enabled(idle, egui::Button::new("Open…")).clicked() {
+            if ui
+                .add_enabled_ui(idle, |ui| {
+                    widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open…")
+                })
+                .inner
+                .clicked()
+            {
                 state.error = None;
                 state.picking.spawn(&ctx, pick::audio_file);
             }
             if ui
-                .add_enabled(idle, egui::Button::new("Paste"))
+                .add_enabled_ui(idle, |ui| {
+                    widgets::icon_button_labeled(ui, widgets::Icon::Paste, "Paste")
+                })
+                .inner
                 .on_hover_text(format!("{}+V", super::CMD_LABEL))
                 .clicked()
             {
@@ -683,7 +692,7 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                 ui.horizontal(|ui| {
                     let transcript = state.result.clone().filter(|text| !text.is_empty());
                     if let Some(text) = &transcript {
-                        if widgets::primary_button(ui, "Copy").clicked() {
+                        if widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked() {
                             state.copy(text);
                         }
                         copied_label(ui, &mut state.copied_at);
@@ -691,17 +700,16 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                             ui.colored_label(ERROR, e);
                         }
                     }
-                    if running && ui.button("Cancel").clicked() {
+                    if running
+                        && widgets::icon_button_labeled(ui, widgets::Icon::Close, "Cancel")
+                            .clicked()
+                    {
                         // Stops the pieces still to send; a request in flight may finish in the
                         // background, and its result is dropped.
                         state.abandon();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("Close")
-                                    .min_size(egui::vec2(72.0, theme::CONTROL_HEIGHT)),
-                            )
+                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0)
                             .clicked()
                         {
                             close = true;
@@ -767,8 +775,12 @@ fn follow_up_bar(
     let mut action = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        let read = if reading { "Stop" } else { "Read aloud" };
-        if widgets::chip_button(ui, read)
+        let (read_icon, read) = if reading {
+            (widgets::Icon::Stop, "Stop")
+        } else {
+            (widgets::Icon::Speaker, "Read aloud")
+        };
+        if widgets::icon_chip_button(ui, read_icon, read)
             .on_hover_text("Read the transcript aloud")
             .clicked()
         {
@@ -872,7 +884,8 @@ fn results_view(
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     widgets::busy_label(ui, &format!("{}\u{2026}", action.title()));
-                    cancel = ui.button("Cancel").clicked();
+                    cancel =
+                        widgets::icon_button_labeled(ui, widgets::Icon::Close, "Cancel").clicked();
                 });
             }
             if std::mem::take(&mut state.scroll_to_end) {
@@ -908,13 +921,17 @@ fn result_card(ui: &mut Ui, card: &mut Card, dark: bool, reading: bool, shared: 
                     );
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, "Copy").clicked()
+                        if widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked()
                             && output::copy_text(text).is_ok()
                         {
                             card.copied_at = Some(Instant::now());
                         }
-                        let read = if reading { "Stop" } else { "Read aloud" };
-                        if ui.button(read).clicked() {
+                        let (read_icon, read) = if reading {
+                            (widgets::Icon::Stop, "Stop")
+                        } else {
+                            (widgets::Icon::Speaker, "Read aloud")
+                        };
+                        if widgets::icon_button_labeled(ui, read_icon, read).clicked() {
                             shared.send(if reading {
                                 Command::StopReading
                             } else {

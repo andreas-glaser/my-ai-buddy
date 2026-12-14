@@ -15,8 +15,8 @@ use super::task::Task;
 use super::theme::{self, ERROR};
 use super::widgets::{self, Rows, Tone};
 use crate::config::{
-    self, AfterScreenshot, AppTheme, Config, DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi,
-    OutputMethod, PasteShortcut, Problem, problem_for,
+    self, AfterScreenshot, AppTheme, Config, DEFAULT_INBOX_PROMPT, DEFAULT_POLISH_PROMPT, Field,
+    HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem, problem_for,
 };
 use crate::engine::{Command, NoticeKind, Phase, Role, Shared, UiRequest, notice_is_fresh};
 use crate::hotkeys::{self, Capture, CaptureOutcome, Hotkeys};
@@ -89,8 +89,8 @@ impl ModelKind {
 
     fn purpose(self) -> &'static str {
         match self {
-            ModelKind::Speech => "Dictation, Ask & Translate voice input",
-            ModelKind::Chat => "Polish, Translate, Ask, Read screen & images",
+            ModelKind::Speech => "Dictation, Ask, Translate, Voice edit & Voice Inbox",
+            ModelKind::Chat => "Polish, Voice edit, Voice Inbox, Translate, Ask & Vision",
             ModelKind::Voice => "Read aloud, Ask spoken answers",
         }
     }
@@ -292,6 +292,7 @@ pub(super) enum Section {
     Models,
     Hotkeys,
     Writing,
+    Inbox,
     Screen,
     ReadAloud,
     Launcher,
@@ -308,6 +309,7 @@ const NAV_GROUPS: &[(&str, &[Section])] = &[
         "Features",
         &[
             Section::Writing,
+            Section::Inbox,
             Section::Screen,
             Section::ReadAloud,
             Section::Launcher,
@@ -318,11 +320,12 @@ const NAV_GROUPS: &[(&str, &[Section])] = &[
 
 impl Section {
     #[cfg(test)]
-    const ALL: [Section; 9] = [
+    const ALL: [Section; 10] = [
         Section::General,
         Section::Models,
         Section::Hotkeys,
         Section::Writing,
+        Section::Inbox,
         Section::Screen,
         Section::ReadAloud,
         Section::Launcher,
@@ -336,6 +339,7 @@ impl Section {
             Section::Models => "Models",
             Section::Hotkeys => "Hotkeys",
             Section::Writing => "Dictation & writing",
+            Section::Inbox => "Voice Inbox",
             Section::Screen => "Screen & images",
             Section::ReadAloud => "Read aloud",
             Section::Launcher => "Launcher & OS",
@@ -358,7 +362,10 @@ impl Section {
                 "Switch a hotkey off to free its keys. Change records new keys: hold the modifiers and press one key."
             }
             Section::Writing => {
-                "Spoken language, recording length, writing style polish, and translation target."
+                "Spoken language, recording length, writing style polish, voice edits, and translation target."
+            }
+            Section::Inbox => {
+                "Zero-friction voice and typed notes saved as plain Markdown files in a folder you choose."
             }
             Section::Screen => {
                 "Read text or ask about your screen with a vision model, or take plain screenshots."
@@ -552,6 +559,7 @@ pub struct Settings {
     capture_error: Option<(Field, String)>,
     keychain_error: Option<String>,
     folder_pick: Task<Result<Option<PathBuf>, String>>,
+    inbox_folder_pick: Task<Result<Option<PathBuf>, String>>,
     history: HistoryView,
     stats_view: StatsView,
 }
@@ -606,6 +614,9 @@ fn copy_field(dst: &mut Config, src: &Config, field: Field) {
         Field::HotkeyAsk => dst.hotkeys.copy_role(&src.hotkeys, Role::Ask),
         Field::HotkeyTranslate => dst.hotkeys.copy_role(&src.hotkeys, Role::Translate),
         Field::HotkeyPolish => dst.hotkeys.copy_role(&src.hotkeys, Role::Polish),
+        Field::HotkeyVoiceEdit => dst.hotkeys.copy_role(&src.hotkeys, Role::VoiceEdit),
+        Field::HotkeyInboxCapture => dst.hotkeys.copy_role(&src.hotkeys, Role::InboxCapture),
+        Field::HotkeyInbox => dst.hotkeys.copy_role(&src.hotkeys, Role::Inbox),
         Field::HotkeyImage => dst.hotkeys.copy_role(&src.hotkeys, Role::Image),
         Field::HotkeyImageFull => dst.hotkeys.copy_role(&src.hotkeys, Role::ImageFull),
         Field::HotkeyScreenshotArea => dst.hotkeys.copy_role(&src.hotkeys, Role::ScreenshotArea),
@@ -705,6 +716,7 @@ impl Settings {
             capture_error: None,
             keychain_error: None,
             folder_pick: Task::idle(),
+            inbox_folder_pick: Task::idle(),
             history: HistoryView::new(),
             stats_view: StatsView::new(),
         };
@@ -845,6 +857,19 @@ impl Settings {
             match result {
                 Ok(Some(path)) => {
                     self.draft.screenshot.save_dir = path.to_string_lossy().into_owned();
+                    self.commit = true;
+                }
+                Ok(None) => {}
+                Err(e) => self.feedback.failed(e),
+            }
+        }
+        if let Some(result) = self
+            .inbox_folder_pick
+            .poll_or(|| Err("The folder dialog stopped".into()))
+        {
+            match result {
+                Ok(Some(path)) => {
+                    self.draft.inbox.dir = path.to_string_lossy().into_owned();
                     self.commit = true;
                 }
                 Ok(None) => {}
@@ -1117,6 +1142,7 @@ impl Settings {
                                 Section::Models => self.models(ui, &ctx),
                                 Section::Hotkeys => self.hotkeys(ui, shared),
                                 Section::Writing => self.writing(ui, shared),
+                                Section::Inbox => self.inbox_section(ui, &ctx, shared),
                                 Section::Screen => self.screen(ui, &ctx, shared),
                                 Section::ReadAloud => self.read_aloud(ui, &ctx, shared),
                                 Section::Launcher => self.launcher_page(ui, &ctx, shared),
@@ -1732,18 +1758,37 @@ impl Settings {
         );
 
         let polish_key = hotkeys::label(self.config.hotkeys.active(Role::Polish));
+        let voice_edit_key = hotkeys::label(self.config.hotkeys.active(Role::VoiceEdit));
         let polish_sub = if polish_key.is_empty() {
             "Paste or type text directly to compare before and after.".to_string()
         } else {
             format!("Select text and press {polish_key}, or open to paste text directly.")
         };
-        let style_enabled = self.draft.polish.enabled || self.draft.hotkeys.is_on(Role::Polish);
-        widgets::group(ui, Some("Polish"), |rows| {
+        let voice_edit_sub = if voice_edit_key.is_empty() {
+            "Off: review the diff in Polish first. On: replace selected text directly.".to_string()
+        } else {
+            format!(
+                "Select text, press {voice_edit_key}, and speak an edit. Off reviews in Polish first; On replaces right away."
+            )
+        };
+        let style_enabled = self.draft.polish.enabled
+            || self.draft.hotkeys.is_on(Role::Polish)
+            || self.draft.hotkeys.is_on(Role::VoiceEdit);
+        widgets::group(ui, Some("Polish & voice edits"), |rows| {
             rows.row("Polish window", Some(&polish_sub), |ui| {
                 if ui.button("Open").clicked() {
                     shared.request_ui(UiRequest::ShowPolish);
                 }
             });
+            rows.row(
+                "Replace directly on voice edit",
+                Some(&voice_edit_sub),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.polish.voice_edit_instant) {
+                        self.commit = true;
+                    }
+                },
+            );
             rows.block(|ui| {
                 ui.label(RichText::new("Style instructions").color(ui.visuals().text_color()));
                 ui.label(
@@ -1813,6 +1858,137 @@ impl Settings {
         if jump_hotkeys {
             self.jump = Some(Section::Hotkeys);
         }
+    }
+
+    fn inbox_section(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
+        let capture_key = hotkeys::label(self.config.hotkeys.active(Role::InboxCapture));
+        let open_key = hotkeys::label(self.config.hotkeys.active(Role::Inbox));
+        let capture_sub = if capture_key.is_empty() {
+            "Speak a quick thought from anywhere without leaving your current app.".to_string()
+        } else {
+            format!("Press {capture_key} anywhere to capture a voice note without stealing focus.")
+        };
+        let open_sub = if open_key.is_empty() {
+            "Browse, check off tasks, pin, archive, or digest your captured notes.".to_string()
+        } else {
+            format!("Press {open_key} to toggle the floating Voice Inbox triage window.")
+        };
+
+        widgets::group(ui, Some("Quick actions"), |rows| {
+            rows.row("Voice Inbox window", Some(&open_sub), |ui| {
+                if ui.button("Open").clicked() {
+                    shared.request_ui(UiRequest::OpenInbox(None));
+                }
+            });
+            rows.row("Capture voice note", Some(&capture_sub), |ui| {
+                if widgets::mic_pill_button(ui, "Speak now", true, false, theme::CONTROL_HEIGHT)
+                    .clicked()
+                {
+                    shared.send(Command::Toggle(Role::InboxCapture));
+                }
+            });
+        });
+
+        let inbox_dir = self.draft.inbox_dir();
+        let dir_label = inbox_dir
+            .as_deref()
+            .map(home_relative)
+            .unwrap_or_else(|| "Not set".into());
+        let dir_exists = inbox_dir.as_deref().is_some_and(Path::is_dir);
+        let dir_sub = if dir_exists || inbox_dir.is_none() {
+            dir_label.clone()
+        } else {
+            format!("{dir_label} (created on first note)")
+        };
+
+        widgets::group(ui, Some("Markdown folder"), |rows| {
+            rows.row_with(
+                true,
+                |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label("Notes folder");
+                        let full = inbox_dir
+                            .as_deref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&dir_sub).small().color(theme::muted(ui)),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&full);
+                    });
+                },
+                |ui| {
+                    if !self.draft.inbox.dir.trim().is_empty() && ui.button("Reset").clicked() {
+                        self.draft.inbox.dir.clear();
+                        self.commit = true;
+                    }
+                    if ui
+                        .add_enabled_ui(dir_exists, |ui| {
+                            widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open")
+                        })
+                        .inner
+                        .clicked()
+                        && let Some(dir) = &inbox_dir
+                        && let Err(e) = folder::open(dir)
+                    {
+                        self.feedback.failed(e);
+                    }
+                    if ui
+                        .add_enabled_ui(!self.inbox_folder_pick.running(), |ui| {
+                            widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Choose…")
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        self.inbox_folder_pick.spawn(ctx, pick::folder);
+                    }
+                },
+            );
+            rows.note(
+                "Each note is a plain .md file with YAML frontmatter — point this at an Obsidian vault or Syncthing folder to sync automatically.",
+                false,
+            );
+        });
+
+        widgets::group(ui, Some("AI organization"), |rows| {
+            rows.row(
+                "Organize voice captures with AI",
+                Some("Adds a short title, cleans filler words, turns tasks into - [ ] checkboxes, and tags topics."),
+                |ui| {
+                    if widgets::switch(ui, &mut self.draft.inbox.organize) {
+                        self.commit = true;
+                    }
+                },
+            );
+            rows.block(|ui| {
+                ui.label(RichText::new("Organization style").color(ui.visuals().text_color()));
+                ui.label(
+                    RichText::new(
+                        "Guides how spoken captures are formatted. Raw transcripts remain tucked inside each note.",
+                    )
+                    .small()
+                    .color(theme::muted(ui)),
+                );
+                ui.add_space(6.0);
+                ui.add_enabled_ui(self.draft.inbox.organize, |ui| {
+                    let response = ui.add(
+                        egui::TextEdit::multiline(&mut self.draft.inbox.prompt)
+                            .desired_rows(4)
+                            .desired_width(f32::INFINITY),
+                    );
+                    self.commit |= response.lost_focus();
+                    ui.add_space(6.0);
+                    if ui.button("Reset to default").clicked() {
+                        self.draft.inbox.prompt = DEFAULT_INBOX_PROMPT.to_string();
+                        self.commit = true;
+                    }
+                });
+            });
+        });
     }
 
     fn screen(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
@@ -1940,7 +2116,10 @@ impl Settings {
                     },
                     |ui| {
                         if ui
-                            .add_enabled(dir_exists, egui::Button::new("Open"))
+                            .add_enabled_ui(dir_exists, |ui| {
+                                widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open")
+                            })
+                            .inner
                             .clicked()
                             && let Some(dir) = &save_dir
                             && let Err(e) = folder::open(dir)
@@ -1948,7 +2127,10 @@ impl Settings {
                             self.feedback.failed(e);
                         }
                         if ui
-                            .add_enabled(!self.folder_pick.running(), egui::Button::new("Choose…"))
+                            .add_enabled_ui(!self.folder_pick.running(), |ui| {
+                                widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Choose…")
+                            })
+                            .inner
                             .clicked()
                         {
                             self.folder_pick.spawn(ctx, pick::folder);
@@ -2031,7 +2213,8 @@ impl Settings {
                     }
                 });
                 rows.row("Installed apps", Some(&app_count_sub), |ui| {
-                    if ui.button("Rescan").clicked() {
+                    if widgets::icon_button_labeled(ui, widgets::Icon::Refresh, "Rescan").clicked()
+                    {
                         let wake = ctx.clone();
                         crate::launcher::rescan_index_async(move || wake.request_repaint());
                     }
@@ -2058,7 +2241,9 @@ impl Settings {
         };
         widgets::group(ui, Some("Voice commands"), |rows| {
             rows.row("Speak a command", Some(&voice_sub), |ui| {
-                if ui.button("Listen now").clicked() {
+                if widgets::mic_pill_button(ui, "Listen now", true, false, theme::CONTROL_HEIGHT)
+                    .clicked()
+                {
                     shared.send(Command::Toggle(Role::VoiceCommand));
                 }
             });
@@ -2271,13 +2456,20 @@ impl Settings {
         if let Some((original, polished)) = changes.reopen_polish {
             shared.send(Command::PolishOpen { original, polished });
         }
+        if let Some(note_id) = changes.reopen_inbox {
+            shared.request_ui(UiRequest::OpenInbox(Some(note_id)));
+        }
     }
 }
 
 const HOTKEY_GROUPS: &[(&str, &[Role])] = &[
     ("Launcher", &[Role::Launcher, Role::VoiceCommand]),
     ("Voice", &[Role::Dictation, Role::Translate, Role::Ask]),
-    ("Selected text", &[Role::Polish, Role::ReadAloud]),
+    (
+        "Selected text",
+        &[Role::Polish, Role::VoiceEdit, Role::ReadAloud],
+    ),
+    ("Voice Inbox", &[Role::InboxCapture, Role::Inbox]),
     ("Read screen (AI)", &[Role::ImageFull, Role::Image]),
     ("Screenshots", &[Role::ScreenshotFull, Role::ScreenshotArea]),
     ("Audio files", &[Role::Transcribe]),
@@ -2425,7 +2617,9 @@ fn key_row(rows: &mut Rows<'_>, key: &mut KeyField) -> KeyAction {
         None => "Reading the keychain…",
     };
     rows.row("API key", Some(sub), |ui| {
-        if key.stored == Some(true) && widgets::danger_button(ui, "Remove").clicked() {
+        if key.stored == Some(true)
+            && widgets::icon_danger_button(ui, widgets::Icon::Trash, "Remove").clicked()
+        {
             action = KeyAction::Remove;
         }
         if ui.button(if key.shown { "Hide" } else { "Show" }).clicked() {

@@ -88,7 +88,7 @@ impl StatsView {
             ui.add(
                 egui::Label::new(
                     RichText::new(
-                        "Nothing counted yet. Launch an app, speak a voice command, dictate, polish text, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
+                        "Nothing counted yet. Launch an app, speak a voice command, dictate, polish or voice-edit text, capture a voice note, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
                     )
                     .color(theme::muted(ui)),
                 )
@@ -101,6 +101,7 @@ impl StatsView {
             ui.add_space(8.0);
             feature_breakdown(ui, &feature_rows(&stats), stats.jobs());
             facts(ui, "Launcher and commands", &launcher_facts(&stats));
+            facts(ui, "Voice Inbox", &inbox_facts(&stats));
             facts(ui, "Images", &image_facts(&stats));
             facts(ui, "Screenshots", &screenshot_facts(&stats));
             facts(ui, "Read aloud", &read_aloud_facts(&stats));
@@ -156,7 +157,7 @@ impl StatsView {
             ui.label("Reset all stats?");
         } else if ui
             .add_enabled_ui(!self.reset.running(), |ui| {
-                widgets::danger_button(ui, "Reset stats")
+                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Reset stats")
             })
             .inner
             .clicked()
@@ -285,11 +286,11 @@ fn hero_tiles(s: &Stats, now: u64) -> [Tile; 4] {
     let days = elapsed_days(now, s.since);
     let jobs_detail = if days >= 1 {
         format!(
-            "{} \u{b7} {features} of 10 features",
+            "{} \u{b7} {features} of 11 features",
             daily_rate(s.jobs(), days)
         )
     } else {
-        format!("{features} of 10 features used")
+        format!("{features} of 11 features used")
     };
     [
         Tile {
@@ -323,7 +324,8 @@ fn join_parts(parts: &[String], fallback: &str) -> String {
     }
 }
 
-fn feature_rows(s: &Stats) -> [FeatureRow; 10] {
+/// All 11 features ordered by most used first, keeping canonical order on ties.
+fn feature_rows(s: &Stats) -> [FeatureRow; 11] {
     let launcher_detail = if s.launcher_runs == 0 && s.launcher_ai_asks == 0 {
         "Not used yet".into()
     } else {
@@ -411,10 +413,31 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 10] {
 
     let polish_detail = if s.polishes == 0 {
         "Not used yet".into()
-    } else if s.polish_words > 0 {
-        format!("{} words polished", compact(s.polish_words))
     } else {
-        "Selected text".into()
+        let mut parts = Vec::new();
+        if s.polish_words > 0 {
+            parts.push(format!("{} words polished", compact(s.polish_words)));
+        }
+        if s.voice_edits > 0 {
+            parts.push(format!("{} by voice", group_digits(s.voice_edits)));
+        }
+        join_parts(&parts, "Selected text")
+    };
+
+    let inbox_detail = if s.inbox_notes == 0 {
+        "Not used yet".into()
+    } else {
+        let mut parts = Vec::new();
+        if s.inbox_voice_notes > 0 {
+            parts.push(format!("{} voice", group_digits(s.inbox_voice_notes)));
+        }
+        if s.inbox_words > 0 {
+            parts.push(format!("{} words", compact(s.inbox_words)));
+        }
+        if s.inbox_archived > 0 {
+            parts.push(format!("{} done", group_digits(s.inbox_archived)));
+        }
+        join_parts(&parts, "Voice notes")
     };
 
     let image_detail = if s.images == 0 {
@@ -476,7 +499,7 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 10] {
         join_parts(&parts, "Audio files")
     };
 
-    [
+    let mut rows = [
         FeatureRow {
             label: "Launcher",
             tint: Tint::Blue,
@@ -514,6 +537,12 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 10] {
             detail: polish_detail,
         },
         FeatureRow {
+            label: "Voice Inbox",
+            tint: Tint::Amber,
+            count: s.inbox_notes,
+            detail: inbox_detail,
+        },
+        FeatureRow {
             label: "Images",
             tint: Tint::Amber,
             count: s.images,
@@ -537,7 +566,9 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 10] {
             count: s.transcriptions,
             detail: transcribe_detail,
         },
-    ]
+    ];
+    rows.sort_by_key(|row| std::cmp::Reverse(row.count));
+    rows
 }
 
 fn launcher_facts(s: &Stats) -> Vec<Fact> {
@@ -643,7 +674,7 @@ fn fun_facts(s: &Stats) -> Vec<Fact> {
                 plural(s.languages.len() as u64, "language", "languages")
             )
         } else if s.active_features() >= 6 {
-            format!("All-rounder ({} of 10 tools used)", s.active_features())
+            format!("All-rounder ({} of 11 tools used)", s.active_features())
         } else if s.dictations > 0 {
             "Hands-free writer".into()
         } else {
@@ -701,6 +732,31 @@ fn fun_facts(s: &Stats) -> Vec<Fact> {
             "Cheat sheet peeks",
             plural(s.shortcuts_opened, "time", "times"),
         ));
+    }
+    facts
+}
+
+fn inbox_facts(s: &Stats) -> Vec<Fact> {
+    if s.inbox_notes == 0 {
+        return Vec::new();
+    }
+    let mut facts = vec![("Notes captured", group_digits(s.inbox_notes))];
+    let typed = s.inbox_notes.saturating_sub(s.inbox_voice_notes);
+    let mut sources = Vec::new();
+    if s.inbox_voice_notes > 0 {
+        sources.push(format!("{} by voice", group_digits(s.inbox_voice_notes)));
+    }
+    if typed > 0 {
+        sources.push(format!("{} typed", group_digits(typed)));
+    }
+    if !sources.is_empty() {
+        facts.push(("Capture source", sources.join(" \u{b7} ")));
+    }
+    if s.inbox_words > 0 {
+        facts.push(("Words saved", group_digits(s.inbox_words)));
+    }
+    if s.inbox_archived > 0 {
+        facts.push(("Triaged to done", plural(s.inbox_archived, "note", "notes")));
     }
     facts
 }
@@ -969,7 +1025,7 @@ fn tiles(ui: &mut Ui, tiles: &[Tile]) {
 
 /// Static proportional bar + one row per feature, so every capability is shown
 /// without truncation.
-fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow; 10], total: u64) {
+fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow], total: u64) {
     let dark = theme::is_dark(ui);
     let muted_dot = theme::muted(ui).gamma_multiply(0.45);
     widgets::group(ui, Some("By feature"), |rows| {
@@ -1125,12 +1181,16 @@ mod tests {
     }
 
     #[test]
-    fn feature_breakdown_always_lists_all_five_features() {
+    fn feature_breakdown_lists_all_features_most_used_first() {
         let stats = Stats {
+            launcher_runs: 10,
+            dictations: 769,
+            questions: 10,
             images: 4,
             image_pictures: 3,
             image_words: 600,
             image_tables: 2,
+            screenshots: 462,
             ..Stats::default()
         };
         let rows = feature_rows(&stats);
@@ -1138,21 +1198,22 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Launcher",
-                "Voice command",
                 "Dictation",
-                "Translate",
-                "Ask",
-                "Polish",
-                "Images",
                 "Screenshots",
+                "Launcher",
+                "Ask",
+                "Images",
+                "Voice command",
+                "Translate",
+                "Polish",
+                "Voice Inbox",
                 "Read aloud",
-                "Transcribe"
+                "Transcribe",
             ]
         );
-        assert_eq!(rows[0].detail, "Not used yet");
-        assert_eq!(rows[6].count, 4);
-        assert_eq!(rows[6].detail, "3 pictures · 600 words · 2 tables");
+        assert_eq!(rows[4].count, 4);
+        assert_eq!(rows[4].detail, "3 pictures · 600 words · 2 tables");
+        assert_eq!(rows[5].detail, "Not used yet");
     }
 
     #[test]
@@ -1284,7 +1345,7 @@ mod tests {
         let tiles = hero_tiles(&stats, 1_000 + 10 * 86_400);
         assert_eq!(tiles[1].detail, "4.0\u{d7} typing speed (40 wpm)");
         assert_eq!(tiles[3].value, "150");
-        assert_eq!(tiles[3].detail, "15/day \u{b7} 5 of 10 features");
+        assert_eq!(tiles[3].detail, "15/day \u{b7} 5 of 11 features");
     }
 
     #[test]

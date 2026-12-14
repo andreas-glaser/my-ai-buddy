@@ -692,7 +692,15 @@ fn show_confirm(ui: &mut Ui, state: &mut LauncherState, shared: &Shared, p: &Pal
                     confirm = true;
                 }
                 ui.add_space(6.0);
-                if widgets::overlay_button(ui, "Cancel (Esc)", Vec2::new(96.0, 28.0), false) {
+                if widgets::icon_overlay_button(
+                    ui,
+                    widgets::Icon::Close,
+                    "Cancel (Esc)",
+                    28.0,
+                    false,
+                )
+                .clicked()
+                {
                     cancel = true;
                 }
             });
@@ -929,7 +937,9 @@ fn show_ai(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if let Some(Ok(text)) = answer {
-                        if widgets::overlay_button(ui, "Copy", Vec2::new(56.0, 26.0), true) {
+                        if widgets::icon_overlay_button(ui, widgets::Icon::Copy, "Copy", 26.0, true)
+                            .clicked()
+                        {
                             match output::copy_text(text) {
                                 Ok(()) => {
                                     *copied_at = Some(Instant::now());
@@ -938,8 +948,14 @@ fn show_ai(
                                 Err(e) => *copy_error = Some(e),
                             }
                         }
-                        let read_label = if reading { "Stop" } else { "Read aloud" };
-                        if widgets::overlay_button(ui, read_label, Vec2::new(78.0, 26.0), true) {
+                        let (read_icon, read_label) = if reading {
+                            (widgets::Icon::Stop, "Stop")
+                        } else {
+                            (widgets::Icon::Speaker, "Read aloud")
+                        };
+                        if widgets::icon_overlay_button(ui, read_icon, read_label, 26.0, true)
+                            .clicked()
+                        {
                             shared.send(if reading {
                                 Command::StopReading
                             } else {
@@ -1187,6 +1203,7 @@ fn fallback_icon_glyph(action: &Action, title: &str) -> String {
         Action::Reboot => "↻".into(),
         Action::Shutdown => "⏻".into(),
         Action::LogOut => "↪".into(),
+        Action::AddInboxNote(_) => "+".into(),
         Action::AskAi(_) => "✦".into(),
         _ => title
             .chars()

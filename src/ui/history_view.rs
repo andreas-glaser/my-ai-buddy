@@ -88,11 +88,13 @@ pub struct Changes {
     pub max_entries: Option<u32>,
     pub reopen_image: Option<Arc<Picture>>,
     pub reopen_polish: Option<(String, String)>,
+    pub reopen_inbox: Option<String>,
 }
 
 enum Reopen {
     Image(Arc<Picture>),
     Polish(String, String),
+    Inbox(String),
 }
 
 enum RowAction {
@@ -103,6 +105,7 @@ enum RowAction {
     RevealFile(PathBuf),
     Reopen,
     ReopenPolish,
+    ReopenInbox,
     TogglePreview,
 }
 
@@ -362,6 +365,7 @@ impl HistoryView {
                     (KindFilter::Only(Kind::Translate), "Translate".to_string()),
                     (KindFilter::Only(Kind::Ask), "Ask".to_string()),
                     (KindFilter::Only(Kind::Polish), "Polish".to_string()),
+                    (KindFilter::Only(Kind::Inbox), "Voice Inbox".to_string()),
                     (KindFilter::Only(Kind::Image), "Image".to_string()),
                     (KindFilter::Only(Kind::Screenshot), "Screenshot".to_string()),
                     (KindFilter::Only(Kind::Transcribe), "Transcribe".to_string()),
@@ -410,6 +414,7 @@ impl HistoryView {
                 Some(Reopen::Polish(original, polished)) => {
                     changes.reopen_polish = Some((original, polished));
                 }
+                Some(Reopen::Inbox(note_id)) => changes.reopen_inbox = Some(note_id),
                 None => {}
             }
         }
@@ -537,7 +542,7 @@ impl HistoryView {
             ui.label("Clear all?");
         } else if ui
             .add_enabled_ui(!self.clear.running() && !self.entries.is_empty(), |ui| {
-                widgets::danger_button(ui, "Clear history")
+                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Clear history")
             })
             .inner
             .clicked()
@@ -635,6 +640,11 @@ impl HistoryView {
                 .entries
                 .get(index)
                 .map(|e| Reopen::Polish(e.transcript.clone(), e.output.clone())),
+            Some((index, RowAction::ReopenInbox)) => self
+                .entries
+                .get(index)
+                .and_then(|e| e.file.clone())
+                .map(Reopen::Inbox),
             Some((_, RowAction::TogglePreview)) => {
                 self.preview_expanded = !self.preview_expanded;
                 None
@@ -660,6 +670,7 @@ pub fn kind_color(kind: Kind, dark: bool) -> Color32 {
         Kind::Translate => Tint::Purple,
         Kind::Ask => Tint::Green,
         Kind::Polish => Tint::Rose,
+        Kind::Inbox => Tint::Amber,
         Kind::Image => Tint::Amber,
         Kind::Screenshot => Tint::Teal,
         Kind::Transcribe => Tint::Purple,
@@ -727,6 +738,7 @@ pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
     if let Some(llm) = timings.llm_ms {
         let label = match entry.kind {
             Kind::Dictation | Kind::Polish => "Polish",
+            Kind::Inbox => "Organize",
             Kind::Translate => "Translation",
             Kind::Ask => "Answer",
             Kind::Image => "Reading",
@@ -874,6 +886,7 @@ fn blocks(entry: &Entry) -> Vec<(String, &str)> {
         ),
         Kind::Ask => ("Question".to_string(), "Answer".to_string()),
         Kind::Polish => ("Original".to_string(), "Polished".to_string()),
+        Kind::Inbox => ("You said".to_string(), "Saved note".to_string()),
         Kind::Image => ("Request".to_string(), "Result".to_string()),
         // A follow-up (Summary, a question, ...) ran the language model.
         Kind::Transcribe if entry.timings.is_some_and(|t| t.llm_ms.is_some()) => {
@@ -912,7 +925,7 @@ fn copy_button(ui: &mut Ui, copied: bool) -> bool {
         ui.label(RichText::new("Copied").small().color(theme::OK));
         false
     } else {
-        quiet_button(ui, "Copy")
+        widgets::icon_quiet_button(ui, widgets::Icon::Copy, "Copy")
     }
 }
 
@@ -1029,7 +1042,7 @@ fn expanded_row(
                         if let Some(file) = entry.file.as_deref()
                             && Path::new(file).is_file()
                         {
-                            if quiet_button(ui, "Folder") {
+                            if widgets::icon_quiet_button(ui, widgets::Icon::Folder, "Folder") {
                                 action = Some(RowAction::RevealFile(PathBuf::from(file)));
                             }
                             if quiet_button(ui, "Open") {
@@ -1045,6 +1058,10 @@ fn expanded_row(
                     } else if entry.kind == Kind::Polish {
                         if quiet_button(ui, "Reopen") {
                             action = Some(RowAction::ReopenPolish);
+                        }
+                    } else if entry.kind == Kind::Inbox && entry.file.is_some() {
+                        if quiet_button(ui, "Open in Inbox") {
+                            action = Some(RowAction::ReopenInbox);
                         }
                     } else if entry.image.is_some()
                         && preview.texture.is_some()

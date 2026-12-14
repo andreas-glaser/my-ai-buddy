@@ -15,15 +15,19 @@ use crate::hotkeys;
 pub const SIZE: [f32; 2] = [780.0, 560.0];
 pub const MIN_SIZE: [f32; 2] = [640.0, 440.0];
 
-/// Left column groups (7 shortcuts).
+/// Left column groups (8 shortcuts).
 pub const LEFT_GROUPS: &[(&str, &[Role])] = &[
     ("Launcher", &[Role::Launcher, Role::VoiceCommand]),
     ("Voice", &[Role::Dictation, Role::Translate, Role::Ask]),
-    ("Selected text", &[Role::Polish, Role::ReadAloud]),
+    (
+        "Selected text",
+        &[Role::Polish, Role::VoiceEdit, Role::ReadAloud],
+    ),
 ];
 
-/// Right column groups (7 shortcuts).
+/// Right column groups (9 shortcuts).
 pub const RIGHT_GROUPS: &[(&str, &[Role])] = &[
+    ("Voice Inbox", &[Role::InboxCapture, Role::Inbox]),
     ("Read screen (AI)", &[Role::ImageFull, Role::Image]),
     ("Screenshots", &[Role::ScreenshotFull, Role::ScreenshotArea]),
     ("Audio files", &[Role::Transcribe]),
@@ -62,9 +66,8 @@ pub fn show(
     shared: &Shared,
 ) -> bool {
     let ctx = ui.ctx().clone();
-    if state.just_opened {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        state.just_opened = false;
+    if std::mem::take(&mut state.just_opened) {
+        super::focus::activate(&ctx, super::SHORTCUTS_TITLE);
     }
     let mut close = ctx.input(|i| {
         i.viewport().close_requested()
@@ -276,12 +279,15 @@ fn draw_chip(ui: &mut Ui, text: &str, active: bool, p: &Palette) {
 
 fn role_hint(role: Role) -> &'static str {
     match role {
-        Role::Launcher => "Apps, OS commands, or ? to ask AI",
+        Role::Launcher => "Apps, OS commands, + note, or ? AI",
         Role::VoiceCommand => "Speak an app or OS command directly",
         Role::Dictation => "Speak and paste polished text",
         Role::Translate => "Speak and paste a translation",
         Role::Ask => "Speak a question for a quick answer",
+        Role::InboxCapture => "Speak a quick note into Voice Inbox",
+        Role::Inbox => "Open or toggle the Voice Inbox window",
         Role::Polish => "Review and improve selected text",
+        Role::VoiceEdit => "Speak an edit instruction for selected text",
         Role::ReadAloud => "Speak selected or copied text",
         Role::ImageFull => "Read or describe the full screen",
         Role::Image => "Read or describe a screen region",
