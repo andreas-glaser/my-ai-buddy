@@ -6,6 +6,20 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Voice-directed text edits, a local-first Markdown Voice Inbox, unified native vector icon buttons across every screen, and UI/UX polish.
+
+- Voice-directed edits (`Ctrl+Alt+E`): select text in any app, press `Ctrl+Alt+E`, and speak an editing instruction (for example, *"make this friendlier and turn it into three bullet points"*). Checks that text is selected *before* recording so you never dictate against an empty selection, opens Polish with a word-level Before/After diff (`Ctrl+Enter` replaces), or replaces in place when **Settings → Features → Dictation & writing → Replace immediately** is enabled. Also adds an inline microphone button inside the Polish window for spoken follow-up refinements and inside the Image window to speak questions about a picture.
+- Voice Inbox (`Ctrl+Alt+N` capture / `Ctrl+Alt+I` triage window / Launcher `+ <note>`):
+  - Zero-friction capture anywhere without stealing focus; when an LLM is configured, automatically generates a title, cleaned Markdown body or `- [ ]` task list, and `#tags` while keeping the raw voice transcript accessible.
+  - Local-first plain `.md` files in `~/Documents/MyAIBuddy` (configurable in **Settings → Features → Voice Inbox**) with clean `YYYY-MM-DD-slug.md` filenames and Obsidian-compatible YAML frontmatter (preserving unknown frontmatter fields and block-list tags). External `.md` files created or edited in the folder appear automatically via live folder sync.
+  - Floating glass triage window with **Inbox**, **Tasks**, **Pinned**, and **Archived** tabs, instant search (`/`), `#tag` filter pills, date section headers, interactive `- [ ]` checkboxes, inline composer (`n`), manual editor, 1-click **Voice edit** and inline **Prompt** (`a`) per note, collapsible **History & transcript** with per-note revision snapshots and 1-click **Restore**, a 6-second **Undo** banner, handoff to Polish/Read aloud, and **Digest inbox** to synthesize active notes.
+  - Integrated across History (`Voice Inbox` filter + **Open in Inbox** button), Stats (new **Voice Inbox** section and 11-feature breakdown), Tray, Launcher, Settings, and the Shortcuts cheat sheet.
+- Unified native vector icon buttons: cohesive crisp vector icons paired with clear labels across every screen (Copy, Paste, Mic/Speak, Stop, Cancel/Close, Done, Read aloud, Play/Pause, Folder, Delete, Pin, Edit, Polish/Prompt, New, Save, Refresh, Capture) with proper contrast in Light, Dark, and Dead dark themes.
+- Stats breakdown ordering: the **By feature** bar and list in Settings → Activity → Stats are now sorted most-used-first.
+- X11 focus polish: hardened window activation retries in `ui/focus.rs` and wired the Shortcuts cheat sheet (`Ctrl+Alt+/`) through it so it reliably grabs focus on X11 and closes immediately on `Escape`.
+
 ## [0.4.0] - 2026-12-11
 
 Spotlight-style app & AI launcher, direct voice commands, unified floating overlays with Light/Dark/Dead dark themes, and a floating shortcuts cheat sheet.
@@ -53,7 +67,8 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.1.0...v0.2.0
