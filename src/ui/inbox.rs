@@ -476,9 +476,16 @@ pub fn show(
                     });
             });
 
-        // Main scrollable content.
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(Margin::symmetric(16, 12)))
+        // Pinned filter/search/banner controls sit above the feed so the note
+        // list scrolls edge-to-edge with its scrollbar in the right gutter.
+        egui::Panel::top("inbox-controls")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(Margin {
+                left: 16,
+                right: 16,
+                top: 12,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
                 // Filter tabs + Search bar.
                 filter_and_search_bar(ui, state, counts, dark);
@@ -522,11 +529,22 @@ pub fn show(
                     digest_card(ui, state, config, shared, dark, amber);
                     ui.add_space(10.0);
                 }
+            });
 
-                // Note feed.
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
+        // Main scrollable note feed.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                widgets::scroll_pane(
+                    ui,
+                    Margin {
+                        left: 16,
+                        right: 16,
+                        top: 0,
+                        bottom: 12,
+                    },
+                    None,
+                    |ui| {
                         if state.load.running() && state.notes.is_empty() {
                             widgets::busy_label(ui, "Loading notes…");
                             return;
@@ -584,7 +602,8 @@ pub fn show(
                         if mutated {
                             state.loaded_rev = None;
                         }
-                    });
+                    },
+                );
             });
     });
 

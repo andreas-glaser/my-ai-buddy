@@ -117,45 +117,44 @@ pub fn show(
                     });
             });
 
-        // Two-column scrollable body.
+        // Two-column scrollable body: scroll edge-to-edge so the overlay
+        // scrollbar stays in the right gutter instead of over the cards.
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(Margin::symmetric(16, 12)))
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let gap = 12.0;
-                        let col_w = ((ui.available_width() - gap) / 2.0).max(240.0);
-                        ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(col_w, 0.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    ui.set_width(col_w);
-                                    for (idx, (title, roles)) in LEFT_GROUPS.iter().enumerate() {
-                                        if idx > 0 {
-                                            ui.add_space(10.0);
-                                        }
-                                        shortcut_card(ui, title, roles, hotkeys, &p);
+                widgets::scroll_pane(ui, Margin::symmetric(16, 12), None, |ui| {
+                    let gap = 12.0;
+                    let col_w = ((ui.available_width() - gap) / 2.0).max(240.0);
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(col_w, 0.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(col_w);
+                                for (idx, (title, roles)) in LEFT_GROUPS.iter().enumerate() {
+                                    if idx > 0 {
+                                        ui.add_space(10.0);
                                     }
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(col_w, 0.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    ui.set_width(col_w);
-                                    for (idx, (title, roles)) in RIGHT_GROUPS.iter().enumerate() {
-                                        if idx > 0 {
-                                            ui.add_space(10.0);
-                                        }
-                                        shortcut_card(ui, title, roles, hotkeys, &p);
+                                    shortcut_card(ui, title, roles, hotkeys, &p);
+                                }
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(col_w, 0.0),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(col_w);
+                                for (idx, (title, roles)) in RIGHT_GROUPS.iter().enumerate() {
+                                    if idx > 0 {
+                                        ui.add_space(10.0);
                                     }
-                                },
-                            );
-                        });
+                                    shortcut_card(ui, title, roles, hotkeys, &p);
+                                }
+                            },
+                        );
                     });
+                });
             });
     });
 
@@ -310,6 +309,92 @@ fn mode_summary(mode: HotkeyMode) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn collect_rects(
+        shapes: &[egui::epaint::ClippedShape],
+        out: &mut Vec<(egui::Rect, egui::Color32)>,
+    ) {
+        fn visit(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+            match shape {
+                egui::Shape::Rect(r) => out.push((r.rect, r.fill)),
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        visit(s, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for clipped in shapes {
+            visit(&clipped.shape, out);
+        }
+    }
+
+    #[test]
+    fn scrollbar_sits_in_right_gutter_outside_cards() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, crate::config::AppTheme::Dark);
+        let mut state = ShortcutsWindow::default();
+        let hotkeys = HotkeyConfig::default();
+        let shared = Shared::new();
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::from(SIZE));
+
+        // Run two frames so ScrollArea has measured content overflow and paints its scrollbar.
+        let mut last_shapes = Vec::new();
+        for frame in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(frame as f64 * 0.1),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                show(ui, &mut state, &hotkeys, &shared);
+            });
+            output.textures_delta.clear();
+            last_shapes = output.shapes;
+        }
+
+        let mut rects = Vec::new();
+        collect_rects(&last_shapes, &mut rects);
+
+        let palette = Palette::for_resolved(theme::ResolvedTheme::Dark);
+        let (cards_left, cards_right) = rects
+            .iter()
+            .filter(|(r, fill)| *fill == palette.overlay_card_bg && r.width() > 200.0)
+            .fold(
+                (f32::INFINITY, f32::NEG_INFINITY),
+                |(min_l, max_r), (r, _)| (min_l.min(r.left()), max_r.max(r.right())),
+            );
+        assert!(
+            cards_left.is_finite() && cards_right.is_finite(),
+            "expected shortcut cards to be painted"
+        );
+        // Columns stay symmetrically aligned with the 16 px header/footer inset.
+        let left_inset = cards_left;
+        let right_inset = SIZE[0] - cards_right;
+        assert!(
+            (left_inset - right_inset).abs() <= 2.0,
+            "columns should have symmetric horizontal margins (left={left_inset}, right={right_inset})"
+        );
+
+        let Some(scrollbar) = rects
+            .iter()
+            .map(|(r, _)| *r)
+            .find(|r| r.width() < 20.0 && r.height() > 40.0 && r.right() > SIZE[0] * 0.5)
+        else {
+            panic!("expected a vertical scrollbar handle to be painted");
+        };
+
+        assert!(
+            scrollbar.left() > cards_right,
+            "scrollbar ({scrollbar:?}) must sit outside the right-column cards (cards_right={cards_right})"
+        );
+        assert!(
+            (SIZE[0] - scrollbar.right()) <= 6.0,
+            "scrollbar ({scrollbar:?}) should sit flush near the window's right edge ({})",
+            SIZE[0]
+        );
+    }
 
     #[test]
     fn cheat_sheet_groups_cover_every_role_once() {

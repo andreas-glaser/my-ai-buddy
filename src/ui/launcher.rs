@@ -900,19 +900,21 @@ fn show_ai(
                         .wrap(),
                 );
 
-                // Reserve space for the bottom action bar (28 px) + spacing (8 px) + card inner padding (24 px) + stroke (2 px).
-                let card_inner_h = (ui.available_height() - 64.0).max(80.0);
+                // Reserve space for the bottom action bar (28 px) + spacing (8 px) + stroke (2 px).
+                let card_h = (ui.available_height() - 40.0).max(104.0);
                 egui::Frame::new()
                     .fill(p.overlay_card_bg)
                     .stroke(Stroke::new(1.0, p.divider))
                     .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin::same(12))
+                    .inner_margin(Margin::ZERO)
                     .show(ui, |ui| {
-                        ui.set_min_size(Vec2::new(ui.available_width(), card_inner_h));
-                        ui.set_max_size(Vec2::new(ui.available_width(), card_inner_h));
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| match answer {
+                        ui.set_min_size(Vec2::new(ui.available_width(), card_h));
+                        ui.set_max_size(Vec2::new(ui.available_width(), card_h));
+                        widgets::scroll_pane(
+                            ui,
+                            Margin::symmetric(14, 12),
+                            None,
+                            |ui| match answer {
                                 None => {
                                     ui.horizontal(|ui| {
                                         ui.add(egui::Spinner::new().size(13.0).color(p.accent));
@@ -931,7 +933,8 @@ fn show_ai(
                                 Some(Err(err)) => {
                                     ui.colored_label(p.error_text, err.as_str());
                                 }
-                            });
+                            },
+                        );
                     });
 
                 ui.horizontal(|ui| {
