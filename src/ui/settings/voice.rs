@@ -16,11 +16,10 @@ use super::{ModelKind, Section, Settings, Target, connection_row, key_row, model
 use crate::audio::{self, Recorder};
 use crate::config::{Field, LlmApi, problem_for};
 use crate::engine::{Command, Role, Shared, UiRequest};
-use crate::hotkeys;
 use crate::secrets::Account;
 use crate::ui::task::Task;
 use crate::ui::theme::{self, ERROR};
-use crate::ui::widgets::{self, Rows};
+use crate::ui::widgets::{self, HintPart, Rows};
 use crate::{audio_file, pick, reader, stt, tts};
 
 /// What "Try it" reads.
@@ -711,14 +710,7 @@ impl Settings {
         if reading.is_none() {
             self.previewing_voice = None;
         }
-        let read_key = hotkeys::label(self.config.hotkeys.active(Role::ReadAloud));
-        let window_sub = if read_key.is_empty() {
-            "Paste text to read aloud, or save it as audio.".to_string()
-        } else {
-            format!(
-                "Press {read_key} to read selected text (again to stop), or open to paste text."
-            )
-        };
+        let read_key = self.config.hotkeys.active(Role::ReadAloud).to_string();
         let (model_label, _) = super::model_display_label(ModelKind::Voice, &self.draft.tts.model);
         let mut jump_hotkeys = false;
         let mut jump_model = false;
@@ -729,11 +721,34 @@ impl Settings {
                 jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
             },
             |rows| {
-                rows.row("Read aloud window", Some(&window_sub), |ui| {
-                    if ui.button("Open").clicked() {
-                        shared.request_ui(UiRequest::ShowReader);
-                    }
-                });
+                rows.row_sub(
+                    "Read aloud window",
+                    |ui| {
+                        if read_key.is_empty() {
+                            ui.label(
+                                RichText::new("Paste text to read aloud, or save it as audio.")
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text("Press"),
+                                    HintPart::Hotkey(&read_key),
+                                    HintPart::Text(
+                                        "to read selected text (again to stop), or open to paste text.",
+                                    ),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if ui.button("Open").clicked() {
+                            shared.request_ui(UiRequest::ShowReader);
+                        }
+                    },
+                );
                 self.commit |= self.voice_rows(rows, shared);
                 rows.row(
                     "Auto-normalize loudness",

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 
 use super::theme::{self, ERROR, OK, Tint};
-use super::widgets;
+use super::widgets::{self, HintPart};
 use crate::engine::{Command, Phase, PolishSession, Role, Status};
 use crate::output;
 
@@ -261,10 +261,12 @@ pub fn show(
                         } else {
                             "Insert"
                         };
+                        let apply_keys =
+                            super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL]);
                         let primary_tip = if session.from_selection {
-                            format!("Replace the selected text ({}+Enter)", super::CMD_LABEL)
+                            format!("Replace the selected text ({apply_keys})")
                         } else {
-                            format!("Paste into the previous app ({}+Enter)", super::CMD_LABEL)
+                            format!("Paste into the previous app ({apply_keys})")
                         };
                         if ui
                             .add_enabled_ui(!busy && has_draft, |ui| {
@@ -324,7 +326,10 @@ pub fn show(
                                 widgets::icon_primary_button(ui, widgets::Icon::Sparkle, "Polish")
                             })
                             .inner
-                            .on_hover_text(format!("Polish this text ({}+Enter)", super::CMD_LABEL))
+                            .on_hover_text(format!(
+                                "Polish this text ({})",
+                                super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL])
+                            ))
                             .clicked()
                         {
                             commands.push(Command::PolishStart {
@@ -570,12 +575,22 @@ fn refinement_bar(
 }
 
 fn empty_input(ui: &mut Ui, state: &mut PolishState, hints: &Hints, dark: bool) {
-    let tip = if hints.hotkey.is_empty() {
-        "Paste or type text below to polish it."
+    if hints.hotkey.is_empty() {
+        ui.label(
+            RichText::new("Paste or type text below to polish it.")
+                .small()
+                .color(theme::muted(ui)),
+        );
     } else {
-        "Select text in any app and press the Polish hotkey, or paste text below."
-    };
-    ui.label(RichText::new(tip).color(theme::muted(ui)));
+        widgets::hint_wrapped(
+            ui,
+            &[
+                HintPart::Text("Select text in any app and press"),
+                HintPart::Hotkey(&hints.hotkey),
+                HintPart::Text(", or paste text below."),
+            ],
+        );
+    }
     ui.add_space(8.0);
     let size = egui::vec2(ui.available_width(), ui.available_height().max(120.0));
     ui.push_id("polish-empty", |ui| {

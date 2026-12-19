@@ -13,8 +13,9 @@ use eframe::egui::{self, Color32, Margin, RichText, Ui};
 
 use super::task::Task;
 use super::theme::{self, ERROR, OK, Tint};
-use super::widgets;
+use super::widgets::{self, HintPart};
 use crate::engine::{Command, ImageSession, ImageTurn, Phase, Role, Status};
+use crate::hotkeys;
 use crate::llm::{ImageRequest, ReplyKind};
 use crate::picture::{self, Picture};
 use crate::{audio_file, output, pick};
@@ -188,33 +189,35 @@ pub fn show(
                     widgets::icon_button_labeled(ui, widgets::Icon::Paste, "Paste")
                 })
                 .inner
-                .on_hover_text(format!("{}+V", super::CMD_LABEL))
+                .on_hover_text(super::shortcut_text(&[super::CMD_LABEL, "V"]))
                 .clicked()
             {
                 state.load(&ctx, picture::from_clipboard);
             }
+            let full_label = hotkeys::label(&hints.capture_full_hotkey);
             let capture_full = ui
                 .add_enabled_ui(!busy, |ui| {
                     widgets::icon_button_labeled(ui, widgets::Icon::Camera, "Full screen")
                 })
                 .inner
-                .on_hover_text(if hints.capture_full_hotkey.is_empty() {
+                .on_hover_text(if full_label.is_empty() {
                     "Capture the full screen".to_string()
                 } else {
-                    format!("Capture the full screen ({})", hints.capture_full_hotkey)
+                    format!("Capture the full screen ({full_label})")
                 });
             if capture_full.clicked() {
                 commands.push(Command::Toggle(Role::ImageFull));
             }
+            let area_label = hotkeys::label(&hints.capture_hotkey);
             let capture = ui
                 .add_enabled_ui(!busy, |ui| {
                     widgets::icon_button_labeled(ui, widgets::Icon::Camera, "Capture area")
                 })
                 .inner
-                .on_hover_text(if hints.capture_hotkey.is_empty() {
+                .on_hover_text(if area_label.is_empty() {
                     "Select an area of the screen".to_string()
                 } else {
-                    format!("Select an area of the screen ({})", hints.capture_hotkey)
+                    format!("Select an area of the screen ({area_label})")
                 });
             if capture.clicked() {
                 commands.push(Command::Toggle(Role::Image));
@@ -356,32 +359,45 @@ fn drop_zone(ui: &mut Ui, state: &mut ImageState, ctx: &egui::Context, dark: boo
                 ui.add_space((ui.available_height() / 2.0 - 70.0).max(0.0));
                 ui.label(RichText::new("Drop an image here").size(18.0).strong());
                 ui.add_space(6.0);
-                ui.label(
-                    RichText::new(format!(
-                        "or paste one with {}+V, open a file, or capture an area of the screen.",
-                        super::CMD_LABEL
-                    ))
-                    .color(theme::muted(ui)),
+                widgets::hint_centered(
+                    ui,
+                    &[
+                        HintPart::Text("or paste one with"),
+                        HintPart::Keys(&[super::CMD_LABEL, "V"]),
+                        HintPart::Text(", open a file, or capture an area of the screen."),
+                    ],
                 );
-                let hotkey_hint = match (
-                    !hints.capture_hotkey.is_empty(),
-                    !hints.capture_full_hotkey.is_empty(),
-                ) {
-                    (true, true) => Some(format!(
-                        "{} captures an area \u{b7} {} reads full screen.",
-                        hints.capture_hotkey, hints.capture_full_hotkey
-                    )),
-                    (true, false) => {
-                        Some(format!("{} captures from anywhere.", hints.capture_hotkey))
+                let has_area = !hotkeys::parts(&hints.capture_hotkey).is_empty();
+                let has_full = !hotkeys::parts(&hints.capture_full_hotkey).is_empty();
+                if has_area || has_full {
+                    ui.add_space(6.0);
+                    match (has_area, has_full) {
+                        (true, true) => widgets::hint_centered(
+                            ui,
+                            &[
+                                HintPart::Hotkey(&hints.capture_hotkey),
+                                HintPart::Text("captures an area"),
+                                HintPart::Sep,
+                                HintPart::Hotkey(&hints.capture_full_hotkey),
+                                HintPart::Text("reads full screen"),
+                            ],
+                        ),
+                        (true, false) => widgets::hint_centered(
+                            ui,
+                            &[
+                                HintPart::Hotkey(&hints.capture_hotkey),
+                                HintPart::Text("captures from anywhere"),
+                            ],
+                        ),
+                        (false, true) => widgets::hint_centered(
+                            ui,
+                            &[
+                                HintPart::Hotkey(&hints.capture_full_hotkey),
+                                HintPart::Text("reads full screen"),
+                            ],
+                        ),
+                        (false, false) => {}
                     }
-                    (false, true) => {
-                        Some(format!("{} reads full screen.", hints.capture_full_hotkey))
-                    }
-                    (false, false) => None,
-                };
-                if let Some(hint) = hotkey_hint {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(hint).small().color(theme::muted(ui)));
                 }
                 if let Some(error) = &state.error {
                     ui.add_space(10.0);
@@ -481,20 +497,32 @@ fn action_bar(
             field.request_focus();
         }
     });
-    let voice = if hints.ask_hotkey.is_empty() {
-        String::new()
-    } else {
-        format!(" \u{b7} {} asks by voice", hints.ask_hotkey)
-    };
     let mut close = false;
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(format!(
-                "Enter asks{voice} \u{b7} follow-ups keep the conversation"
-            ))
-            .small()
-            .color(theme::muted(ui)),
-        );
+        if hotkeys::parts(&hints.ask_hotkey).is_empty() {
+            widgets::hint_line(
+                ui,
+                &[
+                    HintPart::Keys(&[super::ENTER_LABEL]),
+                    HintPart::Text("asks"),
+                    HintPart::Sep,
+                    HintPart::Text("follow-ups keep the conversation"),
+                ],
+            );
+        } else {
+            widgets::hint_line(
+                ui,
+                &[
+                    HintPart::Keys(&[super::ENTER_LABEL]),
+                    HintPart::Text("asks"),
+                    HintPart::Sep,
+                    HintPart::Hotkey(&hints.ask_hotkey),
+                    HintPart::Text("asks by voice"),
+                    HintPart::Sep,
+                    HintPart::Text("follow-ups keep the conversation"),
+                ],
+            );
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             close = widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0).clicked();
         });

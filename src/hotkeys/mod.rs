@@ -233,9 +233,9 @@ fn parse_syntax(text: &str) -> Result<HotkeySpec, String> {
     };
     if mods.is_empty() && !standalone_ok {
         let mod_names = if cfg!(target_os = "macos") {
-            "⌃ Control, ⌥ Option, ⇧ Shift, or ⌘ Cmd"
+            "⇧ Shift, ⌃ Control, ⌥ Option, or ⌘ Cmd"
         } else {
-            "Ctrl, Alt, Shift, or Super"
+            "Shift, Ctrl, Alt, or Super"
         };
         return Err(format!(
             "\"{}\" needs a modifier ({mod_names}) so normal typing keeps working",
@@ -282,76 +282,141 @@ fn printable(raw: u32) -> Option<char> {
     (!c.is_whitespace() && !c.is_control()).then_some(c)
 }
 
-/// Formats a parsed hotkey using macOS keycap symbols (`⌃`, `⌥`, `⇧`, `⌘`,
-/// `↩`, `⌫`, `⌦`, `⇥`, arrows) separated by `+` so `widgets::key_parts` splits
-/// them into individual keycap chips.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn format_macos_label(spec: &HotkeySpec) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for (flag, symbol) in [
-        (Mods::CTRL, "⌃"),
-        (Mods::ALT, "⌥"),
-        (Mods::SHIFT, "⇧"),
-        (Mods::SUPER, "⌘"),
-    ] {
-        if spec.mods.contains(flag) {
-            parts.push(symbol.to_string());
-        }
-    }
-    let key = match spec.key {
-        KeySpec::Code(n) => format!("keycode:{n}"),
-        KeySpec::Sym(raw) => match printable(raw) {
-            Some(c) => c.to_ascii_uppercase().to_string(),
-            None => match keysym_name(raw).as_deref() {
-                Some("Return") => "↩".into(),
-                Some("BackSpace") => "⌫".into(),
-                Some("Delete") => "⌦".into(),
-                Some("Tab") => "⇥".into(),
-                Some("Escape") => "⎋".into(),
-                Some("Up") => "↑".into(),
-                Some("Down") => "↓".into(),
-                Some("Left") => "←".into(),
-                Some("Right") => "→".into(),
-                Some("space") => "Space".into(),
-                Some("Page_Up") => "⇞".into(),
-                Some("Page_Down") => "⇟".into(),
-                Some("Home") => "↖".into(),
-                Some("End") => "↘".into(),
-                Some(name) => name.to_string(),
-                None => "keycode:0".into(),
-            },
-        },
-    };
-    parts.push(key);
-    parts.join("+")
-}
-
-/// A friendly name for keys users know by hardware label, else the canonical string.
-/// On macOS, modifiers and named keys render with native Apple symbols (`⌃`, `⌥`,
-/// `⇧`, `⌘`, etc.), while config files keep the portable ASCII spelling.
-pub fn label(text: &str) -> String {
-    let Ok(spec) = parse_syntax(text) else {
-        return text.to_string();
-    };
+/// Splits a parsed hotkey into individual display keycap labels for the target
+/// platform: macOS uses native symbols (`⌃`, `⌥`, `⇧`, `⌘`, `↩`, arrows, etc.),
+/// while Linux uses readable key names (`Ctrl`, `Alt`, `Shift`, `Super`, `Space`,
+/// `Enter`, etc.).
+fn spec_parts(spec: &HotkeySpec, macos: bool) -> Vec<String> {
     let copilot_mods = Mods::SHIFT | Mods::SUPER;
     if spec.mods == copilot_mods
         && let KeySpec::Sym(raw) = spec.key
         && matches!(keysym_name(raw).as_deref(), Some("XF86TouchpadOff" | "F23"))
     {
-        return "Copilot key".into();
+        return vec!["Copilot key".into()];
     }
-    if cfg!(target_os = "macos") {
-        format_macos_label(&spec)
+
+    let mut out: Vec<String> = Vec::new();
+    // Coherent display order: Shift -> (Fn, if ever added) -> Control -> Option -> Command.
+    let mod_labels = if macos {
+        [
+            (Mods::SHIFT, "⇧"),
+            (Mods::CTRL, "⌃"),
+            (Mods::ALT, "⌥"),
+            (Mods::SUPER, "⌘"),
+        ]
     } else {
-        let formatted = spec.to_string();
-        if let Some(prefix) = formatted.strip_suffix("+space") {
-            format!("{prefix}+Space")
-        } else if formatted == "space" {
-            "Space".into()
-        } else {
-            formatted
+        [
+            (Mods::SHIFT, "Shift"),
+            (Mods::CTRL, "Ctrl"),
+            (Mods::ALT, "Alt"),
+            (Mods::SUPER, "Super"),
+        ]
+    };
+    for (flag, name) in mod_labels {
+        if spec.mods.contains(flag) {
+            out.push(name.to_string());
         }
     }
+
+    let key = match spec.key {
+        KeySpec::Code(n) => format!("keycode:{n}"),
+        KeySpec::Sym(raw) => match printable(raw) {
+            Some(c) => c.to_ascii_uppercase().to_string(),
+            None => {
+                let sym = keysym_name(raw);
+                if macos {
+                    match sym.as_deref() {
+                        Some("Return") => "↩".into(),
+                        Some("BackSpace") => "⌫".into(),
+                        Some("Delete") => "⌦".into(),
+                        Some("Tab") => "⇥".into(),
+                        Some("Escape") => "⎋".into(),
+                        Some("Up") => "↑".into(),
+                        Some("Down") => "↓".into(),
+                        Some("Left") => "←".into(),
+                        Some("Right") => "→".into(),
+                        Some("space") => "Space".into(),
+                        Some("Page_Up") => "⇞".into(),
+                        Some("Page_Down") => "⇟".into(),
+                        Some("Home") => "↖".into(),
+                        Some("End") => "↘".into(),
+                        Some(name) => name.to_string(),
+                        None => "keycode:0".into(),
+                    }
+                } else {
+                    match sym.as_deref() {
+                        Some("space") => "Space".into(),
+                        Some("Return") => "Enter".into(),
+                        Some("BackSpace") => "Backspace".into(),
+                        Some("Page_Up") => "PgUp".into(),
+                        Some("Page_Down") => "PgDn".into(),
+                        Some(name) => name.to_string(),
+                        None => "keycode:0".into(),
+                    }
+                }
+            }
+        },
+    };
+    out.push(key);
+    out
+}
+
+fn format_parts_for(parts: &[&str], macos: bool) -> String {
+    if parts.is_empty() {
+        return String::new();
+    }
+    if !macos {
+        return parts.join("+");
+    }
+    // Native macOS shortcut strings join symbols directly (`⌃⌥4`, `⌘V`, `⌃.`)
+    // without `+`, adding a single space only next to multi-character key names
+    // such as `Space` or `F9` (`⌃ Space`, `⌃⇧ Space`).
+    let mut out = String::new();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            let prev_word = parts[i - 1].chars().count() > 1;
+            let curr_word = part.chars().count() > 1;
+            if prev_word || curr_word {
+                out.push(' ');
+            }
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+// Reuse(hotkeys, ui): split a configured hotkey string into individual platform keycap labels
+/// Splits a configured hotkey string (e.g. `"Ctrl+Alt+4"`) into individual
+/// display keycap parts for the current platform (`["⌃", "⌥", "4"]` on macOS,
+/// `["Ctrl", "Alt", "4"]` on Linux). Empty input yields an empty list.
+pub fn parts(text: &str) -> Vec<String> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let Ok(spec) = parse_syntax(text) else {
+        return vec![text.to_string()];
+    };
+    spec_parts(&spec, cfg!(target_os = "macos"))
+}
+
+// Reuse(hotkeys, ui): format explicit key labels into a plain-text shortcut string for tooltips
+/// Formats explicit platform key labels into a concise plain-text shortcut
+/// string for tooltips and OS labels (`⌃⌥4`, `⌘V`, `⌃ Space` on macOS;
+/// `Ctrl+Alt+4`, `Ctrl+V`, `Ctrl+Space` on Linux).
+pub fn format_parts(parts: &[&str]) -> String {
+    format_parts_for(parts, cfg!(target_os = "macos"))
+}
+
+/// A friendly plain-text shortcut label for tooltips and OS status strings.
+/// On macOS, modifiers and named keys render with native Apple symbols without
+/// `+` (`⌃⌥4`, `⌃⇧ Space`), while config files keep the portable ASCII spelling.
+pub fn label(text: &str) -> String {
+    let key_parts = parts(text);
+    if key_parts.is_empty() {
+        return String::new();
+    }
+    let refs: Vec<&str> = key_parts.iter().map(String::as_str).collect();
+    format_parts(&refs)
 }
 
 #[cfg(target_os = "macos")]
@@ -595,19 +660,61 @@ mod tests {
         assert_eq!(label("Shift+Super+XF86TouchpadOff"), "Copilot key");
         assert_eq!(label("Shift+Super+F23"), "Copilot key");
         assert_eq!(label("super+shift+f23"), "Copilot key");
+        assert_eq!(parts("Shift+Super+F23"), ["Copilot key"]);
         if cfg!(target_os = "macos") {
-            assert_eq!(label("ctrl+shift+a"), "⌃+⇧+A");
-            assert_eq!(label("Super+K"), "⌘+K");
-            assert_eq!(label("Cmd+Shift+/"), "⇧+⌘+/");
-            assert_eq!(label("Ctrl+Alt+P"), "⌃+⌥+P");
-            assert_eq!(label("Alt+Shift+4"), "⌥+⇧+4");
-            assert_eq!(label("Ctrl+Return"), "⌃+↩");
-            assert_eq!(label("Alt+Left"), "⌥+←");
+            assert_eq!(label("ctrl+shift+a"), "⇧⌃A");
+            assert_eq!(label("Super+K"), "⌘K");
+            assert_eq!(label("Cmd+Shift+/"), "⇧⌘/");
+            assert_eq!(label("Ctrl+Alt+P"), "⌃⌥P");
+            assert_eq!(label("Alt+Shift+4"), "⇧⌥4");
+            assert_eq!(label("Ctrl+Return"), "⌃↩");
+            assert_eq!(label("Alt+Left"), "⌥←");
+            assert_eq!(label("Ctrl+Space"), "⌃ Space");
+            assert_eq!(label("Ctrl+Shift+Space"), "⇧⌃ Space");
+            assert_eq!(label("Ctrl+Alt+Shift+Super+K"), "⇧⌃⌥⌘K");
+            assert_eq!(parts("Ctrl+Alt+4"), ["⌃", "⌥", "4"]);
+            assert_eq!(parts("Ctrl+."), ["⌃", "."]);
         } else {
-            assert_eq!(label("ctrl+shift+a"), "Ctrl+Shift+A");
+            assert_eq!(label("ctrl+shift+a"), "Shift+Ctrl+A");
+            assert_eq!(label("Ctrl+Space"), "Ctrl+Space");
+            assert_eq!(label("Ctrl+Return"), "Ctrl+Enter");
+            assert_eq!(label("Ctrl+Alt+Shift+Super+K"), "Shift+Ctrl+Alt+Super+K");
+            assert_eq!(parts("Ctrl+Alt+4"), ["Ctrl", "Alt", "4"]);
         }
         assert_eq!(label("garbage+"), "garbage+");
         assert_eq!(label(""), "", "an unset hotkey reads as nothing");
+        assert!(parts("").is_empty());
+    }
+
+    #[test]
+    fn platform_parts_and_plain_labels_format_cleanly_for_both_platforms() {
+        let chord = ps("Ctrl+Alt+4");
+        assert_eq!(spec_parts(&chord, true), ["⌃", "⌥", "4"]);
+        assert_eq!(spec_parts(&chord, false), ["Ctrl", "Alt", "4"]);
+        assert_eq!(format_parts_for(&["⌃", "⌥", "4"], true), "⌃⌥4");
+        assert_eq!(format_parts_for(&["Ctrl", "Alt", "4"], false), "Ctrl+Alt+4");
+
+        let space = ps("Ctrl+Shift+space");
+        assert_eq!(spec_parts(&space, true), ["⇧", "⌃", "Space"]);
+        assert_eq!(spec_parts(&space, false), ["Shift", "Ctrl", "Space"]);
+        assert_eq!(format_parts_for(&["⇧", "⌃", "Space"], true), "⇧⌃ Space");
+        assert_eq!(
+            format_parts_for(&["Shift", "Ctrl", "Space"], false),
+            "Shift+Ctrl+Space"
+        );
+
+        let all_mods = ps("Super+Alt+Ctrl+Shift+K");
+        assert_eq!(spec_parts(&all_mods, true), ["⇧", "⌃", "⌥", "⌘", "K"]);
+        assert_eq!(
+            spec_parts(&all_mods, false),
+            ["Shift", "Ctrl", "Alt", "Super", "K"]
+        );
+
+        let ret = ps("Super+Return");
+        assert_eq!(spec_parts(&ret, true), ["⌘", "↩"]);
+        assert_eq!(spec_parts(&ret, false), ["Super", "Enter"]);
+        assert_eq!(format_parts_for(&["⌘", "↩"], true), "⌘↩");
+        assert_eq!(format_parts_for(&["Ctrl", "Enter"], false), "Ctrl+Enter");
     }
 
     #[test]

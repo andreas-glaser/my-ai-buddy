@@ -4,13 +4,12 @@
 //! so users can glance at what is available and dismiss it with `Esc` or the
 //! same hotkey.
 
-use eframe::egui::{self, Align, Layout, Margin, RichText, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{self, Align, Layout, Margin, RichText, Stroke, Ui, Vec2};
 
 use super::theme::{self, Palette};
-use super::widgets;
+use super::widgets::{self, HintPart, KeycapSize};
 use crate::config::{HotkeyConfig, HotkeyMode};
 use crate::engine::{Role, Shared, UiRequest};
-use crate::hotkeys;
 
 pub const SIZE: [f32; 2] = [780.0, 560.0];
 pub const MIN_SIZE: [f32; 2] = [640.0, 440.0];
@@ -105,13 +104,24 @@ pub fn show(
                                     .color(p.muted),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let toggle_key = hotkeys::label(hotkeys.active(Role::Shortcuts));
-                                let hint = if toggle_key.is_empty() {
-                                    "Esc Close".to_string()
+                                let toggle_key = hotkeys.active(Role::Shortcuts);
+                                if toggle_key.is_empty() {
+                                    widgets::hint_line(
+                                        ui,
+                                        &[HintPart::Keys(&["Esc"]), HintPart::Text("Close")],
+                                    );
                                 } else {
-                                    format!("{toggle_key} Toggle  ·  Esc Close")
-                                };
-                                ui.label(RichText::new(hint).size(11.5).color(p.muted));
+                                    widgets::hint_line(
+                                        ui,
+                                        &[
+                                            HintPart::Hotkey(toggle_key),
+                                            HintPart::Text("Toggle"),
+                                            HintPart::Sep,
+                                            HintPart::Keys(&["Esc"]),
+                                            HintPart::Text("Close"),
+                                        ],
+                                    );
+                                }
                             });
                         });
                     });
@@ -193,12 +203,8 @@ fn shortcut_card(ui: &mut Ui, title: &str, roles: &[Role], hotkeys: &HotkeyConfi
 
 fn shortcut_row(ui: &mut Ui, role: Role, hotkeys: &HotkeyConfig, p: &Palette) {
     let on = hotkeys.is_on(role);
-    let label = hotkeys::label(hotkeys.keys(role));
-    let parts = if on && !label.is_empty() {
-        widgets::key_parts(&label)
-    } else {
-        Vec::new()
-    };
+    let raw = hotkeys.keys(role);
+    let has_key = on && !raw.trim().is_empty();
 
     egui::Frame::new()
         .inner_margin(Margin::symmetric(0, 6))
@@ -210,13 +216,10 @@ fn shortcut_row(ui: &mut Ui, role: Role, hotkeys: &HotkeyConfig, p: &Palette) {
                 Vec2::new(row_w, 34.0),
                 Layout::right_to_left(Align::Center),
                 |ui| {
-                    if parts.is_empty() {
-                        draw_chip(ui, "Off", false, p);
+                    if has_key {
+                        widgets::hotkey_chips_rtl(ui, raw, KeycapSize::Compact, true);
                     } else {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for part in parts.iter().rev() {
-                            draw_chip(ui, part, true, p);
-                        }
+                        widgets::keycap(ui, "Off", KeycapSize::Compact, false);
                     }
                     ui.add_space(6.0);
                     let left_w = ui.available_width().max(80.0);
@@ -246,34 +249,6 @@ fn shortcut_row(ui: &mut Ui, role: Role, hotkeys: &HotkeyConfig, p: &Palette) {
                 },
             );
         });
-}
-
-fn draw_chip(ui: &mut Ui, text: &str, active: bool, p: &Palette) {
-    const HEIGHT: f32 = 22.0;
-    const PAD_X: f32 = 7.0;
-    let font = egui::FontId::proportional(11.5);
-    let text_color = if active { p.text } else { p.muted };
-    let fill = if active {
-        p.pill_fill
-    } else {
-        p.pill_fill.gamma_multiply(0.55)
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), font, text_color);
-    let width = (galley.size().x + 2.0 * PAD_X).max(HEIGHT);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, egui::CornerRadius::same(6), fill);
-    if active {
-        painter.rect_stroke(
-            rect,
-            egui::CornerRadius::same(6),
-            Stroke::new(1.0, p.overlay_border),
-            egui::StrokeKind::Inside,
-        );
-    }
-    painter.galley(rect.center() - galley.size() / 2.0, galley, text_color);
 }
 
 fn role_hint(role: Role) -> &'static str {

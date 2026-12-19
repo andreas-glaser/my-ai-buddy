@@ -207,7 +207,7 @@ while unpaused, ends the reading with "The speakers stopped working". The
 request timeout is 240 s (`Timeouts::SPEECH`): a model on a CPU may need 2.5 s
 per second of speech.
 
-The hotkey (`hotkeys.read_aloud`, default `Ctrl+Alt+R`, shown as `⌃+⌥+R`
+The hotkey (`hotkeys.read_aloud`, default `Ctrl+Alt+R`, shown as `⌃⌥R` keycaps
 on macOS) reads the selected text (X11 PRIMARY on Linux, or `Cmd+C` with
 clipboard restore on macOS), falling back to the clipboard when nothing is
 selected; with neither it opens the Read aloud window. Pressing it again,
@@ -302,7 +302,7 @@ the [version policy](development.md#version-policy)).
 | Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
 | HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
-| Output | `arboard` 3 (feature `image-data`) + `enigo` 0.6; macOS: `objc2-app-kit` 0.3 (`NSRunningApplication`, `NSWorkspace`) | Put text on the clipboard (`image-data` also reads a pasted image; `file_list` reads copied Finder / file-manager files), send the paste shortcut, restore the previous clipboard; on macOS, remember the previously frontmost external app and reactivate it before pasting after closing a window |
+| Output & macOS desktop | `arboard` 3 (feature `image-data`) + `enigo` 0.6; macOS: `objc2` 0.6, `objc2-foundation` 0.3, `objc2-app-kit` 0.3 (`NSRunningApplication`, `NSWorkspace`, `NSImage`, `NSBitmapImageRep`, `NSGraphicsContext`) | Put text on the clipboard (`image-data` also reads a pasted image; `file_list` reads copied Finder / file-manager files), send the paste shortcut, restore the previous clipboard; on macOS, remember the previously frontmost external app and reactivate it before pasting after closing a window, list/switch/close running apps, and rasterize native `.app` bundle icons for the Launcher |
 | API keys | `keyring-core` 1 with `zbus-secret-service-keyring-store` (Linux) and `apple-native-keyring-store` (macOS) | OS keychain. `keyring` 4 only re-exports `keyring-core` and bundles the stores behind features, so the app depends on the core and the two stores directly. The Linux store is pure Rust (zbus, no libdbus) |
 | Images | `image` 0.25, default features off, codecs `png` `jpeg` `webp` `gif` `bmp` | Decodes what people paste or open, downscales with a text-friendly filter, and encodes the PNG or JPEG sent to the vision model. No other codecs, so fewer parsers face untrusted files |
 | Long audio files | `symphonia` 0.6, default features off, features `mp3` `aac` `isomp4` `flac` `vorbis` `ogg` `pcm` `wav` `mkv` `id3v1` `id3v2` | Pure-Rust decoder for the Transcribe fallback: a file the server refuses as too long is decoded here and sent in pieces. Only the accepted formats are enabled (no `opt-simd`, so no `rustfft`), so fewer parsers face untrusted files. MPL-2.0, used unmodified |
@@ -431,10 +431,15 @@ Alt-Tab MRU ordering intact.
   hairlines between rows. Dropdowns and short inputs are 220 px wide, URL and
   model inputs 300 px.
   Hotkeys are edited in one authoritative **Hotkeys** section (grouped into
-  Voice, Selected text, Read screen (AI), Screenshots, plus Behavior mode) while
-  feature pages show active shortcuts in running text (`hotkeys::label`) with a
-  one-click "Edit hotkeys" link. Each hotkey row shows flat, borderless keycap
-  chips (muted when off), a Change button, and at the right edge an on/off switch.
+  Launcher, Voice, Selected text, Voice Inbox, Read screen (AI), Screenshots,
+  Audio files, and App, plus Behavior mode) while feature pages, footers, and
+  empty states show active shortcuts as crisp inline keycap chips
+  (`widgets::hint_line` / `widgets::hint_wrapped` backed by `hotkeys::parts`,
+  with plain-text tooltips formatted without `+` on macOS via `hotkeys::label`)
+  alongside one-click "Edit hotkeys" links. Each hotkey row shows bordered
+  tactile `<kbd>` keycap chips ordered consistently (`⇧`, `⌃`, `⌥`, `⌘` on macOS
+  with crisp vector symbols for `⇧`, `⌃`, `⌥`, muted when off), a Change button,
+  and at the right edge an on/off switch.
   The switch keeps the keys, so switching back on restores them; Change is
   disabled while the hotkey is off, and records in place: "Press keys..." replaces the chips in the
   accent color and Change turns into Cancel. Leaving the section cancels a

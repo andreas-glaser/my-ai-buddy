@@ -76,6 +76,14 @@ impl AppEntry {
             meta_lower,
         }
     }
+
+    /// The `.app` bundle path on macOS, or `None` for non-bundle targets.
+    pub fn bundle_path(&self) -> Option<&Path> {
+        match &self.target {
+            LaunchTarget::MacBundle { path } => Some(path.as_path()),
+            LaunchTarget::DesktopExec { .. } => None,
+        }
+    }
 }
 
 /// A currently running application / top-level desktop window.
@@ -88,6 +96,8 @@ pub struct RunningApp {
     /// Application class / short app name (e.g. `firefox`, `Code`, `Safari`).
     pub app_name: String,
     pub pid: Option<u32>,
+    /// macOS `.app` bundle path reported by `NSRunningApplication::bundleURL`.
+    pub bundle_path: Option<PathBuf>,
 }
 
 /// Scans the platform's standard application directories and returns a sorted
@@ -585,11 +595,21 @@ fn active_linux_icon_theme() -> Option<String> {
     None
 }
 
-/// Decodes an application icon file (SVG, PNG, WebP, JPEG, BMP, GIF) into a
-/// `size × size` premultiplied RGBA buffer for egui texture upload.
+/// Decodes an application icon (macOS `.app` bundle via `NSWorkspace`, or SVG,
+/// PNG, WebP, JPEG, BMP, GIF file) into a `size × size` premultiplied RGBA
+/// buffer for egui texture upload.
 pub fn load_icon_premultiplied(path: &Path, size: u32) -> Option<Vec<u8>> {
     if size == 0 {
         return None;
+    }
+    #[cfg(target_os = "macos")]
+    if path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        && path.is_dir()
+    {
+        return load_macos_bundle_icon(path, size);
     }
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ICON_BYTES {
@@ -604,6 +624,66 @@ pub fn load_icon_premultiplied(path: &Path, size: u32) -> Option<Vec<u8>> {
         return rasterize_svg_icon(&bytes, size);
     }
     decode_raster_icon(&bytes, size)
+}
+
+#[cfg(target_os = "macos")]
+fn load_macos_bundle_icon(path: &Path, size: u32) -> Option<Vec<u8>> {
+    use objc2::AnyThread;
+    use objc2_app_kit::{
+        NSBitmapImageRep, NSCalibratedRGBColorSpace, NSCompositingOperation, NSGraphicsContext,
+        NSImageInterpolation, NSWorkspace,
+    };
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+
+    let path_str = path.to_str()?;
+    let ns_path = NSString::from_str(path_str);
+    let icon = NSWorkspace::sharedWorkspace().iconForFile(&ns_path);
+    let dim = isize::try_from(size).ok()?;
+    let bytes_per_row = dim.checked_mul(4)?;
+    let total_bytes = (size as usize).checked_mul(size as usize)?.checked_mul(4)?;
+
+    // SAFETY: passing null planes asks AppKit to allocate and manage a fresh
+    // premultiplied RGBA8 bitmap buffer of size `dim × dim`.
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            dim,
+            dim,
+            8,
+            4,
+            true,
+            false,
+            NSCalibratedRGBColorSpace,
+            bytes_per_row,
+            32,
+        )
+    }?;
+    let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+    NSGraphicsContext::saveGraphicsState_class();
+    NSGraphicsContext::setCurrentContext(Some(&ctx));
+    ctx.setImageInterpolation(NSImageInterpolation::High);
+    let dst = NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(f64::from(size), f64::from(size)),
+    );
+    let src = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
+    icon.drawInRect_fromRect_operation_fraction(dst, src, NSCompositingOperation::Copy, 1.0);
+    ctx.flushGraphics();
+    NSGraphicsContext::restoreGraphicsState_class();
+
+    let ptr = rep.bitmapData();
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `rep` owns `total_bytes` of initialized RGBA8 pixel data while alive.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, total_bytes) }.to_vec();
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px| px[3] > 0)
+        .then_some(bytes)
 }
 
 fn rasterize_svg_icon(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
@@ -886,6 +966,7 @@ fn linux_list_running_windows() -> Vec<RunningApp> {
             title: display_title,
             app_name,
             pid,
+            bundle_path: None,
         });
     }
     result
@@ -959,24 +1040,48 @@ fn linux_close_window(win: u32) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 fn macos_scan_bundles() -> Vec<AppEntry> {
     let mut dirs = vec![
-        PathBuf::from("/Applications"),
-        PathBuf::from("/System/Applications"),
-        PathBuf::from("/System/Applications/Utilities"),
+        (PathBuf::from("/Applications"), None),
+        (PathBuf::from("/System/Applications"), None),
+        (
+            PathBuf::from("/System/Applications/Utilities"),
+            Some("Utility"),
+        ),
     ];
     if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join("Applications"));
+        dirs.push((PathBuf::from(home).join("Applications"), None));
     }
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
-    for dir in dirs {
-        macos_collect_dir(&dir, 0, &mut seen, &mut apps);
+    for (dir, category) in dirs {
+        macos_collect_dir(&dir, 0, category, &mut seen, &mut apps);
+    }
+    let finder = PathBuf::from("/System/Library/CoreServices/Finder.app");
+    if finder.is_dir() && seen.insert("finder".into()) {
+        let mut entry = AppEntry::new(
+            "finder".into(),
+            "Finder".into(),
+            Some("File Manager".into()),
+            vec!["files".into(), "folders".into()],
+            None,
+            LaunchTarget::MacBundle {
+                path: finder.clone(),
+            },
+        );
+        entry.icon_path = Some(finder);
+        apps.push(entry);
     }
     apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower));
     apps
 }
 
 #[cfg(target_os = "macos")]
-fn macos_collect_dir(dir: &Path, depth: u8, seen: &mut HashSet<String>, out: &mut Vec<AppEntry>) {
+fn macos_collect_dir(
+    dir: &Path,
+    depth: u8,
+    category: Option<&str>,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<AppEntry>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -993,16 +1098,18 @@ fn macos_collect_dir(dir: &Path, depth: u8, seen: &mut HashSet<String>, out: &mu
             if !seen.insert(id.clone()) {
                 continue;
             }
-            out.push(AppEntry::new(
+            let mut app = AppEntry::new(
                 id,
                 name.to_string(),
-                None,
+                category.map(str::to_string),
                 Vec::new(),
                 None,
-                LaunchTarget::MacBundle { path },
-            ));
+                LaunchTarget::MacBundle { path: path.clone() },
+            );
+            app.icon_path = Some(path);
+            out.push(app);
         } else if depth == 0 && path.is_dir() {
-            macos_collect_dir(&path, depth + 1, seen, out);
+            macos_collect_dir(&path, depth + 1, category, seen, out);
         }
     }
 }
@@ -1026,11 +1133,16 @@ fn macos_list_running_apps() -> Vec<RunningApp> {
         let Some(name) = app.localizedName().map(|n| n.to_string()) else {
             continue;
         };
+        let bundle_path = app
+            .bundleURL()
+            .and_then(|url| url.path())
+            .map(|p| PathBuf::from(p.to_string()));
         result.push(RunningApp {
             handle: pid as u64,
             title: name.clone(),
             app_name: name,
             pid: Some(pid as u32),
+            bundle_path,
         });
     }
     result
@@ -1158,5 +1270,24 @@ Exec=firefox --new-window
 
         let link = "[Desktop Entry]\nType=Link\nName=Docs\nURL=https://example.com\n";
         assert!(parse_desktop_entry("docs", link).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_loads_native_bundle_icon_pixels() {
+        let candidates = [
+            Path::new("/System/Library/CoreServices/Finder.app"),
+            Path::new("/System/Applications/Utilities/Disk Utility.app"),
+        ];
+        let bundle = candidates
+            .into_iter()
+            .find(|p| p.is_dir())
+            .expect("expected a standard macOS app bundle");
+        let rgba = load_icon_premultiplied(bundle, 64).expect("should rasterize macOS app icon");
+        assert_eq!(rgba.len(), 64 * 64 * 4);
+        assert!(
+            rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 200),
+            "expected visible opaque pixels in rasterized macOS icon"
+        );
     }
 }

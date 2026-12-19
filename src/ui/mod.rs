@@ -46,7 +46,7 @@ use transcribe::TranscribeState;
 const QUIT_GRACE: Duration = Duration::from_millis(1500);
 const PILL_HOVER_GRACE: Duration = Duration::from_millis(800);
 
-/// Platform modifier labels for in-window shortcut tooltips (`⌘`/`⌥`/`⌃` on macOS).
+/// Platform key labels for in-window shortcuts and tooltips (`⌘`/`⌥`/`⌃`/`↩` on macOS).
 #[cfg(target_os = "macos")]
 pub(super) const CMD_LABEL: &str = "⌘";
 #[cfg(not(target_os = "macos"))]
@@ -61,6 +61,27 @@ pub(super) const ALT_LABEL: &str = "Alt";
 pub(super) const CTRL_LABEL: &str = "⌃";
 #[cfg(not(target_os = "macos"))]
 pub(super) const CTRL_LABEL: &str = "Ctrl";
+
+#[cfg(target_os = "macos")]
+pub(super) const ENTER_LABEL: &str = "↩";
+#[cfg(not(target_os = "macos"))]
+pub(super) const ENTER_LABEL: &str = "Enter";
+
+#[cfg(target_os = "macos")]
+pub(super) const LEFT_LABEL: &str = "←";
+#[cfg(not(target_os = "macos"))]
+pub(super) const LEFT_LABEL: &str = "Left";
+
+#[cfg(target_os = "macos")]
+pub(super) const RIGHT_LABEL: &str = "→";
+#[cfg(not(target_os = "macos"))]
+pub(super) const RIGHT_LABEL: &str = "Right";
+
+/// Formats an in-window shortcut for plain-text hover tooltips (`⌘V`, `⌘↩`,
+/// `⌃ Space` on macOS; `Ctrl+V`, `Ctrl+Enter`, `Ctrl+Space` on Linux).
+pub(super) fn shortcut_text(keys: &[&str]) -> String {
+    crate::hotkeys::format_parts(keys)
+}
 
 /// True when the window's close button was clicked, or `Cmd+W` was pressed on macOS.
 pub(super) fn close_requested(ui: &egui::Ui) -> bool {

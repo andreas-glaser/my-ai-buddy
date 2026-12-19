@@ -185,6 +185,29 @@ impl Rows<'_> {
         );
     }
 
+    /// A label on the left with custom sublabel content (such as inline keycap
+    /// chips) that wraps cleanly within the space left of `controls`.
+    pub fn row_sub(
+        &mut self,
+        label: &str,
+        sub: impl FnOnce(&mut Ui),
+        controls: impl FnOnce(&mut Ui),
+    ) {
+        self.row_with(
+            true,
+            |ui| {
+                let max_w = ui.available_width();
+                ui.vertical(|ui| {
+                    ui.set_max_width(max_w);
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.label(label);
+                    sub(ui);
+                });
+            },
+            controls,
+        );
+    }
+
     /// A row whose left side is free-form, such as a status dot and its words.
     pub fn row_with(
         &mut self,
@@ -294,6 +317,14 @@ impl Rows<'_> {
 
     /// A small line under the row above it: a hint, or a red error.
     pub fn note(&mut self, text: &str, error: bool) {
+        self.note_with(|ui| {
+            let color = if error { ERROR } else { theme::muted(ui) };
+            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+        });
+    }
+
+    /// Custom muted note content (such as an inline keycap hint) under the row above it.
+    pub fn note_with(&mut self, add: impl FnOnce(&mut Ui)) {
         egui::Frame::new()
             .inner_margin(Margin {
                 left: ROW_PAD_X,
@@ -303,8 +334,7 @@ impl Rows<'_> {
             })
             .show(self.ui, |ui| {
                 ui.set_width(ui.available_width());
-                let color = if error { ERROR } else { theme::muted(ui) };
-                ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+                add(ui);
             });
     }
 
@@ -1339,60 +1369,536 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
     toggled
 }
 
-/// The keys of a hotkey label as separate chips: "Ctrl+Shift+/" gives
-/// `["Ctrl", "Shift", "/"]`, a name such as "Copilot key" stays one chip, and a
-/// trailing `+` is the plus key.
-pub fn key_parts(label: &str) -> Vec<String> {
-    if label.is_empty() {
-        return Vec::new();
-    }
-    let (mods, key) = match label.strip_suffix('+') {
-        Some(rest) => (rest.strip_suffix('+').unwrap_or(rest), "+"),
-        None => match label.rsplit_once('+') {
-            Some((mods, key)) => (mods, key),
-            None => ("", label),
-        },
-    };
-    mods.split('+')
-        .filter(|m| !m.is_empty())
-        .chain(std::iter::once(key))
-        .map(str::to_string)
-        .collect()
+/// Visual size scale for [`keycap`] chips across the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeycapSize {
+    /// Settings -> Hotkeys rows (26 px tall, matches control rows).
+    Regular,
+    /// Floating Shortcuts cheat sheet rows (22 px tall).
+    Compact,
+    /// Inline inside sublabels, footers, empty states, and buttons (18 px tall).
+    Inline,
 }
 
-/// Keycap chips for a hotkey label: flat filled chips, borderless so keys never
-/// read as clickable, as tall as the buttons beside them. For use inside a
-/// right-to-left row, where the chips come out in reading order. Muted when
-/// the hotkey is switched off.
-pub fn keycaps(ui: &mut Ui, label: &str, on: bool) {
-    const HEIGHT: f32 = CONTROL_HEIGHT;
-    const PAD_X: f32 = 10.0;
-    let dark = theme::is_dark(ui);
-    let fill = if dark {
-        Color32::from_rgb(58, 58, 64)
-    } else {
-        Color32::from_rgb(234, 234, 239)
-    };
-    let (fill, text_color) = if on {
-        (fill, ui.visuals().text_color())
-    } else {
-        (fill.gamma_multiply(0.6), theme::muted(ui))
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for part in key_parts(label).iter().rev() {
-            let galley = ui.painter().layout_no_wrap(
-                part.clone(),
-                egui::TextStyle::Body.resolve(ui.style()),
-                text_color,
+impl KeycapSize {
+    fn metrics(self) -> (f32, f32, f32, u8, f32, f32, f32) {
+        // (height, font_size, pad_x, radius, gap, symbol_scale, symbol_stroke)
+        match self {
+            KeycapSize::Regular => (26.0, 12.5, 8.0, 6, 4.0, 5.4, 1.5),
+            KeycapSize::Compact => (22.0, 12.0, 6.5, 5, 3.5, 4.7, 1.4),
+            KeycapSize::Inline => (18.0, 11.5, 5.0, 4, 3.0, 4.0, 1.3),
+        }
+    }
+
+    pub fn gap(self) -> f32 {
+        self.metrics().4
+    }
+}
+
+fn keycap_colors_for(
+    resolved: theme::ResolvedTheme,
+    active: bool,
+) -> (Color32, Color32, Color32, Color32) {
+    let p = theme::Palette::for_resolved(resolved);
+    match (resolved, active) {
+        (theme::ResolvedTheme::Light, true) => (
+            Color32::from_rgb(247, 248, 251),
+            Color32::from_rgb(194, 198, 210),
+            Color32::from_rgb(172, 177, 192),
+            p.text,
+        ),
+        (theme::ResolvedTheme::Light, false) => (
+            Color32::from_rgb(239, 240, 244),
+            Color32::from_rgb(216, 219, 226),
+            Color32::TRANSPARENT,
+            p.muted,
+        ),
+        (theme::ResolvedTheme::Dark, true) => (
+            Color32::from_rgb(48, 52, 62),
+            Color32::from_rgb(80, 86, 100),
+            Color32::from_rgb(18, 20, 26),
+            p.text,
+        ),
+        (theme::ResolvedTheme::Dark, false) => (
+            Color32::from_rgb(38, 41, 49),
+            Color32::from_rgb(56, 60, 70),
+            Color32::TRANSPARENT,
+            p.muted,
+        ),
+        (theme::ResolvedTheme::DeadDark, true) => (
+            Color32::from_rgb(26, 29, 36),
+            Color32::from_rgb(62, 66, 78),
+            Color32::from_rgb(8, 9, 12),
+            p.text,
+        ),
+        (theme::ResolvedTheme::DeadDark, false) => (
+            Color32::from_rgb(18, 20, 25),
+            Color32::from_rgb(40, 43, 52),
+            Color32::TRANSPARENT,
+            p.muted,
+        ),
+    }
+}
+
+fn keycap_colors(ui: &Ui, active: bool) -> (Color32, Color32, Color32, Color32) {
+    keycap_colors_for(theme::resolved(ui), active)
+}
+
+fn is_vector_key_symbol(text: &str) -> bool {
+    matches!(text, "⌃" | "⌥" | "⇧")
+}
+
+fn is_centered_glyph(text: &str) -> bool {
+    matches!(
+        text,
+        "⌘" | "↩"
+            | "⌫"
+            | "⌦"
+            | "⇥"
+            | "⎋"
+            | "↑"
+            | "↓"
+            | "←"
+            | "→"
+            | "⇞"
+            | "⇟"
+            | "↖"
+            | "↘"
+            | "/"
+            | "+"
+            | "-"
+    )
+}
+
+fn is_low_punctuation(text: &str) -> bool {
+    matches!(text, "." | ",")
+}
+
+/// Paints uniform-weight vector modifier symbols (`⌃`, `⌥`, `⇧`) centered in a
+/// keycap so they never render as thin or top-floating font glyphs.
+fn paint_key_symbol(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    text: &str,
+    scale: f32,
+    stroke_w: f32,
+    color: Color32,
+) -> bool {
+    let cx = center.x;
+    let cy = center.y;
+    let stroke = Stroke::new(stroke_w, color);
+    match text {
+        "⌃" => {
+            let pts = vec![
+                egui::pos2(cx - scale * 0.85, cy + scale * 0.42),
+                egui::pos2(cx, cy - scale * 0.52),
+                egui::pos2(cx + scale * 0.85, cy + scale * 0.42),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+            true
+        }
+        "⌥" => {
+            let top = cy - scale * 0.62;
+            let bot = cy + scale * 0.62;
+            let main = vec![
+                egui::pos2(cx - scale * 0.95, top),
+                egui::pos2(cx - scale * 0.35, top),
+                egui::pos2(cx + scale * 0.35, bot),
+                egui::pos2(cx + scale * 0.95, bot),
+            ];
+            painter.add(egui::Shape::line(main, stroke));
+            painter.line_segment(
+                [
+                    egui::pos2(cx + scale * 0.15, top),
+                    egui::pos2(cx + scale * 0.95, top),
+                ],
+                stroke,
             );
-            let width = (galley.size().x + 2.0 * PAD_X).max(HEIGHT);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::hover());
-            let painter = ui.painter();
-            painter.rect_filled(rect, theme::RADIUS, fill);
-            painter.galley(rect.center() - galley.size() / 2.0, galley, text_color);
+            true
+        }
+        "⇧" => {
+            let pts = vec![
+                egui::pos2(cx, cy - scale * 0.85),
+                egui::pos2(cx + scale * 0.85, cy + scale * 0.05),
+                egui::pos2(cx + scale * 0.36, cy + scale * 0.05),
+                egui::pos2(cx + scale * 0.36, cy + scale * 0.80),
+                egui::pos2(cx - scale * 0.36, cy + scale * 0.80),
+                egui::pos2(cx - scale * 0.36, cy + scale * 0.05),
+                egui::pos2(cx - scale * 0.85, cy + scale * 0.05),
+                egui::pos2(cx, cy - scale * 0.85),
+            ];
+            painter.add(egui::Shape::line(pts, stroke));
+            true
+        }
+        _ => false,
+    }
+}
+
+fn keycap_font_size(text: &str, base: f32) -> f32 {
+    if is_low_punctuation(text) {
+        base + 2.5
+    } else if is_centered_glyph(text) {
+        base + 1.0
+    } else {
+        base
+    }
+}
+
+fn measure_keycap_width(ui: &Ui, text: &str, size: KeycapSize) -> f32 {
+    let (height, base_font, pad_x, _, _, _, _) = size.metrics();
+    if is_vector_key_symbol(text) {
+        return height;
+    }
+    let font = egui::FontId::proportional(keycap_font_size(text, base_font));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
+    (galley.size().x + 2.0 * pad_x).max(height)
+}
+
+// Reuse(ui, hotkey, keycap): unified tactile keycap chip for all shortcuts across every screen
+/// Paints a single tactile `<kbd>`-style keycap chip inside `rect` (or allocates
+/// its own rect via [`keycap`]).
+pub fn paint_keycap(ui: &Ui, rect: egui::Rect, text: &str, size: KeycapSize, active: bool) {
+    let (height, base_font, _, radius, _, scale, stroke_w) = size.metrics();
+    let (fill, border, lip, text_color) = keycap_colors(ui, active);
+    let corner = egui::CornerRadius::same(radius);
+    let painter = ui.painter();
+
+    if lip != Color32::TRANSPARENT {
+        painter.rect_filled(rect.translate(Vec2::new(0.0, 1.0)), corner, lip);
+    }
+    painter.rect(
+        rect,
+        corner,
+        fill,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
+
+    if paint_key_symbol(painter, rect.center(), text, scale, stroke_w, text_color) {
+        return;
+    }
+
+    let font = egui::FontId::proportional(keycap_font_size(text, base_font));
+    let galley = painter.layout_no_wrap(text.to_string(), font, text_color);
+    let pos = if is_low_punctuation(text) && galley.mesh_bounds.is_finite() {
+        let mb = galley.mesh_bounds;
+        egui::pos2(
+            rect.center().x - mb.center().x,
+            rect.center().y + height * 0.12 - mb.center().y,
+        )
+    } else if is_centered_glyph(text) && galley.mesh_bounds.is_finite() {
+        rect.center() - galley.mesh_bounds.center().to_vec2()
+    } else {
+        rect.center() - galley.size() / 2.0
+    };
+    painter.galley(pos, galley, text_color);
+}
+
+/// Renders one tactile `<kbd>` keycap chip at `size`.
+pub fn keycap(ui: &mut Ui, text: &str, size: KeycapSize, active: bool) -> egui::Response {
+    let (height, _, _, _, _, _, _) = size.metrics();
+    let width = measure_keycap_width(ui, text, size);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    paint_keycap(ui, rect, text, size, active);
+    response
+}
+
+/// Renders a configured hotkey string inside a right-to-left layout so the
+/// chips appear in reading order.
+pub fn hotkey_chips_rtl(ui: &mut Ui, hotkey: &str, size: KeycapSize, active: bool) {
+    let parts = crate::hotkeys::parts(hotkey);
+    if parts.is_empty() {
+        return;
+    }
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = size.gap();
+        for part in parts.iter().rev() {
+            keycap(ui, part, size, active);
         }
     });
+}
+
+/// Regular-sized keycap chips for a configured hotkey inside a right-to-left
+/// Settings row, muted when the hotkey is switched off.
+pub fn keycaps(ui: &mut Ui, hotkey: &str, on: bool) {
+    hotkey_chips_rtl(ui, hotkey, KeycapSize::Regular, on);
+}
+
+// Reuse(ui, hotkey, hint): render inline muted copy mixed with crisp keycap chips
+/// One segment of an inline shortcut hint line.
+#[derive(Clone, Copy)]
+pub enum HintPart<'a> {
+    /// Muted prose text, wrapped word-by-word in [`hint_wrapped`].
+    Text(&'a str),
+    /// A configured hotkey string (e.g. `"Ctrl+Alt+4"`), rendered as platform keycaps.
+    Hotkey(&'a str),
+    /// Explicit key labels (e.g. `&[CMD_LABEL, "V"]`, `&["Esc"]`), rendered as keycaps.
+    Keys(&'a [&'a str]),
+    /// Muted middle-dot separator (`·`) with balanced spacing.
+    Sep,
+}
+
+fn split_leading_punct(text: &str) -> (&str, &str) {
+    let trimmed = text.trim_start();
+    let Some(first) = trimmed.chars().next() else {
+        return ("", "");
+    };
+    if matches!(first, ',' | '.' | ';' | ':' | ')' | '?' | '!') {
+        let idx = first.len_utf8();
+        (&trimmed[..idx], trimmed[idx..].trim_start())
+    } else {
+        ("", trimmed)
+    }
+}
+
+enum HintItem {
+    Word(String),
+    Combo {
+        keys: Vec<String>,
+        punct: Option<String>,
+    },
+    Sep,
+}
+
+fn expand_hint_parts(parts: &[HintPart<'_>]) -> Vec<HintItem> {
+    let mut items: Vec<HintItem> = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        match parts[i] {
+            HintPart::Text(text) => {
+                for word in text.split_whitespace() {
+                    items.push(HintItem::Word(word.to_string()));
+                }
+            }
+            HintPart::Hotkey(raw) => {
+                let keys = crate::hotkeys::parts(raw);
+                if !keys.is_empty() {
+                    items.push(HintItem::Combo { keys, punct: None });
+                }
+            }
+            HintPart::Keys(keys) => {
+                let keys: Vec<String> = keys
+                    .iter()
+                    .filter(|k| !k.is_empty())
+                    .map(|k| (*k).to_string())
+                    .collect();
+                if !keys.is_empty() {
+                    items.push(HintItem::Combo { keys, punct: None });
+                }
+            }
+            HintPart::Sep => {
+                items.push(HintItem::Sep);
+            }
+        }
+        // Keep leading punctuation from an immediately following Text segment
+        // attached flush to its preceding keycap combo so it never gets a stray
+        // gap or wraps onto a new line alone.
+        if matches!(items.last(), Some(HintItem::Combo { .. }))
+            && let Some(&HintPart::Text(next)) = parts.get(i + 1)
+        {
+            let (punct, rest) = split_leading_punct(next);
+            if !punct.is_empty() {
+                if let Some(HintItem::Combo { punct: slot, .. }) = items.last_mut() {
+                    *slot = Some(punct.to_string());
+                }
+                for word in rest.split_whitespace() {
+                    items.push(HintItem::Word(word.to_string()));
+                }
+                i += 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    items
+}
+
+fn measure_hint_item_width(ui: &Ui, item: &HintItem) -> f32 {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let key_gap = KeycapSize::Inline.gap();
+    match item {
+        HintItem::Word(word) => {
+            ui.painter()
+                .layout_no_wrap(word.clone(), font, Color32::PLACEHOLDER)
+                .size()
+                .x
+        }
+        HintItem::Combo { keys, punct } => {
+            let mut w = 0.0;
+            for (k_idx, key) in keys.iter().enumerate() {
+                if k_idx > 0 {
+                    w += key_gap;
+                }
+                w += measure_keycap_width(ui, key, KeycapSize::Inline);
+            }
+            if let Some(p) = punct {
+                w += 1.5
+                    + ui.painter()
+                        .layout_no_wrap(p.clone(), font, Color32::PLACEHOLDER)
+                        .size()
+                        .x;
+            }
+            w
+        }
+        HintItem::Sep => {
+            4.0 + ui
+                .painter()
+                .layout_no_wrap("\u{b7}".to_string(), font, Color32::PLACEHOLDER)
+                .size()
+                .x
+        }
+    }
+}
+
+fn render_hint_items(ui: &mut Ui, items: &[HintItem], color: Color32) {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let row_h = KeycapSize::Inline.metrics().0;
+    let key_gap = KeycapSize::Inline.gap();
+    for item in items {
+        let item_w = measure_hint_item_width(ui, item);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(item_w, row_h), Sense::hover());
+        match item {
+            HintItem::Word(word) => {
+                ui.painter().text(
+                    egui::pos2(rect.left(), rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    word,
+                    font.clone(),
+                    color,
+                );
+            }
+            HintItem::Combo { keys, punct } => {
+                let mut x = rect.left();
+                for (idx, key) in keys.iter().enumerate() {
+                    if idx > 0 {
+                        x += key_gap;
+                    }
+                    let w = measure_keycap_width(ui, key, KeycapSize::Inline);
+                    let chip_rect = egui::Rect::from_min_size(
+                        egui::pos2(x, rect.center().y - row_h / 2.0),
+                        Vec2::new(w, row_h),
+                    );
+                    paint_keycap(ui, chip_rect, key, KeycapSize::Inline, true);
+                    x += w;
+                }
+                if let Some(p) = punct {
+                    ui.painter().text(
+                        egui::pos2(x + 1.5, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        p,
+                        font.clone(),
+                        color,
+                    );
+                }
+            }
+            HintItem::Sep => {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "\u{b7}",
+                    font.clone(),
+                    color,
+                );
+            }
+        }
+    }
+}
+
+fn measure_hint_width(ui: &Ui, items: &[HintItem]) -> f32 {
+    let gap = 4.0;
+    let mut total = 0.0;
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            total += gap;
+        }
+        total += measure_hint_item_width(ui, item);
+    }
+    total
+}
+
+fn render_hint_line_items(ui: &mut Ui, items: &[HintItem]) {
+    let color = theme::muted(ui);
+    let row_h = KeycapSize::Inline.metrics().0;
+    let width = measure_hint_width(ui, items);
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, row_h),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().interact_size.y = row_h;
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+            render_hint_items(ui, items, color);
+        },
+    );
+}
+
+/// Renders a single-line hint of muted text and crisp inline keycaps.
+/// Allocates its exact width so it also right-aligns cleanly inside a
+/// right-to-left layout (such as a footer bar).
+pub fn hint_line(ui: &mut Ui, parts: &[HintPart<'_>]) {
+    let items = expand_hint_parts(parts);
+    render_hint_line_items(ui, &items);
+}
+
+/// Renders a wrapping hint of muted text and crisp inline keycaps aligned cleanly
+/// along each line's vertical center.
+pub fn hint_wrapped(ui: &mut Ui, parts: &[HintPart<'_>]) {
+    let items = expand_hint_parts(parts);
+    let color = theme::muted(ui);
+    let row_h = KeycapSize::Inline.metrics().0;
+    ui.with_layout(
+        Layout::left_to_right(Align::Center).with_main_wrap(true),
+        |ui| {
+            ui.spacing_mut().interact_size.y = row_h;
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+            render_hint_items(ui, &items, color);
+        },
+    );
+}
+
+/// Renders a centered hint of muted text and inline keycaps (for empty states
+/// and drop zones), wrapping cleanly when narrower than the line.
+pub fn hint_centered(ui: &mut Ui, parts: &[HintPart<'_>]) {
+    let items = expand_hint_parts(parts);
+    if measure_hint_width(ui, &items) <= ui.available_width() {
+        ui.vertical_centered(|ui| render_hint_line_items(ui, &items));
+    } else {
+        let color = theme::muted(ui);
+        let row_h = KeycapSize::Inline.metrics().0;
+        ui.with_layout(
+            Layout::left_to_right(Align::Center).with_main_wrap(true),
+            |ui| {
+                ui.spacing_mut().interact_size.y = row_h;
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 3.0);
+                render_hint_items(ui, &items, color);
+            },
+        );
+    }
+}
+
+/// Renders an Area / Full screen hotkey pair with crisp inline keycaps, falling
+/// back to `fallback` when both hotkeys are off.
+pub fn shortcut_pair_hint(ui: &mut Ui, area: &str, full: &str, fallback: &str) {
+    let has_area = !crate::hotkeys::parts(area).is_empty();
+    let has_full = !crate::hotkeys::parts(full).is_empty();
+    match (has_area, has_full) {
+        (true, true) => hint_wrapped(
+            ui,
+            &[
+                HintPart::Hotkey(area),
+                HintPart::Text("area"),
+                HintPart::Sep,
+                HintPart::Hotkey(full),
+                HintPart::Text("full screen"),
+            ],
+        ),
+        (true, false) => hint_wrapped(ui, &[HintPart::Hotkey(area), HintPart::Text("area")]),
+        (false, true) => hint_wrapped(ui, &[HintPart::Hotkey(full), HintPart::Text("full screen")]),
+        (false, false) => {
+            ui.label(RichText::new(fallback).small().color(theme::muted(ui)));
+        }
+    }
 }
 
 /// A secondary button whose action destroys something: red text, no red fill.
@@ -1881,18 +2387,284 @@ fn overlay_close_button(ui: &mut Ui, p: &theme::Palette) -> bool {
         .clicked()
 }
 
+// Reuse(ui, overlay, button, hotkey): translucent pill button with icon, label, and inline keycaps
+/// A translucent overlay pill button showing a leading vector icon, label, and
+/// optional inline keycap chips for its configured hotkey.
+pub fn overlay_hotkey_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    hotkey: &str,
+    height: f32,
+) -> egui::Response {
+    let p = theme::palette(ui);
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font.clone(), p.text);
+    let parts = crate::hotkeys::parts(hotkey);
+    let key_gap = KeycapSize::Inline.gap();
+    let chip_h = KeycapSize::Inline.metrics().0;
+    let chip_widths: Vec<f32> = parts
+        .iter()
+        .map(|k| measure_keycap_width(ui, k, KeycapSize::Inline))
+        .collect();
+    let chips_total: f32 =
+        chip_widths.iter().sum::<f32>() + key_gap * chip_widths.len().saturating_sub(1) as f32;
+
+    let pad_left = 10.0;
+    let pad_right = if parts.is_empty() { 10.0 } else { 6.0 };
+    let icon_w = 12.0;
+    let icon_gap = 5.0;
+    let chips_gap = if parts.is_empty() { 0.0 } else { 7.0 };
+    let width =
+        pad_left + icon_w + icon_gap + galley.size().x + chips_gap + chips_total + pad_right;
+
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let (fill, stroke) = if response.is_pointer_button_down_on() {
+        (
+            p.pill_active,
+            Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+        )
+    } else if response.hovered() {
+        (p.pill_hover, Stroke::new(1.0, p.pill_hover_border))
+    } else {
+        (p.pill_fill, Stroke::new(1.0, p.overlay_border))
+    };
+    let radius = egui::CornerRadius::same((height / 2.0).round() as u8);
+    let painter = ui.painter();
+    painter.rect(rect, radius, fill, stroke, StrokeKind::Inside);
+
+    let mut x = rect.left() + pad_left;
+    paint_icon(
+        painter,
+        egui::pos2(x + icon_w / 2.0, rect.center().y),
+        icon,
+        p.text,
+    );
+    x += icon_w + icon_gap;
+    painter.text(
+        egui::pos2(x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        p.text,
+    );
+    x += galley.size().x + chips_gap;
+    for (part, w) in parts.iter().zip(chip_widths.iter()) {
+        let chip_rect = egui::Rect::from_min_size(
+            egui::pos2(x, rect.center().y - chip_h / 2.0),
+            Vec2::new(*w, chip_h),
+        );
+        paint_keycap(ui, chip_rect, part, KeycapSize::Inline, true);
+        x += *w + key_gap;
+    }
+
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn keys_split_into_chips() {
-        assert_eq!(key_parts("Ctrl+Shift+/"), ["Ctrl", "Shift", "/"]);
-        assert_eq!(key_parts("Ctrl+/"), ["Ctrl", "/"]);
-        assert_eq!(key_parts("Copilot key"), ["Copilot key"]);
-        assert_eq!(key_parts("F23"), ["F23"]);
-        assert_eq!(key_parts("Ctrl++"), ["Ctrl", "+"]);
-        assert_eq!(key_parts("+"), ["+"]);
-        assert!(key_parts("").is_empty());
+    fn hint_parts_attach_leading_punctuation_to_keycap_combo() {
+        let items = expand_hint_parts(&[
+            HintPart::Text("Paste"),
+            HintPart::Keys(&["⌘", "V"]),
+            HintPart::Text(", drop, or open a picture;"),
+            HintPart::Hotkey("Ctrl+."),
+            HintPart::Text("asks by voice."),
+        ]);
+        assert!(matches!(&items[0], HintItem::Word(w) if w == "Paste"));
+        assert!(matches!(
+            &items[1],
+            HintItem::Combo { keys, punct }
+                if keys == &["⌘", "V"] && punct.as_deref() == Some(",")
+        ));
+        assert!(matches!(&items[2], HintItem::Word(w) if w == "drop,"));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            HintItem::Combo { keys, punct } if keys.len() == 2 && punct.is_none()
+        )));
+    }
+
+    #[test]
+    fn keycap_palettes_have_distinct_surfaces_and_lips_in_every_theme() {
+        for mode in [
+            theme::ResolvedTheme::Light,
+            theme::ResolvedTheme::Dark,
+            theme::ResolvedTheme::DeadDark,
+        ] {
+            let (fill, border, lip, text) = keycap_colors_for(mode, true);
+            let (off_fill, _, off_lip, off_text) = keycap_colors_for(mode, false);
+            assert_ne!(
+                fill, border,
+                "{mode:?} active keycap needs a visible border"
+            );
+            assert_ne!(
+                lip,
+                Color32::TRANSPARENT,
+                "{mode:?} active keycap should draw a subtle bottom lip"
+            );
+            assert_ne!(fill, text, "{mode:?} active keycap text must contrast fill");
+            assert_eq!(
+                off_lip,
+                Color32::TRANSPARENT,
+                "{mode:?} inactive keycap should stay flat"
+            );
+            assert_ne!(fill, off_fill);
+            assert_ne!(text, off_text);
+        }
+    }
+
+    #[test]
+    fn keycaps_and_row_sub_render_within_column_bounds() {
+        let ctx = egui::Context::default();
+        let screen =
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(COLUMN_WIDTH, 500.0));
+        let mut group_rect = egui::Rect::NOTHING;
+        let mut left_rects = Vec::new();
+        let mut right_rects = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.set_max_width(COLUMN_WIDTH);
+                    group(ui, Some("Read screen with AI"), |rows| {
+                        rows.row_sub(
+                            "Read now",
+                            |ui| {
+                                shortcut_pair_hint(ui, "Ctrl+Alt+4", "Ctrl+Alt+3", "Fallback");
+                                left_rects.push(ui.min_rect());
+                            },
+                            |ui| {
+                                let r1 = ui.button("Full screen").rect;
+                                let r2 = ui.button("Area").rect;
+                                right_rects.push(r1.union(r2));
+                            },
+                        );
+                        rows.row_sub(
+                            "Image window",
+                            |ui| {
+                                hint_wrapped(
+                                    ui,
+                                    &[
+                                        HintPart::Text("Paste"),
+                                        HintPart::Keys(&["⌘", "V"]),
+                                        HintPart::Text(", drop, or open a picture;"),
+                                        HintPart::Hotkey("Ctrl+."),
+                                        HintPart::Text("asks about it by voice."),
+                                    ],
+                                );
+                                left_rects.push(ui.min_rect());
+                            },
+                            |ui| {
+                                right_rects.push(ui.button("Open").rect);
+                            },
+                        );
+                        rows.row_sub(
+                            "Replace directly on voice edit",
+                            |ui| {
+                                hint_wrapped(
+                                    ui,
+                                    &[
+                                        HintPart::Text("Select text, press"),
+                                        HintPart::Hotkey("Ctrl+Alt+E"),
+                                        HintPart::Text(
+                                            ", and speak an edit. Off reviews in Polish first; On replaces right away.",
+                                        ),
+                                    ],
+                                );
+                                left_rects.push(ui.min_rect());
+                            },
+                            |ui| {
+                                let mut on = false;
+                                switch(ui, &mut on);
+                                right_rects.push(ui.min_rect());
+                            },
+                        );
+                        rows.row_sub(
+                            "After wrapped row",
+                            |ui| {
+                                hint_wrapped(ui, &[HintPart::Text("Next row sublabel")]);
+                                left_rects.push(ui.min_rect());
+                            },
+                            |ui| {
+                                right_rects.push(ui.button("Open").rect);
+                            },
+                        );
+                    });
+                    group_rect = ui.min_rect();
+                });
+            },
+        );
+        output.textures_delta.clear();
+        assert!(
+            group_rect.height() >= 180.0 && group_rect.width() <= COLUMN_WIDTH + 1.0,
+            "expected keycap rows to render within column width, got {group_rect:?}"
+        );
+        for (idx, (left, right)) in left_rects.iter().zip(right_rects.iter()).enumerate() {
+            assert!(
+                left.right() <= right.left() + 1.0,
+                "row {idx}: left sublabel ({left:?}) must not overlap right controls ({right:?})"
+            );
+            if idx > 0 {
+                assert!(
+                    left.top() >= left_rects[idx - 1].bottom() + f32::from(ROW_PAD_Y),
+                    "row {idx} ({left:?}) crowded or overlapped row {} ({:?})",
+                    idx - 1,
+                    left_rects[idx - 1]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hint_line_hugs_right_edge_in_rtl_footer() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(600.0, 60.0));
+        let mut rtl_hint_rect = egui::Rect::NOTHING;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = ui.cursor();
+                            hint_line(
+                                ui,
+                                &[
+                                    HintPart::Hotkey("Ctrl+Alt+/"),
+                                    HintPart::Text("Toggle"),
+                                    HintPart::Sep,
+                                    HintPart::Keys(&["Esc"]),
+                                    HintPart::Text("Close"),
+                                ],
+                            );
+                            rtl_hint_rect = egui::Rect::from_min_max(
+                                egui::pos2(ui.min_rect().left(), before.top()),
+                                egui::pos2(before.right(), ui.min_rect().bottom()),
+                            );
+                        });
+                    });
+            },
+        );
+        output.textures_delta.clear();
+        assert!(
+            (600.0 - rtl_hint_rect.right()).abs() <= 1.0,
+            "RTL hint_line should hug the right edge, got {rtl_hint_rect:?}"
+        );
+        assert!(
+            rtl_hint_rect.left() > 350.0,
+            "RTL hint_line should allocate only its measured width, got {rtl_hint_rect:?}"
+        );
     }
 }

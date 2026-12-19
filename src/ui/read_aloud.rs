@@ -224,8 +224,8 @@ pub fn show(
                         };
                         if widgets::icon_primary_button(ui, pause_icon, pause_label)
                             .on_hover_text(format!(
-                                "Pause or resume reading ({}+Space)",
-                                super::CTRL_LABEL
+                                "Pause or resume reading ({})",
+                                super::shortcut_text(&[super::CTRL_LABEL, "Space"])
                             ))
                             .clicked()
                         {
@@ -238,13 +238,8 @@ pub fn show(
                                         .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
                                 )
                                 .on_hover_text(format!(
-                                    "Previous part ({}+{})",
-                                    super::ALT_LABEL,
-                                    if cfg!(target_os = "macos") {
-                                        "←"
-                                    } else {
-                                        "Left"
-                                    }
+                                    "Previous part ({})",
+                                    super::shortcut_text(&[super::ALT_LABEL, super::LEFT_LABEL])
                                 ))
                                 .clicked()
                             {
@@ -257,13 +252,8 @@ pub fn show(
                                         .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
                                 )
                                 .on_hover_text(format!(
-                                    "Next part ({}+{})",
-                                    super::ALT_LABEL,
-                                    if cfg!(target_os = "macos") {
-                                        "→"
-                                    } else {
-                                        "Right"
-                                    }
+                                    "Next part ({})",
+                                    super::shortcut_text(&[super::ALT_LABEL, super::RIGHT_LABEL])
                                 ))
                                 .clicked()
                             {
@@ -278,7 +268,10 @@ pub fn show(
                             widgets::icon_primary_button(ui, widgets::Icon::Speaker, "Read aloud")
                         })
                         .inner
-                        .on_hover_text(format!("Read this text aloud ({}+Enter)", super::CMD_LABEL))
+                        .on_hover_text(format!(
+                            "Read this text aloud ({})",
+                            super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL])
+                        ))
                         .clicked()
                     {
                         window.message = None;

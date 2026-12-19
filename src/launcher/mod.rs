@@ -403,6 +403,7 @@ pub fn execute_os_action(action: &Action, apps: &[AppEntry]) -> Result<String, S
                 title: name.clone(),
                 app_name: name.clone(),
                 pid: None,
+                bundle_path: None,
             };
             apps::focus_running_app(&dummy)
         }
@@ -520,6 +521,7 @@ pub struct RunningGroup {
     pub primary_title: String,
     pub all_handles: Vec<u64>,
     pub titles_lower: String,
+    pub bundle_path: Option<PathBuf>,
 }
 
 pub fn group_running_apps(running: &[RunningApp]) -> Vec<RunningGroup> {
@@ -531,6 +533,9 @@ pub fn group_running_apps(running: &[RunningApp]) -> Vec<RunningGroup> {
             group.all_handles.push(win.handle);
             group.titles_lower.push(' ');
             group.titles_lower.push_str(&win.title.to_lowercase());
+            if group.bundle_path.is_none() {
+                group.bundle_path.clone_from(&win.bundle_path);
+            }
         } else {
             order.push(key.clone());
             map.insert(
@@ -542,11 +547,50 @@ pub fn group_running_apps(running: &[RunningApp]) -> Vec<RunningGroup> {
                     primary_title: win.title.clone(),
                     all_handles: vec![win.handle],
                     titles_lower: win.title.to_lowercase(),
+                    bundle_path: win.bundle_path.clone(),
                 },
             );
         }
     }
     order.into_iter().filter_map(|k| map.remove(&k)).collect()
+}
+
+fn running_matches_app(group: &RunningGroup, app: &AppEntry) -> bool {
+    if let (Some(running_bundle), Some(app_bundle)) =
+        (group.bundle_path.as_deref(), app.bundle_path())
+        && running_bundle == app_bundle
+    {
+        return true;
+    }
+    group.app_name_lower == app.name_lower
+        || app
+            .wm_class
+            .as_ref()
+            .is_some_and(|c| c.eq_ignore_ascii_case(&group.app_name))
+        || app.id.eq_ignore_ascii_case(&group.app_name)
+}
+
+fn icon_for_running_group(group: &RunningGroup, apps: &[AppEntry]) -> Option<PathBuf> {
+    if let Some(bundle) = &group.bundle_path {
+        return Some(bundle.clone());
+    }
+    apps.iter()
+        .find(|app| running_matches_app(group, app))
+        .and_then(|app| app.icon_path.clone())
+        .or_else(|| icon_for_running_name(&group.app_name, apps))
+}
+
+fn running_subtitle(group: &RunningGroup) -> String {
+    let title = group.primary_title.trim();
+    if title.is_empty() || title.eq_ignore_ascii_case(&group.app_name) {
+        if group.all_handles.len() > 1 {
+            format!("{} open windows", group.all_handles.len())
+        } else {
+            "Switch to open window".into()
+        }
+    } else {
+        truncate_chars(title, 56)
+    }
 }
 
 // ------------------------------------------------------------ launcher search
@@ -665,7 +709,7 @@ pub fn search(
             action: Action::AddInboxNote(note_text.to_string()),
             secondary: None,
             title: format!("Save to Voice Inbox: {note_text}"),
-            subtitle: "Press Enter to save as a Markdown note without leaving your app".into(),
+            subtitle: "Save as a Markdown note without leaving your app".into(),
             score: 1000,
             icon_path: None,
         }];
@@ -686,7 +730,7 @@ pub fn search(
             action: Action::AskAi(question.to_string()),
             secondary: None,
             title: format!("Ask AI: {question}"),
-            subtitle: "Press Enter to answer inline with your language model".into(),
+            subtitle: "Answer inline with your language model".into(),
             icon_path: None,
             score: 20_000,
         }];
@@ -735,13 +779,18 @@ pub fn search(
     }
 
     // 2. Running applications (Switch primary, Close secondary via Tab when allowed).
-    let mut running_names: HashSet<String> = HashSet::new();
+    let mut shown_running_indices: Vec<usize> = Vec::new();
     if cfg.allow_apps {
-        for group in &groups {
-            running_names.insert(group.app_name_lower.clone());
-            if let Some(score) =
-                score_candidate(&query_lower, &group.app_name_lower, &group.titles_lower)
-            {
+        for (idx, group) in groups.iter().enumerate() {
+            let matched_app = apps.iter().find(|app| running_matches_app(group, app));
+            let mut meta = group.titles_lower.clone();
+            if let Some(app) = matched_app {
+                meta.push(' ');
+                meta.push_str(&app.name_lower);
+                meta.push(' ');
+                meta.push_str(&app.meta_lower);
+            }
+            if let Some(score) = score_candidate(&query_lower, &group.app_name_lower, &meta) {
                 let focus = Action::FocusApp {
                     handle: group.primary_handle,
                     name: group.app_name.clone(),
@@ -750,20 +799,11 @@ pub fn search(
                     name: group.app_name.clone(),
                     handles: group.all_handles.clone(),
                 });
-                let subtitle = if close.is_some() {
-                    format!(
-                        "{} · Enter to switch · Tab to close",
-                        truncate_chars(&group.primary_title, 48)
-                    )
-                } else {
-                    format!(
-                        "{} · Enter to switch",
-                        truncate_chars(&group.primary_title, 56)
-                    )
-                };
+                let subtitle = running_subtitle(group);
                 let title = group.app_name.clone();
-                let icon_path = icon_for_running_name(&group.app_name, apps);
+                let icon_path = icon_for_running_group(group, apps);
                 seen_titles.insert(title.to_lowercase());
+                shown_running_indices.push(idx);
                 items.push(SearchItem {
                     action: focus,
                     secondary: close,
@@ -776,36 +816,30 @@ pub fn search(
         }
     }
 
-    // 3. Installed desktop applications.
+    // 3. Installed desktop applications (skipping apps already shown as Running).
     if cfg.allow_apps {
         for app in apps {
+            if shown_running_indices
+                .iter()
+                .any(|&idx| running_matches_app(&groups[idx], app))
+            {
+                continue;
+            }
             if let Some(score) = score_candidate(&query_lower, &app.name_lower, &app.meta_lower) {
-                let is_running = running_names.contains(&app.name_lower)
-                    || app
-                        .wm_class
-                        .as_ref()
-                        .is_some_and(|c| running_names.contains(&c.to_lowercase()));
-                let secondary = if is_running && cfg.allow_close_apps {
+                let secondary = cfg.allow_close_apps.then(|| {
                     groups
                         .iter()
-                        .find(|g| {
-                            g.app_name_lower == app.name_lower
-                                || app
-                                    .wm_class
-                                    .as_ref()
-                                    .is_some_and(|c| g.app_name_lower == c.to_lowercase())
-                        })
+                        .find(|g| running_matches_app(g, app))
                         .map(|g| Action::CloseApp {
                             name: g.app_name.clone(),
                             handles: g.all_handles.clone(),
                         })
-                } else {
-                    None
-                };
+                });
+                let secondary = secondary.flatten();
                 let subtitle = match (&app.generic_name, secondary.is_some()) {
-                    (Some(g), true) => format!("{g} · Running · Tab to close"),
+                    (Some(g), true) => format!("{g} · Running"),
                     (Some(g), false) => g.clone(),
-                    (None, true) => "Application · Running · Tab to close".into(),
+                    (None, true) => "Application · Running".into(),
                     (None, false) => "Application".into(),
                 };
                 items.push(SearchItem {
@@ -825,6 +859,7 @@ pub fn search(
 
     // 4. Built-in OS commands & MyAIBuddy tools (filtered by capability switches).
     let step = cfg.volume_step.clamp(1, 50) as i8;
+    let query_chars = query_lower.chars().count();
     for (base_action, kw) in builtin_system_entries() {
         let action = match base_action {
             Action::AdjustVolume(d) if *d > 0 => Action::AdjustVolume(step),
@@ -832,6 +867,11 @@ pub fn search(
             other => other.clone(),
         };
         if action_allowed(&action, cfg).is_err() {
+            continue;
+        }
+        // Keep destructive power/session commands out of single-letter searches
+        // (such as "d" matching "Shut down computer").
+        if action.requires_confirmation() && query_chars < 2 {
             continue;
         }
         let title = action.title();
@@ -881,17 +921,7 @@ fn default_items(
                 name: group.app_name.clone(),
                 handles: group.all_handles.clone(),
             });
-            let subtitle = if close.is_some() {
-                format!(
-                    "{} · Enter to switch · Tab to close",
-                    truncate_chars(&group.primary_title, 48)
-                )
-            } else {
-                format!(
-                    "{} · Enter to switch",
-                    truncate_chars(&group.primary_title, 56)
-                )
-            };
+            let subtitle = running_subtitle(group);
             items.push(SearchItem {
                 action: Action::FocusApp {
                     handle: group.primary_handle,
@@ -900,7 +930,7 @@ fn default_items(
                 secondary: close,
                 title: group.app_name.clone(),
                 subtitle,
-                icon_path: icon_for_running_name(&group.app_name, apps),
+                icon_path: icon_for_running_group(group, apps),
                 score: 100,
             });
         }
@@ -1758,12 +1788,14 @@ mod tests {
                 title: "MyAIBuddy - Firefox".into(),
                 app_name: "Firefox".into(),
                 pid: Some(1234),
+                bundle_path: None,
             },
             RunningApp {
                 handle: 102,
                 title: "Docs - Firefox".into(),
                 app_name: "Firefox".into(),
                 pid: Some(1234),
+                bundle_path: None,
             },
         ]
     }
@@ -1978,9 +2010,21 @@ mod tests {
         let vol = search("volume 40", &apps, &running, &cfg);
         assert_eq!(vol[0].action, Action::SetVolume(40));
 
-        let ff = search("ff", &apps, &running, &cfg);
+        let ff_running = search("ff", &apps, &running, &cfg);
         assert!(
-            ff.iter().any(
+            ff_running
+                .iter()
+                .any(|i| matches!(&i.action, Action::FocusApp { name, .. } if name == "Firefox"))
+        );
+        assert!(
+            !ff_running.iter().any(
+                |i| matches!(&i.action, Action::LaunchApp { app_id, .. } if app_id == "firefox")
+            ),
+            "running Firefox should not be duplicated as a LaunchApp row"
+        );
+        let ff_closed = search("ff", &apps, &[], &cfg);
+        assert!(
+            ff_closed.iter().any(
                 |i| matches!(&i.action, Action::LaunchApp { app_id, .. } if app_id == "firefox")
             )
         );
@@ -2002,5 +2046,51 @@ mod tests {
             word_note[0].action,
             Action::AddInboxNote("call Alex tomorrow".into())
         );
+    }
+
+    #[test]
+    fn running_macos_bundle_deduplicates_and_resolves_icon_and_clean_subtitle() {
+        let bundle = PathBuf::from("/Applications/Docker.app");
+        let mut docker = AppEntry::new(
+            "docker".into(),
+            "Docker".into(),
+            None,
+            Vec::new(),
+            None,
+            apps::LaunchTarget::MacBundle {
+                path: bundle.clone(),
+            },
+        );
+        docker.icon_path = Some(bundle.clone());
+        let apps = vec![docker];
+        let running = vec![RunningApp {
+            handle: 42,
+            title: "Docker Desktop".into(),
+            app_name: "Docker Desktop".into(),
+            pid: Some(42),
+            bundle_path: Some(bundle.clone()),
+        }];
+        let cfg = LauncherConfig::default();
+
+        let results = search("d", &apps, &running, &cfg);
+        let docker_rows: Vec<&SearchItem> = results
+            .iter()
+            .filter(|i| i.title.to_lowercase().contains("docker"))
+            .collect();
+        assert_eq!(
+            docker_rows.len(),
+            1,
+            "Docker Desktop and Docker.app should deduplicate into one row"
+        );
+        assert_eq!(docker_rows[0].title, "Docker Desktop");
+        assert_eq!(docker_rows[0].icon_path.as_deref(), Some(bundle.as_path()));
+        assert_eq!(docker_rows[0].subtitle, "Switch to open window");
+        assert!(
+            !results.iter().any(|i| i.action == Action::Shutdown),
+            "single-letter 'd' should not surface guarded Shut down computer"
+        );
+
+        let shut = search("sh", &apps, &running, &cfg);
+        assert!(shut.iter().any(|i| i.action == Action::Shutdown));
     }
 }

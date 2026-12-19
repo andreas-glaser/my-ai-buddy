@@ -641,7 +641,7 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                     widgets::icon_button_labeled(ui, widgets::Icon::Paste, "Paste")
                 })
                 .inner
-                .on_hover_text(format!("{}+V", super::CMD_LABEL))
+                .on_hover_text(super::shortcut_text(&[super::CMD_LABEL, "V"]))
                 .clicked()
             {
                 state.load(&ctx, || {

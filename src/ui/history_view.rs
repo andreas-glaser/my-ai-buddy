@@ -11,7 +11,7 @@ use eframe::egui::{
 
 use super::task::Task;
 use super::theme::{self, Tint};
-use super::widgets;
+use super::widgets::{self, HintPart};
 use crate::config::HistoryConfig;
 use crate::engine::Shared;
 use crate::folder;
@@ -388,15 +388,24 @@ impl HistoryView {
             }
             self.refresh_visible();
             if self.entries.is_empty() {
-                let text = if dictation_hotkey.is_empty() {
-                    "Nothing yet. Launcher actions, voice commands, dictations, polishes, translations, answers, images, and screenshots show up here."
-                        .to_string()
+                if dictation_hotkey.is_empty() {
+                    empty_state(
+                        ui,
+                        "Nothing yet. Launcher actions, voice commands, dictations, polishes, translations, answers, images, and screenshots show up here.",
+                    );
                 } else {
-                    format!(
-                        "Nothing yet. Press {dictation_hotkey} to dictate, or run a launcher or voice command, and it shows up here."
-                    )
-                };
-                empty_state(ui, &text);
+                    ui.add_space(48.0);
+                    widgets::hint_centered(
+                        ui,
+                        &[
+                            HintPart::Text("Nothing yet. Press"),
+                            HintPart::Hotkey(dictation_hotkey),
+                            HintPart::Text(
+                                "to dictate, or run a launcher or voice command, and it shows up here.",
+                            ),
+                        ],
+                    );
+                }
             } else if self.visible.is_empty() {
                 empty_state(ui, "No entries match.");
             } else {

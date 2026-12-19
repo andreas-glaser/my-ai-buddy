@@ -13,7 +13,7 @@ use eframe::egui::{
 
 use super::task::Task;
 use super::theme::{self, ERROR, OK, Palette};
-use super::widgets;
+use super::widgets::{self, HintPart, KeycapSize};
 use crate::config::{LauncherConfig, LlmApi};
 use crate::engine::{Command, Role, Shared};
 use crate::http::Timeouts;
@@ -25,7 +25,7 @@ use crate::secrets::{self, Account};
 
 pub const WIDTH: f32 = 600.0;
 const BAR_HEIGHT: f32 = 54.0;
-const ROW_HEIGHT: f32 = 46.0;
+const ROW_HEIGHT: f32 = 48.0;
 const FOOTER_HEIGHT: f32 = 28.0;
 const MAX_VISIBLE_ROWS: usize = 6;
 pub const COMPACT_SIZE: [f32; 2] = [WIDTH, BAR_HEIGHT + 2.0];
@@ -84,6 +84,7 @@ pub struct LauncherState {
     running: Vec<RunningApp>,
     results: Vec<SearchItem>,
     selected: usize,
+    scroll_to_selected: bool,
     icon_cache: HashMap<PathBuf, Option<egui::TextureHandle>>,
     running_task: Task<Vec<RunningApp>>,
     ai_task: Task<Result<String, String>>,
@@ -107,6 +108,7 @@ impl Default for LauncherState {
             running: Vec::new(),
             results: Vec::new(),
             selected: 0,
+            scroll_to_selected: false,
             icon_cache: HashMap::new(),
             running_task: Task::idle(),
             ai_task: Task::idle(),
@@ -137,6 +139,7 @@ impl LauncherState {
         self.query.clear();
         self.last_query.clear();
         self.selected = 0;
+        self.scroll_to_selected = false;
         self.ai_task = Task::idle();
         self.apps = launcher::installed_apps();
         self.recompute_results(cfg);
@@ -429,6 +432,7 @@ fn show_search(
             } else if !state.results.is_empty() {
                 state.selected = (state.selected + 1) % state.results.len();
             }
+            state.scroll_to_selected = true;
         }
         if (i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)
             || i.consume_key(egui::Modifiers::CTRL, Key::P)
@@ -441,6 +445,7 @@ fn show_search(
             } else {
                 state.selected - 1
             };
+            state.scroll_to_selected = true;
         }
         if i.consume_key(egui::Modifiers::NONE, Key::Enter) {
             invoke_primary = true;
@@ -473,11 +478,6 @@ fn show_search(
     widgets::overlay_logo(&mut logo_ui, logo_side, p.is_dark);
 
     // 2. Right Voice pill button, laid out right-to-left first so it auto-fits any shortcut.
-    let voice_label = if hints.voice_command_hotkey.is_empty() {
-        "Voice".to_string()
-    } else {
-        format!("Voice · {}", hints.voice_command_hotkey)
-    };
     let right_area = egui::Rect::from_min_max(
         egui::pos2(logo_rect.right() + 12.0, bar_rect.top()),
         egui::pos2(bar_rect.right() - 14.0, bar_rect.bottom()),
@@ -487,8 +487,13 @@ fn show_search(
             .max_rect(right_area)
             .layout(Layout::right_to_left(Align::Center)),
     );
-    let voice_resp =
-        widgets::overlay_button_resp(&mut right_ui, &voice_label, Vec2::new(56.0, 26.0), true);
+    let voice_resp = widgets::overlay_hotkey_button(
+        &mut right_ui,
+        widgets::Icon::Mic,
+        "Voice",
+        &hints.voice_command_hotkey,
+        26.0,
+    );
     if voice_resp.clicked() {
         trigger_voice = true;
     }
@@ -513,9 +518,7 @@ fn show_search(
             .align(egui::Align2::LEFT_CENTER)
             .frame(egui::Frame::NONE)
             .text_color(p.text)
-            .hint_text(
-                RichText::new("Launch an app, run a command, or ? to ask AI…").color(p.muted),
-            ),
+            .hint_text(RichText::new("Search apps, commands, + note, or ? ask AI…").color(p.muted)),
     );
     if std::mem::take(&mut state.focus_input) || !resp.has_focus() {
         resp.request_focus();
@@ -544,16 +547,22 @@ fn show_search(
     let (_, div_rect) = ui.allocate_space(Vec2::new(ui.available_width(), 1.0));
     ui.painter().rect_filled(div_rect, 0.0, p.divider);
 
-    // Results list
+    // Results list (12 px right margin keeps the floating scrollbar in the gutter).
     let list_h = (ui.available_height() - FOOTER_HEIGHT - 1.0).max(52.0);
     let mut chosen_action: Option<Action> = None;
+    let scroll_selected = std::mem::take(&mut state.scroll_to_selected);
 
     egui::ScrollArea::vertical()
         .max_height(list_h)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Frame::new()
-                .inner_margin(Margin::symmetric(8, 6))
+                .inner_margin(Margin {
+                    left: 10,
+                    right: 12,
+                    top: 6,
+                    bottom: 6,
+                })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     if state.results.is_empty() {
@@ -564,10 +573,12 @@ fn show_search(
                         return;
                     }
                     for (idx, item) in state.results.iter().enumerate() {
+                        let is_selected = idx == state.selected;
                         if draw_result_row(
                             ui,
                             item,
-                            idx == state.selected,
+                            is_selected,
+                            is_selected && scroll_selected,
                             &mut state.icon_cache,
                             p,
                         ) {
@@ -587,12 +598,24 @@ fn show_search(
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(14.0);
-            ui.label(
-                RichText::new(
-                    "↑↓ Select  ·  Enter Run  ·  Tab Close running  ·  ? Ask AI  ·  Esc Close",
-                )
-                .small()
-                .color(p.muted),
+            widgets::hint_line(
+                ui,
+                &[
+                    HintPart::Keys(&["↑", "↓"]),
+                    HintPart::Text("Select"),
+                    HintPart::Sep,
+                    HintPart::Keys(&[super::ENTER_LABEL]),
+                    HintPart::Text("Run"),
+                    HintPart::Sep,
+                    HintPart::Keys(&["Tab"]),
+                    HintPart::Text("Close running"),
+                    HintPart::Sep,
+                    HintPart::Keys(&["?"]),
+                    HintPart::Text("Ask AI"),
+                    HintPart::Sep,
+                    HintPart::Keys(&["Esc"]),
+                    HintPart::Text("Close"),
+                ],
             );
         },
     );
@@ -677,9 +700,13 @@ fn show_confirm(ui: &mut Ui, state: &mut LauncherState, shared: &Shared, p: &Pal
 
             ui.horizontal(|ui| {
                 let danger = egui::Button::new(
-                    RichText::new(format!("{} (Enter)", action_clone.confirm_button_label()))
-                        .color(Color32::WHITE)
-                        .strong(),
+                    RichText::new(format!(
+                        "{} ({})",
+                        action_clone.confirm_button_label(),
+                        super::ENTER_LABEL
+                    ))
+                    .color(Color32::WHITE)
+                    .strong(),
                 )
                 .fill(ERROR)
                 .corner_radius(CornerRadius::same(12))
@@ -810,7 +837,12 @@ fn show_clarify(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Frame::new()
-                .inner_margin(Margin::symmetric(8, 6))
+                .inner_margin(Margin {
+                    left: 10,
+                    right: 12,
+                    top: 6,
+                    bottom: 6,
+                })
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (idx, action) in candidates.iter().enumerate() {
@@ -822,8 +854,14 @@ fn show_clarify(
                             secondary: None,
                             score: 0,
                         };
-                        if draw_result_row(ui, &item, idx == selected_idx, &mut state.icon_cache, p)
-                        {
+                        if draw_result_row(
+                            ui,
+                            &item,
+                            idx == selected_idx,
+                            false,
+                            &mut state.icon_cache,
+                            p,
+                        ) {
                             chosen = Some(action.clone());
                         }
                     }
@@ -838,10 +876,18 @@ fn show_clarify(
         Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(14.0);
-            ui.label(
-                RichText::new("↑↓ Choose  ·  Enter Run  ·  Esc Cancel")
-                    .small()
-                    .color(p.muted),
+            widgets::hint_line(
+                ui,
+                &[
+                    HintPart::Keys(&["↑", "↓"]),
+                    HintPart::Text("Choose"),
+                    HintPart::Sep,
+                    HintPart::Keys(&[super::ENTER_LABEL]),
+                    HintPart::Text("Run"),
+                    HintPart::Sep,
+                    HintPart::Keys(&["Esc"]),
+                    HintPart::Text("Cancel"),
+                ],
             );
         },
     );
@@ -1037,11 +1083,15 @@ fn draw_result_row(
     ui: &mut Ui,
     item: &SearchItem,
     selected: bool,
+    scroll_into_view: bool,
     icon_cache: &mut HashMap<PathBuf, Option<egui::TextureHandle>>,
     p: &Palette,
 ) -> bool {
     let desired = Vec2::new(ui.available_width(), ROW_HEIGHT);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    if scroll_into_view {
+        resp.scroll_to_me(None);
+    }
 
     let fill = if selected {
         p.row_selected
@@ -1064,10 +1114,10 @@ fn draw_result_row(
 
     let cat = item.action.category();
     let badge_color = category_color(cat, p);
-    let inner = rect.shrink2(Vec2::new(14.0, 5.0));
+    let inner = rect.shrink2(Vec2::new(12.0, 6.0));
 
-    // Left 28x28 native app icon (or category glyph / monogram fallback).
-    let icon_side = 28.0;
+    // Left 32x32 native app icon (or category glyph / monogram fallback).
+    let icon_side = 32.0;
     let icon_rect = egui::Rect::from_min_size(
         egui::pos2(inner.left(), inner.center().y - icon_side / 2.0),
         Vec2::splat(icon_side),
@@ -1089,7 +1139,7 @@ fn draw_result_row(
     } else {
         ui.painter().rect_filled(
             icon_rect,
-            CornerRadius::same(7),
+            CornerRadius::same(8),
             badge_color.gamma_multiply(if p.is_dark { 0.22 } else { 0.16 }),
         );
         let glyph = fallback_icon_glyph(&item.action, &item.title);
@@ -1097,34 +1147,44 @@ fn draw_result_row(
             icon_rect.center(),
             egui::Align2::CENTER_CENTER,
             glyph,
-            egui::FontId::proportional(14.0),
+            egui::FontId::proportional(15.0),
             badge_color,
         );
     }
 
     // Running apps get a crisp live green dot at the icon's bottom-right corner.
     if cat == Category::Running {
-        let dot_center = egui::pos2(icon_rect.right() - 2.0, icon_rect.bottom() - 2.0);
+        let dot_center = egui::pos2(icon_rect.right() - 3.0, icon_rect.bottom() - 3.0);
         ui.painter().circle_filled(dot_center, 5.0, p.overlay_bg);
         ui.painter().circle_filled(dot_center, 3.5, OK);
     }
 
-    // Subtle right-aligned tags (Running / category pill for non-apps + Enter hint on selected row).
+    // Subtle right-aligned tags (Running / category pill for non-apps + Enter keycap on selected row).
     let mut right_cursor = inner.right();
     if selected {
-        let hint = if item.action.requires_confirmation() {
-            "Confirm"
+        if item.action.requires_confirmation() {
+            ui.painter().text(
+                egui::pos2(right_cursor, inner.center().y),
+                egui::Align2::RIGHT_CENTER,
+                "Confirm",
+                egui::FontId::proportional(11.5),
+                p.muted,
+            );
+            right_cursor -= 56.0;
         } else {
-            "Enter ↵"
-        };
-        ui.painter().text(
-            egui::pos2(right_cursor, inner.center().y),
-            egui::Align2::RIGHT_CENTER,
-            hint,
-            egui::FontId::proportional(11.5),
-            p.muted,
-        );
-        right_cursor -= 56.0;
+            let chip_h = 18.0;
+            let chip_w = if cfg!(target_os = "macos") {
+                22.0
+            } else {
+                42.0
+            };
+            let chip_rect = egui::Rect::from_min_size(
+                egui::pos2(right_cursor - chip_w, inner.center().y - chip_h / 2.0),
+                Vec2::new(chip_w, chip_h),
+            );
+            widgets::paint_keycap(ui, chip_rect, super::ENTER_LABEL, KeycapSize::Inline, true);
+            right_cursor -= chip_w + 8.0;
+        }
     }
     if cat != Category::App {
         let tag_w = match cat {
@@ -1184,7 +1244,7 @@ fn cached_app_icon(
     if let Some(entry) = cache.get(path) {
         return entry.clone();
     }
-    let px = (28.0 * ctx.pixels_per_point()).ceil().clamp(32.0, 96.0) as u32;
+    let px = (32.0 * ctx.pixels_per_point()).ceil().clamp(32.0, 128.0) as u32;
     let texture = launcher::apps::load_icon_premultiplied(path, px).map(|rgba| {
         let image = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], &rgba);
         ctx.load_texture(

@@ -13,7 +13,7 @@ use super::languages::{self, LANGUAGES};
 use super::stats_view::StatsView;
 use super::task::Task;
 use super::theme::{self, ERROR};
-use super::widgets::{self, Rows, Tone};
+use super::widgets::{self, HintPart, Rows, Tone};
 use crate::config::{
     self, AfterScreenshot, AppTheme, Config, DEFAULT_INBOX_PROMPT, DEFAULT_POLISH_PROMPT, Field,
     HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem, problem_for,
@@ -898,9 +898,9 @@ impl Settings {
     pub fn image_hints(&self) -> super::image::Hints {
         let hotkeys = &self.config.hotkeys;
         super::image::Hints {
-            ask_hotkey: hotkeys::label(hotkeys.active(Role::Ask)),
-            capture_hotkey: hotkeys::label(hotkeys.active(Role::Image)),
-            capture_full_hotkey: hotkeys::label(hotkeys.active(Role::ImageFull)),
+            ask_hotkey: hotkeys.active(Role::Ask).to_string(),
+            capture_hotkey: hotkeys.active(Role::Image).to_string(),
+            capture_full_hotkey: hotkeys.active(Role::ImageFull).to_string(),
             translate_to: self.config.translate.target_language.clone(),
         }
     }
@@ -949,7 +949,7 @@ impl Settings {
     pub fn polish_hints(&self) -> super::polish::Hints {
         let hotkeys = &self.config.hotkeys;
         super::polish::Hints {
-            hotkey: hotkeys::label(hotkeys.active(Role::Polish)),
+            hotkey: hotkeys.active(Role::Polish).to_string(),
             translate_to: self.config.translate.target_language.clone(),
         }
     }
@@ -966,7 +966,7 @@ impl Settings {
             } else {
                 Account::Llm
             },
-            voice_command_hotkey: hotkeys::label(hotkeys.active(Role::VoiceCommand)),
+            voice_command_hotkey: hotkeys.active(Role::VoiceCommand).to_string(),
             config: self.config.launcher.clone(),
             history_enabled: self.config.history.enabled,
             history_max_entries: self.config.history.max_entries as usize,
@@ -1096,15 +1096,14 @@ impl Settings {
                         }
                     }
                 }
-                let dictation = hotkeys::label(self.config.hotkeys.active(Role::Dictation));
+                let dictation = self.config.hotkeys.active(Role::Dictation);
                 if !dictation.is_empty() {
                     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                         ui.horizontal(|ui| {
                             ui.add_space(10.0);
-                            ui.label(
-                                RichText::new(format!("Dictate with {dictation}"))
-                                    .small()
-                                    .color(theme::muted(ui)),
+                            widgets::hint_wrapped(
+                                ui,
+                                &[HintPart::Text("Dictate with"), HintPart::Hotkey(dictation)],
                             );
                         });
                     });
@@ -1276,7 +1275,7 @@ impl Settings {
                 let accent = theme::accent(theme::is_dark(ui));
                 ui.label(RichText::new("Press keys…").color(accent));
             } else if !text.is_empty() {
-                widgets::keycaps(ui, &hotkeys::label(&text), on);
+                widgets::keycaps(ui, &text, on);
             }
         });
         if request.is_some() {
@@ -1299,10 +1298,16 @@ impl Settings {
         {
             rows.note(message, true);
         } else if capturing {
-            rows.note(
-                "Hold the modifiers, press one key, then release. Esc cancels.",
-                false,
-            );
+            rows.note_with(|ui| {
+                widgets::hint_wrapped(
+                    ui,
+                    &[
+                        HintPart::Text("Hold the modifiers, press one key, then release."),
+                        HintPart::Keys(&["Esc"]),
+                        HintPart::Text("cancels."),
+                    ],
+                );
+            });
         }
     }
 
@@ -1757,32 +1762,64 @@ impl Settings {
             },
         );
 
-        let polish_key = hotkeys::label(self.config.hotkeys.active(Role::Polish));
-        let voice_edit_key = hotkeys::label(self.config.hotkeys.active(Role::VoiceEdit));
-        let polish_sub = if polish_key.is_empty() {
-            "Paste or type text directly to compare before and after.".to_string()
-        } else {
-            format!("Select text and press {polish_key}, or open to paste text directly.")
-        };
-        let voice_edit_sub = if voice_edit_key.is_empty() {
-            "Off: review the diff in Polish first. On: replace selected text directly.".to_string()
-        } else {
-            format!(
-                "Select text, press {voice_edit_key}, and speak an edit. Off reviews in Polish first; On replaces right away."
-            )
-        };
+        let polish_key = self.config.hotkeys.active(Role::Polish).to_string();
+        let voice_edit_key = self.config.hotkeys.active(Role::VoiceEdit).to_string();
         let style_enabled = self.draft.polish.enabled
             || self.draft.hotkeys.is_on(Role::Polish)
             || self.draft.hotkeys.is_on(Role::VoiceEdit);
         widgets::group(ui, Some("Polish & voice edits"), |rows| {
-            rows.row("Polish window", Some(&polish_sub), |ui| {
-                if ui.button("Open").clicked() {
-                    shared.request_ui(UiRequest::ShowPolish);
-                }
-            });
-            rows.row(
+            rows.row_sub(
+                "Polish window",
+                |ui| {
+                    if polish_key.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Paste or type text directly to compare before and after.",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Select text and press"),
+                                HintPart::Hotkey(&polish_key),
+                                HintPart::Text(", or open to paste text directly."),
+                            ],
+                        );
+                    }
+                },
+                |ui| {
+                    if ui.button("Open").clicked() {
+                        shared.request_ui(UiRequest::ShowPolish);
+                    }
+                },
+            );
+            rows.row_sub(
                 "Replace directly on voice edit",
-                Some(&voice_edit_sub),
+                |ui| {
+                    if voice_edit_key.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Off: review the diff in Polish first. On: replace selected text directly.",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Select text, press"),
+                                HintPart::Hotkey(&voice_edit_key),
+                                HintPart::Text(
+                                    ", and speak an edit. Off reviews in Polish first; On replaces right away.",
+                                ),
+                            ],
+                        );
+                    }
+                },
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.polish.voice_edit_instant) {
                         self.commit = true;
@@ -1813,38 +1850,54 @@ impl Settings {
             });
         });
 
-        let translate_key = hotkeys::label(self.config.hotkeys.active(Role::Translate));
-        let translate_sub = if translate_key.is_empty() {
-            "Used by Translate and translate quick actions.".to_string()
-        } else {
-            format!("Speak in any language with {translate_key} to paste in this language.")
-        };
+        let translate_key = self.config.hotkeys.active(Role::Translate).to_string();
         widgets::group(ui, Some("Translate"), |rows| {
             let problem = problem_for(&self.problems, Field::TranslateTarget);
-            rows.row("Target language", Some(&translate_sub), |ui| {
-                let mut options: Vec<(LangPick, String)> = LANGUAGES
-                    .iter()
-                    .map(|(_, name)| (LangPick::Known(name), (*name).to_string()))
-                    .collect();
-                options.push((LangPick::Other, "Other…".into()));
-                let mut pick =
-                    target_pick(&self.draft.translate.target_language, self.target_other);
-                if widgets::choice(ui, "translate-target", &mut pick, &options) {
-                    self.target_other = pick == LangPick::Other;
-                    if let LangPick::Known(name) = pick {
-                        self.draft.translate.target_language = name.to_string();
-                        self.commit = true;
+            rows.row_sub(
+                "Target language",
+                |ui| {
+                    if translate_key.is_empty() {
+                        ui.label(
+                            RichText::new("Used by Translate and translate quick actions.")
+                                .small()
+                                .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Speak in any language with"),
+                                HintPart::Hotkey(&translate_key),
+                                HintPart::Text("to paste in this language."),
+                            ],
+                        );
                     }
-                }
-                if self.target_other {
-                    self.commit |= widgets::short_text(
-                        ui,
-                        &mut self.draft.translate.target_language,
-                        120.0,
-                        problem.is_some(),
-                    );
-                }
-            });
+                },
+                |ui| {
+                    let mut options: Vec<(LangPick, String)> = LANGUAGES
+                        .iter()
+                        .map(|(_, name)| (LangPick::Known(name), (*name).to_string()))
+                        .collect();
+                    options.push((LangPick::Other, "Other…".into()));
+                    let mut pick =
+                        target_pick(&self.draft.translate.target_language, self.target_other);
+                    if widgets::choice(ui, "translate-target", &mut pick, &options) {
+                        self.target_other = pick == LangPick::Other;
+                        if let LangPick::Known(name) = pick {
+                            self.draft.translate.target_language = name.to_string();
+                            self.commit = true;
+                        }
+                    }
+                    if self.target_other {
+                        self.commit |= widgets::short_text(
+                            ui,
+                            &mut self.draft.translate.target_language,
+                            120.0,
+                            problem.is_some(),
+                        );
+                    }
+                },
+            );
             if let Some(problem) = problem {
                 rows.note(problem, true);
             } else if self.target_other {
@@ -1861,32 +1914,70 @@ impl Settings {
     }
 
     fn inbox_section(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
-        let capture_key = hotkeys::label(self.config.hotkeys.active(Role::InboxCapture));
-        let open_key = hotkeys::label(self.config.hotkeys.active(Role::Inbox));
-        let capture_sub = if capture_key.is_empty() {
-            "Speak a quick thought from anywhere without leaving your current app.".to_string()
-        } else {
-            format!("Press {capture_key} anywhere to capture a voice note without stealing focus.")
-        };
-        let open_sub = if open_key.is_empty() {
-            "Browse, check off tasks, pin, archive, or digest your captured notes.".to_string()
-        } else {
-            format!("Press {open_key} to toggle the floating Voice Inbox triage window.")
-        };
+        let capture_key = self.config.hotkeys.active(Role::InboxCapture).to_string();
+        let open_key = self.config.hotkeys.active(Role::Inbox).to_string();
 
         widgets::group(ui, Some("Quick actions"), |rows| {
-            rows.row("Voice Inbox window", Some(&open_sub), |ui| {
-                if ui.button("Open").clicked() {
-                    shared.request_ui(UiRequest::OpenInbox(None));
-                }
-            });
-            rows.row("Capture voice note", Some(&capture_sub), |ui| {
-                if widgets::mic_pill_button(ui, "Speak now", true, false, theme::CONTROL_HEIGHT)
-                    .clicked()
-                {
-                    shared.send(Command::Toggle(Role::InboxCapture));
-                }
-            });
+            rows.row_sub(
+                "Voice Inbox window",
+                |ui| {
+                    if open_key.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Browse, check off tasks, pin, archive, or digest your captured notes.",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Press"),
+                                HintPart::Hotkey(&open_key),
+                                HintPart::Text("to toggle the floating Voice Inbox triage window."),
+                            ],
+                        );
+                    }
+                },
+                |ui| {
+                    if ui.button("Open").clicked() {
+                        shared.request_ui(UiRequest::OpenInbox(None));
+                    }
+                },
+            );
+            rows.row_sub(
+                "Capture voice note",
+                |ui| {
+                    if capture_key.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Speak a quick thought from anywhere without leaving your current app.",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Press"),
+                                HintPart::Hotkey(&capture_key),
+                                HintPart::Text(
+                                    "anywhere to capture a voice note without stealing focus.",
+                                ),
+                            ],
+                        );
+                    }
+                },
+                |ui| {
+                    if widgets::mic_pill_button(ui, "Speak now", true, false, theme::CONTROL_HEIGHT)
+                        .clicked()
+                    {
+                        shared.send(Command::Toggle(Role::InboxCapture));
+                    }
+                },
+            );
         });
 
         let inbox_dir = self.draft.inbox_dir();
@@ -1993,20 +2084,11 @@ impl Settings {
 
     fn screen(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
         let mut jump_hotkeys = false;
-        let ask = hotkeys::label(self.config.hotkeys.active(Role::Ask));
-        let window_sub = if ask.is_empty() {
-            format!("Paste ({}+V), drop, or open a picture.", super::CMD_LABEL)
-        } else {
-            format!(
-                "Paste ({}+V), drop, or open a picture; {ask} asks about it by voice.",
-                super::CMD_LABEL
-            )
-        };
-        let read_hint = shortcut_pair_hint(
-            self.config.hotkeys.active(Role::Image),
-            self.config.hotkeys.active(Role::ImageFull),
-            "Uses your language model (must support vision).",
-        );
+        let ask = self.config.hotkeys.active(Role::Ask).to_string();
+        let image_area = self.config.hotkeys.active(Role::Image).to_string();
+        let image_full = self.config.hotkeys.active(Role::ImageFull).to_string();
+        let shot_area = self.config.hotkeys.active(Role::ScreenshotArea).to_string();
+        let shot_full = self.config.hotkeys.active(Role::ScreenshotFull).to_string();
         widgets::group_with_header(
             ui,
             "Read screen with AI",
@@ -2014,14 +2096,25 @@ impl Settings {
                 jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
             },
             |rows| {
-                rows.row("Read now", Some(&read_hint), |ui| {
-                    if ui.button("Full screen").clicked() {
-                        shared.send(Command::Toggle(Role::ImageFull));
-                    }
-                    if ui.button("Area").clicked() {
-                        shared.send(Command::Toggle(Role::Image));
-                    }
-                });
+                rows.row_sub(
+                    "Read now",
+                    |ui| {
+                        widgets::shortcut_pair_hint(
+                            ui,
+                            &image_area,
+                            &image_full,
+                            "Uses your language model (must support vision).",
+                        );
+                    },
+                    |ui| {
+                        if ui.button("Full screen").clicked() {
+                            shared.send(Command::Toggle(Role::ImageFull));
+                        }
+                        if ui.button("Area").clicked() {
+                            shared.send(Command::Toggle(Role::Image));
+                        }
+                    },
+                );
                 rows.row(
                     "Copy text automatically",
                     Some("Text and tables read from an image go straight to the clipboard."),
@@ -2031,19 +2124,40 @@ impl Settings {
                         }
                     },
                 );
-                rows.row("Image window", Some(&window_sub), |ui| {
-                    if ui.button("Open").clicked() {
-                        shared.request_ui(UiRequest::ShowImage);
-                    }
-                });
+                rows.row_sub(
+                    "Image window",
+                    |ui| {
+                        if ask.is_empty() {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text("Paste"),
+                                    HintPart::Keys(&[super::CMD_LABEL, "V"]),
+                                    HintPart::Text(", drop, or open a picture."),
+                                ],
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text("Paste"),
+                                    HintPart::Keys(&[super::CMD_LABEL, "V"]),
+                                    HintPart::Text(", drop, or open a picture;"),
+                                    HintPart::Hotkey(&ask),
+                                    HintPart::Text("asks about it by voice."),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if ui.button("Open").clicked() {
+                            shared.request_ui(UiRequest::ShowImage);
+                        }
+                    },
+                );
             },
         );
 
-        let shot_hint = shortcut_pair_hint(
-            self.config.hotkeys.active(Role::ScreenshotArea),
-            self.config.hotkeys.active(Role::ScreenshotFull),
-            "Capture directly without sending to an AI model.",
-        );
         let after_options = widgets::options(&[
             (AfterScreenshot::Nothing, "Do nothing"),
             (AfterScreenshot::OpenFile, "Open screenshot"),
@@ -2062,14 +2176,25 @@ impl Settings {
         };
 
         widgets::group(ui, Some("Screenshots"), |rows| {
-            rows.row("Take a screenshot now", Some(&shot_hint), |ui| {
-                if ui.button("Full screen").clicked() {
-                    shared.send(Command::Toggle(Role::ScreenshotFull));
-                }
-                if ui.button("Area").clicked() {
-                    shared.send(Command::Toggle(Role::ScreenshotArea));
-                }
-            });
+            rows.row_sub(
+                "Take a screenshot now",
+                |ui| {
+                    widgets::shortcut_pair_hint(
+                        ui,
+                        &shot_area,
+                        &shot_full,
+                        "Capture directly without sending to an AI model.",
+                    );
+                },
+                |ui| {
+                    if ui.button("Full screen").clicked() {
+                        shared.send(Command::Toggle(Role::ScreenshotFull));
+                    }
+                    if ui.button("Area").clicked() {
+                        shared.send(Command::Toggle(Role::ScreenshotArea));
+                    }
+                },
+            );
             rows.row(
                 "Copy to clipboard",
                 Some("Puts the screenshot on the clipboard right away."),
@@ -2189,12 +2314,7 @@ impl Settings {
 
     fn launcher_page(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
         let mut jump_hotkeys = false;
-        let launcher_key = hotkeys::label(self.config.hotkeys.active(Role::Launcher));
-        let launcher_sub = if launcher_key.is_empty() {
-            "Search installed apps, running windows, system commands, and AI.".to_string()
-        } else {
-            format!("Press {launcher_key} anywhere to open the quick launcher bar.")
-        };
+        let launcher_key = self.config.hotkeys.active(Role::Launcher).to_string();
         let app_count_sub = match crate::launcher::indexed_app_count() {
             Some(n) => format!("{n} applications indexed in memory for instant search."),
             None => "Indexing installed desktop applications…".to_string(),
@@ -2207,11 +2327,34 @@ impl Settings {
                 jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
             },
             |rows| {
-                rows.row("Launcher bar", Some(&launcher_sub), |ui| {
-                    if ui.button("Open").clicked() {
-                        shared.request_ui(UiRequest::ToggleLauncher);
-                    }
-                });
+                rows.row_sub(
+                    "Launcher bar",
+                    |ui| {
+                        if launcher_key.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    "Search installed apps, running windows, system commands, and AI.",
+                                )
+                                .small()
+                                .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text("Press"),
+                                    HintPart::Hotkey(&launcher_key),
+                                    HintPart::Text("anywhere to open the quick launcher bar."),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if ui.button("Open").clicked() {
+                            shared.request_ui(UiRequest::ToggleLauncher);
+                        }
+                    },
+                );
                 rows.row("Installed apps", Some(&app_count_sub), |ui| {
                     if widgets::icon_button_labeled(ui, widgets::Icon::Refresh, "Rescan").clicked()
                     {
@@ -2219,9 +2362,20 @@ impl Settings {
                         crate::launcher::rescan_index_async(move || wake.request_repaint());
                     }
                 });
-                rows.row(
+                rows.row_sub(
                     "Ask AI from launcher",
-                    Some("Type ? followed by a question, or pick the bottom Ask AI row."),
+                    |ui| {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Type"),
+                                HintPart::Keys(&["?"]),
+                                HintPart::Text(
+                                    "followed by a question, or pick the bottom Ask AI row.",
+                                ),
+                            ],
+                        );
+                    },
                     |ui| {
                         if widgets::switch(ui, &mut self.draft.launcher.allow_ai) {
                             self.commit = true;
@@ -2231,22 +2385,40 @@ impl Settings {
             },
         );
 
-        let voice_key = hotkeys::label(self.config.hotkeys.active(Role::VoiceCommand));
-        let voice_sub = if voice_key.is_empty() {
-            "Say commands like \"start Firefox\", \"set volume to 50%\", or \"mute\".".to_string()
-        } else {
-            format!(
-                "Press {voice_key} and speak a command (e.g. \"start Firefox\", \"lower volume by 10%\")."
-            )
-        };
+        let voice_key = self.config.hotkeys.active(Role::VoiceCommand).to_string();
         widgets::group(ui, Some("Voice commands"), |rows| {
-            rows.row("Speak a command", Some(&voice_sub), |ui| {
-                if widgets::mic_pill_button(ui, "Listen now", true, false, theme::CONTROL_HEIGHT)
-                    .clicked()
-                {
-                    shared.send(Command::Toggle(Role::VoiceCommand));
-                }
-            });
+            rows.row_sub(
+                "Speak a command",
+                |ui| {
+                    if voice_key.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Say commands like \"start Firefox\", \"set volume to 50%\", or \"mute\".",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Press"),
+                                HintPart::Hotkey(&voice_key),
+                                HintPart::Text(
+                                    "and speak a command (e.g. \"start Firefox\", \"lower volume by 10%\").",
+                                ),
+                            ],
+                        );
+                    }
+                },
+                |ui| {
+                    if widgets::mic_pill_button(ui, "Listen now", true, false, theme::CONTROL_HEIGHT)
+                        .clicked()
+                    {
+                        shared.send(Command::Toggle(Role::VoiceCommand));
+                    }
+                },
+            );
             rows.row(
                 "AI fallback for natural phrasing",
                 Some(
@@ -2289,9 +2461,20 @@ impl Settings {
                     }
                 },
             );
-            rows.row(
+            rows.row_sub(
                 "Close running apps",
-                Some("Gracefully close open application windows via voice or Tab."),
+                |ui| {
+                    widgets::hint_wrapped(
+                        ui,
+                        &[
+                            HintPart::Text(
+                                "Gracefully close open application windows via voice or",
+                            ),
+                            HintPart::Keys(&["Tab"]),
+                            HintPart::Text("."),
+                        ],
+                    );
+                },
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.launcher.allow_close_apps) {
                         self.commit = true;
@@ -2338,17 +2521,37 @@ impl Settings {
             ui.add_space(4.0);
         }
         widgets::group(ui, Some("Quick reference"), |rows| {
-            let key = hotkeys::label(self.config.hotkeys.active(Role::Shortcuts));
-            let sub = if key.is_empty() {
-                "Open a floating cheat sheet of all your configured shortcuts.".to_string()
-            } else {
-                format!("Press {key} anytime to glance at all your configured shortcuts.")
-            };
-            rows.row("Shortcuts cheat sheet", Some(&sub), |ui| {
-                if ui.button("Open").clicked() {
-                    shared.request_ui(UiRequest::ToggleShortcuts);
-                }
-            });
+            let key = self.config.hotkeys.active(Role::Shortcuts).to_string();
+            rows.row_sub(
+                "Shortcuts cheat sheet",
+                |ui| {
+                    if key.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Open a floating cheat sheet of all your configured shortcuts.",
+                            )
+                            .small()
+                            .color(theme::muted(ui)),
+                        );
+                    } else {
+                        widgets::hint_wrapped(
+                            ui,
+                            &[
+                                HintPart::Text("Press"),
+                                HintPart::Hotkey(&key),
+                                HintPart::Text(
+                                    "anytime to glance at all your configured shortcuts.",
+                                ),
+                            ],
+                        );
+                    }
+                },
+                |ui| {
+                    if ui.button("Open").clicked() {
+                        shared.request_ui(UiRequest::ToggleShortcuts);
+                    }
+                },
+            );
         });
         for (title, roles) in HOTKEY_GROUPS {
             widgets::group(ui, Some(title), |rows| {
@@ -2435,8 +2638,8 @@ impl Settings {
     }
 
     fn history(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Shared) {
-        let dictation = hotkeys::label(self.config.hotkeys.active(Role::Dictation));
-        let changes = self.history.show(ui, &self.draft.history, &dictation);
+        let dictation = self.config.hotkeys.active(Role::Dictation);
+        let changes = self.history.show(ui, &self.draft.history, dictation);
         if let Some(enabled) = changes.enabled {
             self.draft.history.enabled = enabled;
             self.commit = true;
@@ -2496,18 +2699,6 @@ fn shared_server_note(llm_shares: bool, tts_shares: bool) -> Option<&'static str
         (true, false) => Some("The language model shares this server and key."),
         (false, true) => Some("The voice model shares this server and key."),
         (false, false) => None,
-    }
-}
-
-/// Concise sublabel for an Area / Full screen action row, listing active hotkeys.
-fn shortcut_pair_hint(area: &str, full: &str, fallback: &str) -> String {
-    let area = hotkeys::label(area);
-    let full = hotkeys::label(full);
-    match (area.is_empty(), full.is_empty()) {
-        (false, false) => format!("{area} (area) · {full} (full screen)"),
-        (false, true) => format!("{area} (area)"),
-        (true, false) => format!("{full} (full screen)"),
-        (true, true) => fallback.to_string(),
     }
 }
 
@@ -3136,28 +3327,6 @@ mod tests {
             Some("The voice model shares this server and key.")
         );
         assert_eq!(shared_server_note(false, false), None);
-    }
-
-    #[test]
-    fn shortcut_pair_hint_formats_active_shortcuts_and_falls_back() {
-        let (area, full) = if cfg!(target_os = "macos") {
-            ("⌃+⌥+4", "⌃+⌥+3")
-        } else {
-            ("Ctrl+Alt+4", "Ctrl+Alt+3")
-        };
-        assert_eq!(
-            shortcut_pair_hint("Ctrl+Alt+4", "Ctrl+Alt+3", "Fallback"),
-            format!("{area} (area) · {full} (full screen)")
-        );
-        assert_eq!(
-            shortcut_pair_hint("Ctrl+Alt+4", "", "Fallback"),
-            format!("{area} (area)")
-        );
-        assert_eq!(
-            shortcut_pair_hint("", "Ctrl+Alt+3", "Fallback"),
-            format!("{full} (full screen)")
-        );
-        assert_eq!(shortcut_pair_hint("", "", "Fallback"), "Fallback");
     }
 
     #[cfg(target_os = "macos")]

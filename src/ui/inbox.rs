@@ -10,7 +10,7 @@ use eframe::egui::{
 
 use super::task::Task;
 use super::theme::{self, OK, Tint};
-use super::widgets;
+use super::widgets::{self, HintPart};
 use crate::config::{Config, LlmApi};
 use crate::engine::{Command, Phase, Role, Shared, Status};
 use crate::history::unix_now;
@@ -20,7 +20,7 @@ use crate::inbox::{
     checkbox_text, count_notes, parse_tags_csv, toggle_checkbox,
 };
 use crate::secrets::{self, Account};
-use crate::{folder, hotkeys, llm, output};
+use crate::{folder, llm, output};
 
 pub const SIZE: [f32; 2] = [780.0, 600.0];
 pub const MIN_SIZE: [f32; 2] = [560.0, 420.0];
@@ -435,18 +435,48 @@ pub fn show(
                     .inner_margin(Margin::symmetric(16, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let capture_key = hotkeys::label(config.hotkeys.active(Role::InboxCapture));
-                            let summary = if capture_key.is_empty() {
-                                format!(
-                                    "{} open  ·  a Prompt  ·  e Done  ·  p Pin  ·  n New",
-                                    counts.open
-                                )
+                            let capture_key = config.hotkeys.active(Role::InboxCapture);
+                            if capture_key.is_empty() {
+                                let open_label = format!("{} open", counts.open);
+                                widgets::hint_line(
+                                    ui,
+                                    &[
+                                        HintPart::Text(&open_label),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["A"]),
+                                        HintPart::Text("Prompt"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["E"]),
+                                        HintPart::Text("Done"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["P"]),
+                                        HintPart::Text("Pin"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["N"]),
+                                        HintPart::Text("New"),
+                                    ],
+                                );
                             } else {
-                                format!(
-                                    "{capture_key} Capture  ·  a Prompt  ·  e Done  ·  p Pin  ·  n New"
-                                )
-                            };
-                            ui.label(RichText::new(summary).size(11.5).color(p.muted));
+                                widgets::hint_line(
+                                    ui,
+                                    &[
+                                        HintPart::Hotkey(capture_key),
+                                        HintPart::Text("Capture"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["A"]),
+                                        HintPart::Text("Prompt"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["E"]),
+                                        HintPart::Text("Done"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["P"]),
+                                        HintPart::Text("Pin"),
+                                        HintPart::Sep,
+                                        HintPart::Keys(&["N"]),
+                                        HintPart::Text("New"),
+                                    ],
+                                );
+                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if state.digest_task.running() {
                                     widgets::busy_small(ui, "Digesting…");
@@ -843,13 +873,15 @@ fn quick_composer(
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{}+Enter to save  ·  Esc to cancel",
-                        super::CMD_LABEL
-                    ))
-                    .small()
-                    .color(theme::muted(ui)),
+                widgets::hint_line(
+                    ui,
+                    &[
+                        HintPart::Keys(&[super::CMD_LABEL, super::ENTER_LABEL]),
+                        HintPart::Text("to save"),
+                        HintPart::Sep,
+                        HintPart::Keys(&["Esc"]),
+                        HintPart::Text("to cancel"),
+                    ],
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let can_save = !state.compose_body.trim().is_empty();
@@ -1287,9 +1319,13 @@ fn note_card(
                                     })
                                     .inner
                                     .on_hover_text(if can_llm {
-                                        "Apply this prompt to the note (Enter)"
+                                        format!(
+                                            "Apply this prompt to the note ({})",
+                                            super::ENTER_LABEL
+                                        )
                                     } else {
                                         "Configure a language model in Settings to prompt notes"
+                                            .to_string()
                                     })
                                     .clicked()
                                 {
@@ -1515,13 +1551,15 @@ fn inline_editor(
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{}+Enter to save  ·  Esc to cancel",
-                    super::CMD_LABEL
-                ))
-                .small()
-                .color(theme::muted(ui)),
+            widgets::hint_line(
+                ui,
+                &[
+                    HintPart::Keys(&[super::CMD_LABEL, super::ENTER_LABEL]),
+                    HintPart::Text("to save"),
+                    HintPart::Sep,
+                    HintPart::Keys(&["Esc"]),
+                    HintPart::Text("to cancel"),
+                ],
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::icon_primary_button(ui, widgets::Icon::Check, "Save").clicked() {
@@ -1686,51 +1724,73 @@ fn empty_state(
 ) {
     ui.add_space(36.0);
     ui.vertical_centered(|ui| {
-        let (heading, body) = if !state.search.trim().is_empty() || state.active_tag.is_some() {
-            (
-                "No matching notes",
-                "Try a different search term or clear the active #tag filter.".to_string(),
-            )
-        } else {
-            match state.tab {
-                FilterTab::Inbox => {
-                    let key = hotkeys::label(config.hotkeys.active(Role::InboxCapture));
-                    let tip = if key.is_empty() {
-                        "Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow."
-                            .to_string()
-                    } else {
-                        format!(
-                            "Press {key} anywhere to capture a voice note without leaving your app, or type + <note> in the Launcher."
-                        )
-                    };
-                    if counts.archived > 0 {
-                        ("Inbox zero", format!("All caught up. {tip}"))
-                    } else {
-                        ("Your Voice Inbox is empty", tip)
-                    }
-                }
-                FilterTab::Tasks => (
-                    "No open tasks",
-                    "Voice notes with action items or manual `- [ ]` checklists appear here automatically."
-                        .to_string(),
-                ),
-                FilterTab::Pinned => (
-                    "No pinned notes",
-                    "Pin important thoughts or active checklists to keep them at the top."
-                        .to_string(),
-                ),
-                FilterTab::Archived => (
-                    "Nothing archived yet",
-                    "Mark notes Done from your Inbox once you've acted on them.".to_string(),
-                ),
+        let filtered = !state.search.trim().is_empty() || state.active_tag.is_some();
+        if !filtered && state.tab == FilterTab::Inbox {
+            let key = config.hotkeys.active(Role::InboxCapture);
+            let heading = if counts.archived > 0 {
+                "Inbox zero"
+            } else {
+                "Your Voice Inbox is empty"
+            };
+            ui.label(RichText::new(heading).strong().size(15.0));
+            ui.add_space(6.0);
+            if key.is_empty() {
+                let body = if counts.archived > 0 {
+                    "All caught up. Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow."
+                } else {
+                    "Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow."
+                };
+                ui.add(egui::Label::new(RichText::new(body).color(p.muted)).wrap());
+            } else if counts.archived > 0 {
+                widgets::hint_centered(
+                    ui,
+                    &[
+                        HintPart::Text("All caught up. Press"),
+                        HintPart::Hotkey(key),
+                        HintPart::Text(
+                            "anywhere to capture a voice note without leaving your app, or type + <note> in the Launcher.",
+                        ),
+                    ],
+                );
+            } else {
+                widgets::hint_centered(
+                    ui,
+                    &[
+                        HintPart::Text("Press"),
+                        HintPart::Hotkey(key),
+                        HintPart::Text(
+                            "anywhere to capture a voice note without leaving your app, or type + <note> in the Launcher.",
+                        ),
+                    ],
+                );
             }
-        };
-        ui.label(RichText::new(heading).strong().size(15.0));
-        ui.add_space(4.0);
-        ui.add(
-            egui::Label::new(RichText::new(body).color(p.muted))
-                .wrap(),
-        );
+        } else {
+            let (heading, body) = if filtered {
+                (
+                    "No matching notes",
+                    "Try a different search term or clear the active #tag filter.",
+                )
+            } else {
+                match state.tab {
+                    FilterTab::Tasks => (
+                        "No open tasks",
+                        "Voice notes with action items or manual `- [ ]` checklists appear here automatically.",
+                    ),
+                    FilterTab::Pinned => (
+                        "No pinned notes",
+                        "Pin important thoughts or active checklists to keep them at the top.",
+                    ),
+                    FilterTab::Archived => (
+                        "Nothing archived yet",
+                        "Mark notes Done from your Inbox once you've acted on them.",
+                    ),
+                    FilterTab::Inbox => unreachable!(),
+                }
+            };
+            ui.label(RichText::new(heading).strong().size(15.0));
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(body).color(p.muted)).wrap());
+        }
         if state.tab == FilterTab::Inbox && state.search.trim().is_empty() {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
