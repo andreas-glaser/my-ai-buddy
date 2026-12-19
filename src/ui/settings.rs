@@ -19,7 +19,7 @@ use crate::config::{
     HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem, problem_for,
 };
 use crate::engine::{Command, NoticeKind, Phase, Role, Shared, UiRequest, notice_is_fresh};
-use crate::hotkeys::{self, Capture, CaptureOutcome, Hotkeys};
+use crate::hotkeys::{Capture, CaptureOutcome, Hotkeys};
 use crate::secrets::{self, Account};
 use crate::{autostart, folder, llm, pick, stt};
 
@@ -2985,7 +2985,7 @@ fn mac_capture_event(
     }
     parts.push(token);
     let text = parts.join("+");
-    Some(match hotkeys::parse(&text) {
+    Some(match crate::hotkeys::parse(&text) {
         Ok(spec) => CaptureOutcome::Hotkey(spec.to_string()),
         Err(e) => CaptureOutcome::Failed(e),
     })
