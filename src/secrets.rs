@@ -79,6 +79,9 @@ fn init_store() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let store = apple_native_keyring_store::keychain::Store::new()
         .map_err(|e| format!("Keychain unavailable: {e}"))?;
+    #[cfg(target_os = "windows")]
+    let store = windows_native_keyring_store::Store::new()
+        .map_err(|e| format!("Windows Credential Manager unavailable: {e}"))?;
     keyring_core::set_default_store(store);
     Ok(())
 }

@@ -182,9 +182,9 @@ pub enum Command {
     /// A capture job has its picture: it becomes the image window's picture.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     ImageCaptured(u64, Arc<Picture>),
-    /// Outcome of the built-in region selector overlay for AI image reading (Linux).
+    /// Outcome of the built-in region selector overlay for AI image reading (Linux and Windows).
     CaptureResult(Result<Option<CapturedInput>, String>),
-    /// Outcome of the built-in region selector overlay for a general screenshot (Linux).
+    /// Outcome of the built-in region selector overlay for a general screenshot (Linux and Windows).
     ScreenshotCaptured(Result<Option<capture::ScreenShot>, String>),
     /// Outcome of delivering a general screenshot (area or full screen).
     ScreenshotDone(Result<capture::ScreenshotOutcome, String>),
@@ -493,8 +493,8 @@ pub enum UiRequest {
     ToggleInbox,
     /// Open the Voice Inbox window, optionally highlighting a specific note id.
     OpenInbox(Option<String>),
-    /// Open the built-in screen region selector overlay (Linux).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Open the built-in screen region selector overlay (Linux and Windows).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     StartCapture(CaptureTarget),
     /// Open the Read aloud window, to paste text to read.
     ShowReader,
@@ -2029,8 +2029,8 @@ impl JobLink {
 
 enum State {
     Idle,
-    /// Built-in region selector overlay is open on Linux.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// Built-in region selector overlay is open on Linux and Windows.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Capturing,
     Recording {
         role: Role,
@@ -2753,7 +2753,7 @@ impl Engine {
         }
     }
 
-    /// Opens the built-in area selector on Linux, or `screencapture` on macOS.
+    /// Opens the built-in area selector on Linux and Windows, or `screencapture` on macOS.
     fn start_capture(&mut self, target: CaptureTarget) {
         output::remember_frontmost_app();
         self.shared.update(|s| s.notice = None);
@@ -2843,7 +2843,7 @@ impl Engine {
                                 if had_pill {
                                     thread::sleep(Duration::from_millis(70));
                                 }
-                                #[cfg(target_os = "linux")]
+                                #[cfg(any(target_os = "linux", target_os = "windows"))]
                                 {
                                     let _ = full;
                                     capture::grab_screen()?
@@ -4041,13 +4041,14 @@ fn read_aloud(
     progress: impl FnMut(Progress),
 ) -> ReadEnd {
     let Some(text) = text.or_else(|| {
-        // On macOS there is no X11 PRIMARY selection, so capture the highlighted
-        // text via Cmd+C (restoring the clipboard, falling back to clipboard).
-        #[cfg(target_os = "macos")]
+        // On macOS and Windows there is no X11 PRIMARY selection, so capture
+        // the highlighted text via Cmd+C / Ctrl+C (restoring the clipboard,
+        // falling back to clipboard).
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             output::grab_selection()
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             output::selected_text()
         }

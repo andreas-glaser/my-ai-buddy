@@ -484,7 +484,40 @@ fn load_system_fonts() -> Vec<LoadedFont> {
     loaded
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+fn load_system_fonts() -> Vec<LoadedFont> {
+    let _ = FONT_LOOKUP_TIMEOUT;
+    let fonts_dir = std::env::var_os("SystemRoot")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("Fonts");
+    const CANDIDATES: &[(&str, &str, u32, bool)] = &[
+        (FONT_NAME, "segoeui.ttf", 0, true),
+        ("system-symbols", "seguisym.ttf", 0, false),
+        ("system-cjk", "msyh.ttc", 0, false),
+        ("system-cjk-alt", "msgothic.ttc", 0, false),
+        ("system-cjk-kr", "malgun.ttf", 0, false),
+        ("system-arial", "arial.ttf", 0, false),
+    ];
+    let mut loaded = Vec::new();
+    for &(name, file, index, primary) in CANDIDATES {
+        let spec = FontSpec {
+            path: fonts_dir.join(file),
+            index,
+        };
+        if let Some(data) = load_font_file(&spec) {
+            loaded.push(LoadedFont {
+                name: name.into(),
+                data,
+                primary,
+            });
+        }
+    }
+    loaded
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn load_system_fonts() -> Vec<LoadedFont> {
     let _ = (FONT_LOOKUP_TIMEOUT, MAX_FONT_BYTES);
     Vec::new()

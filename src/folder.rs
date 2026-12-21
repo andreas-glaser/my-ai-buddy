@@ -67,9 +67,17 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("{} does not exist yet", path.display()));
     }
-    spawn_detached(Command::new(OPENER).arg(path), path)
+    #[cfg(target_os = "windows")]
+    {
+        open_path_windows(path)
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        spawn_detached(Command::new(OPENER).arg(path), path)
+    }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn spawn_detached(cmd: &mut Command, target: &Path) -> Result<(), String> {
     let mut child = cmd
         .stdin(Stdio::null())
@@ -520,6 +528,78 @@ end tell"#;
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .any(|line| paths_match(dir, Path::new(line)))
+}
+
+#[cfg(target_os = "windows")]
+fn wide_null(value: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    value.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn open_path_windows(path: &Path) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb = wide_null(std::ffi::OsStr::new("open"));
+    let target = wide_null(path.as_os_str());
+    // SAFETY: `verb` and `target` are valid null-terminated UTF-16 strings
+    // that remain alive for the duration of `ShellExecuteW`.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // `ShellExecuteW` returns an integer > 32 on success.
+    if (result as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not open {} (Windows error code {})",
+            path.display(),
+            result as isize
+        ))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_platform(file: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let display = file.display().to_string();
+    if display.contains('"') {
+        return match file.parent() {
+            Some(dir) if dir.is_dir() => open(dir),
+            _ => open_path(file),
+        };
+    }
+    // Explorer often returns exit code 1 even on success, so spawn it detached.
+    Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{display}\""))
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not reveal {} in Explorer: {e}", file.display()))
+}
+
+#[cfg(target_os = "windows")]
+fn focus_open_platform(file: &Path, _dir: &Path) -> Result<(), String> {
+    reveal_platform(file)
+}
+
+#[cfg(target_os = "windows")]
+fn is_open_platform(_dir: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]

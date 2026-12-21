@@ -1,8 +1,10 @@
-//! Start at login: an XDG autostart entry on Linux, a LaunchAgent on macOS.
-//! Both launch the app with `--hidden`, so only the tray icon appears.
+//! Start at login: an XDG autostart entry on Linux, a LaunchAgent on macOS,
+//! and a `Run` registry value on Windows. Each launches the app with
+//! `--hidden`, so only the tray icon appears.
 
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "windows"))]
 use directories::BaseDirs;
 
 const LABEL: &str = "my-ai-buddy";
@@ -51,6 +53,12 @@ pub fn launch_agent_plist(exe: &Path) -> String {
     )
 }
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn windows_run_command(exe: &Path) -> String {
+    format!("\"{}\" --hidden", exe.to_string_lossy())
+}
+
+#[cfg(not(target_os = "windows"))]
 fn entry_path() -> Option<PathBuf> {
     let dirs = BaseDirs::new()?;
     if cfg!(target_os = "macos") {
@@ -97,35 +105,152 @@ pub fn ensure_on_launch(enabled: bool) -> Result<(), String> {
     set_enabled(true)
 }
 
-/// Creates or removes the autostart entry; called when the setting changes.
-pub fn set_enabled(enabled: bool) -> Result<(), String> {
-    let path = entry_path().ok_or("Could not find the home directory for autostart")?;
+#[cfg(target_os = "windows")]
+const WINDOWS_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
+const WINDOWS_VALUE_NAME: &str = "MyAIBuddy";
+
+#[cfg(target_os = "windows")]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_set_enabled(enabled: bool) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
+        RegOpenKeyExW, RegSetValueExW,
+    };
+
+    struct RegKey(HKEY);
+    impl Drop for RegKey {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is an open handle returned by `RegOpenKeyExW`.
+            unsafe {
+                let _ = RegCloseKey(self.0);
+            }
+        }
+    }
+
     if !enabled {
-        return match std::fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("Could not remove {}: {e}", path.display())),
+        let subkey = to_wide_null(WINDOWS_RUN_KEY);
+        let name = to_wide_null(WINDOWS_VALUE_NAME);
+        let mut raw_key: HKEY = std::ptr::null_mut();
+        // SAFETY: `subkey` is null-terminated UTF-16 and `raw_key` is a valid out-pointer.
+        let status = unsafe {
+            RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                subkey.as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut raw_key,
+            )
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(());
+        }
+        if status != ERROR_SUCCESS {
+            return Err(format!(
+                "Could not open Windows startup registry key (error {status})"
+            ));
+        }
+        let key = RegKey(raw_key);
+        // SAFETY: `key.0` is open with `KEY_SET_VALUE` and `name` is null-terminated UTF-16.
+        let del = unsafe { RegDeleteValueW(key.0, name.as_ptr()) };
+        return match del {
+            ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+            other => Err(format!(
+                "Could not remove Windows startup registry entry (error {other})"
+            )),
         };
     }
+
     let exe = launch_path()?;
     if is_cargo_build_path(&exe) {
         return Err(
             "Autostart was not set: this build runs from a cargo target directory".to_string(),
         );
     }
-    let content = if cfg!(target_os = "macos") {
-        launch_agent_plist(&exe)
-    } else {
-        desktop_entry(&exe)
+    let subkey = to_wide_null(WINDOWS_RUN_KEY);
+    let name = to_wide_null(WINDOWS_VALUE_NAME);
+    let data = to_wide_null(&windows_run_command(&exe));
+    let byte_len = u32::try_from(std::mem::size_of_val(data.as_slice()))
+        .map_err(|_| "Could not store Windows startup command: path is too long".to_string())?;
+    let mut raw_key: HKEY = std::ptr::null_mut();
+    // SAFETY: `subkey` is null-terminated UTF-16 and `raw_key` is a valid out-pointer.
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut raw_key,
+        )
     };
-    if std::fs::read_to_string(&path).is_ok_and(|existing| existing == content) {
-        return Ok(());
+    if status != ERROR_SUCCESS {
+        return Err(format!(
+            "Could not open Windows startup registry key (error {status})"
+        ));
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let key = RegKey(raw_key);
+    // SAFETY: `key.0` is open with `KEY_SET_VALUE`, `name` and `data` are null-terminated
+    // UTF-16 slices, and `byte_len` is the exact byte length of `data` including the null.
+    let set = unsafe {
+        RegSetValueExW(
+            key.0,
+            name.as_ptr(),
+            0,
+            REG_SZ,
+            data.as_ptr().cast::<u8>(),
+            byte_len,
+        )
+    };
+    if set != ERROR_SUCCESS {
+        return Err(format!(
+            "Could not write Windows startup registry entry (error {set})"
+        ));
     }
-    std::fs::write(&path, content).map_err(|e| format!("Could not write {}: {e}", path.display()))
+    Ok(())
+}
+
+/// Creates or removes the autostart entry; called when the setting changes.
+pub fn set_enabled(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_set_enabled(enabled)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let path = entry_path().ok_or("Could not find the home directory for autostart")?;
+        if !enabled {
+            return match std::fs::remove_file(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("Could not remove {}: {e}", path.display())),
+            };
+        }
+        let exe = launch_path()?;
+        if is_cargo_build_path(&exe) {
+            return Err(
+                "Autostart was not set: this build runs from a cargo target directory".to_string(),
+            );
+        }
+        let content = if cfg!(target_os = "macos") {
+            launch_agent_plist(&exe)
+        } else {
+            desktop_entry(&exe)
+        };
+        if std::fs::read_to_string(&path).is_ok_and(|existing| existing == content) {
+            return Ok(());
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+        }
+        std::fs::write(&path, content)
+            .map_err(|e| format!("Could not write {}: {e}", path.display()))
+    }
 }
 
 #[cfg(test)]
@@ -176,5 +301,13 @@ mod tests {
         assert!(text.contains("<string>/Applications/My &amp; App/my-ai-buddy</string>"));
         assert!(text.contains("<string>--hidden</string>"));
         assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
+    }
+
+    #[test]
+    fn windows_run_command_quotes_exe_with_hidden_flag() {
+        assert_eq!(
+            windows_run_command(Path::new(r"C:\Program Files\MyAIBuddy\my-ai-buddy.exe")),
+            r#""C:\Program Files\MyAIBuddy\my-ai-buddy.exe" --hidden"#
+        );
     }
 }

@@ -3,7 +3,7 @@
 //! Format: `Mod+Mod+Key` with mods `Ctrl`, `Shift`, `Alt`, `Super`. `Key` is one
 //! printable character, an X keysym name (`F23`, `XF86TouchpadOff`, `space`), or
 //! `keycode:NNN` for a physical key that has no keysym. The platform backends
-//! (`x11` on Linux, `macos` on macOS) only deal in already parsed specs.
+//! (`x11` on Linux, `global` on macOS and Windows) only deal in already parsed specs.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -19,10 +19,10 @@ pub mod x11;
 #[cfg(target_os = "linux")]
 pub use x11::{Capture, Hotkeys};
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{Capture, Hotkeys};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod global;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub use global::{Capture, Hotkeys};
 
 // ------------------------------------------------------------------ spec
 
@@ -419,12 +419,12 @@ pub fn label(text: &str) -> String {
     format_parts(&refs)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn supported_here(spec: &HotkeySpec) -> Result<(), String> {
-    macos::to_global_hotkey(spec).map(|_| ())
+    global::to_global_hotkey(spec).map(|_| ())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn supported_here(_spec: &HotkeySpec) -> Result<(), String> {
     Ok(())
 }

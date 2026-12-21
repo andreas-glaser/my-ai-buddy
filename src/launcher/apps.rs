@@ -1,7 +1,7 @@
-//! Fast installed-application indexing and running-app control (Linux X11 and macOS).
+//! Fast installed-application indexing and running-app control (Linux X11, macOS, and Windows).
 //!
 //! Applications are discovered strictly from OS desktop directories and launched
-//! directly via explicit argv arrays (never through a shell).
+//! directly via explicit argv arrays or native shell APIs (never through a shell).
 
 #[cfg(target_os = "linux")]
 use std::collections::HashMap;
@@ -25,6 +25,8 @@ pub enum LaunchTarget {
     },
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MacBundle { path: PathBuf },
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    WindowsShortcut { path: PathBuf },
 }
 
 /// One installed desktop application in the in-memory index.
@@ -81,7 +83,7 @@ impl AppEntry {
     pub fn bundle_path(&self) -> Option<&Path> {
         match &self.target {
             LaunchTarget::MacBundle { path } => Some(path.as_path()),
-            LaunchTarget::DesktopExec { .. } => None,
+            LaunchTarget::DesktopExec { .. } | LaunchTarget::WindowsShortcut { .. } => None,
         }
     }
 }
@@ -89,7 +91,7 @@ impl AppEntry {
 /// A currently running application / top-level desktop window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningApp {
-    /// Platform handle (X11 window ID on Linux, PID on macOS).
+    /// Platform handle (X11 window ID on Linux, PID on macOS, HWND on Windows).
     pub handle: u64,
     /// Display name (window title or localized macOS app name).
     pub title: String,
@@ -111,7 +113,11 @@ pub fn scan_installed_apps() -> Vec<AppEntry> {
     {
         macos_scan_bundles()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_scan_start_menu()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }
@@ -156,6 +162,20 @@ pub fn launch_app(entry: &AppEntry) -> Result<String, String> {
                 .map_err(|e| format!("Could not open {}: {e}", entry.name))?;
             Ok(format!("Opened {}", entry.name))
         }
+        LaunchTarget::WindowsShortcut { path } => {
+            #[cfg(target_os = "windows")]
+            {
+                windows_launch_shortcut(path, &entry.name)
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                let _ = path;
+                Err(format!(
+                    "Could not open {}: Windows shortcuts are only supported on Windows",
+                    entry.name
+                ))
+            }
+        }
     }
 }
 
@@ -169,7 +189,11 @@ pub fn list_running_apps() -> Vec<RunningApp> {
     {
         macos_list_running_apps()
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_list_running_apps()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
     }
@@ -187,7 +211,12 @@ pub fn focus_running_app(app: &RunningApp) -> Result<String, String> {
         macos_activate_pid(app.handle as i32)?;
         Ok(format!("Switched to {}", app.app_name))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_focus_hwnd(app.handle)?;
+        Ok(format!("Switched to {}", app.app_name))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = app;
         Err("Window switching is not supported on this platform".into())
@@ -213,7 +242,14 @@ pub fn close_running_apps(label: &str, handles: &[u64]) -> Result<String, String
         }
         Ok(format!("Closed {label}"))
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        for &handle in handles {
+            windows_close_hwnd(handle)?;
+        }
+        Ok(format!("Closed {label}"))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (label, handles);
         Err("Closing apps is not supported on this platform".into())
@@ -1178,6 +1214,284 @@ fn macos_terminate_pid(pid: i32) -> Result<(), String> {
     }
 }
 
+// ------------------------------------------------------------ Windows apps
+
+/// Returns true for Start Menu shortcut names that are typically uninstallers,
+/// documentation, or web links rather than launchable applications.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn is_ignored_windows_shortcut(name: &str) -> bool {
+    const IGNORED_TERMS: &[&str] = &[
+        "uninstall",
+        "readme",
+        "release notes",
+        "license",
+        "documentation",
+        "help",
+        "manual",
+        "website",
+    ];
+    let mut normalized = String::with_capacity(name.len() + 2);
+    normalized.push(' ');
+    let mut prev_space = true;
+    for ch in name.chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                normalized.push(lower);
+            }
+            prev_space = false;
+        } else if !prev_space {
+            normalized.push(' ');
+            prev_space = true;
+        }
+    }
+    if !prev_space {
+        normalized.push(' ');
+    }
+    IGNORED_TERMS
+        .iter()
+        .any(|term| normalized.contains(&format!(" {term} ")))
+}
+
+/// Derives a concise application name from a Windows top-level window title.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+pub(crate) fn short_windows_app_name(title: &str) -> String {
+    let candidate = title
+        .rsplit(" - ")
+        .map(str::trim)
+        .find(|part| !part.is_empty())
+        .unwrap_or_else(|| title.trim());
+    candidate.chars().take(64).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn windows_scan_start_menu() -> Vec<AppEntry> {
+    let mut roots = Vec::new();
+    if let Some(program_data) = std::env::var_os("ProgramData").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(program_data).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(app_data).join(r"Microsoft\Windows\Start Menu\Programs"));
+    }
+    let mut seen_names = HashSet::new();
+    let mut apps = Vec::new();
+    for root in roots {
+        windows_collect_shortcuts(&root, 0, &mut seen_names, &mut apps);
+    }
+    apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower));
+    apps
+}
+
+#[cfg(target_os = "windows")]
+fn windows_collect_shortcuts(
+    dir: &Path,
+    depth: u8,
+    seen_names: &mut HashSet<String>,
+    out: &mut Vec<AppEntry>,
+) {
+    const MAX_DEPTH: u8 = 5;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            if depth < MAX_DEPTH {
+                windows_collect_shortcuts(&path, depth + 1, seen_names, out);
+            }
+            continue;
+        }
+        if !file_type.is_file() {
+            continue;
+        }
+        if !path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
+            continue;
+        }
+        let Some(name) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case(crate::config::APP_NAME) || is_ignored_windows_shortcut(name) {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        if !seen_names.insert(lower.clone()) {
+            continue;
+        }
+        let id = lower.replace(' ', "-");
+        out.push(AppEntry::new(
+            id,
+            name.to_string(),
+            None,
+            Vec::new(),
+            None,
+            LaunchTarget::WindowsShortcut { path },
+        ));
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_launch_shortcut(path: &Path, name: &str) -> Result<String, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let op: Vec<u16> = std::ffi::OsStr::new("open")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let file: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let code = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if code > 32 {
+        Ok(format!("Opened {name}"))
+    } else {
+        Err(format!("Could not open {name} (error code {code})"))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_list_running_apps() -> Vec<RunningApp> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
+    };
+
+    struct EnumState {
+        my_pid: u32,
+        apps: Vec<RunningApp>,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `EnumWindows` calls this synchronously with `lparam` pointing to our live `EnumState`.
+        let state = unsafe { &mut *(lparam as *mut EnumState) };
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return 1;
+        }
+        let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        if ex_style & WS_EX_TOOLWINDOW != 0 {
+            return 1;
+        }
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        if pid == state.my_pid {
+            return 1;
+        }
+        let mut title_buf = [0u16; 512];
+        let title_len =
+            unsafe { GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32) };
+        if title_len <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&title_buf[..title_len as usize])
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            return 1;
+        }
+        let mut class_buf = [0u16; 256];
+        let class_len =
+            unsafe { GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32) };
+        let class_name = if class_len > 0 {
+            String::from_utf16_lossy(&class_buf[..class_len as usize])
+        } else {
+            String::new()
+        };
+        if matches!(
+            class_name.as_str(),
+            "Progman" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Windows.UI.Core.CoreWindow"
+        ) {
+            return 1;
+        }
+        let app_name = short_windows_app_name(&title);
+        if app_name.is_empty() || app_name.eq_ignore_ascii_case(crate::config::APP_NAME) {
+            return 1;
+        }
+        state.apps.push(RunningApp {
+            handle: hwnd as usize as u64,
+            title,
+            app_name,
+            pid: (pid != 0).then_some(pid),
+            bundle_path: None,
+        });
+        1
+    }
+
+    let mut state = EnumState {
+        my_pid: std::process::id(),
+        apps: Vec::new(),
+    };
+    unsafe {
+        EnumWindows(Some(enum_proc), (&raw mut state) as LPARAM);
+    }
+    state.apps
+}
+
+#[cfg(target_os = "windows")]
+fn windows_focus_hwnd(handle: u64) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+
+    let hwnd = handle as usize as HWND;
+    if hwnd.is_null() {
+        return Err("Window handle is no longer valid".into());
+    }
+    if unsafe { IsIconic(hwnd) } != 0 {
+        unsafe {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+    }
+    if unsafe { SetForegroundWindow(hwnd) } == 0 {
+        return Err("Could not bring the window to the front".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn windows_close_hwnd(handle: u64) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+    let hwnd = handle as usize as HWND;
+    if hwnd.is_null() {
+        return Err("Window handle is no longer valid".into());
+    }
+    if unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } == 0 {
+        return Err("Could not close the window".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1289,5 +1603,35 @@ Exec=firefox --new-window
             rgba.as_chunks::<4>().0.iter().any(|px| px[3] > 200),
             "expected visible opaque pixels in rasterized macOS icon"
         );
+    }
+
+    #[test]
+    fn windows_shortcut_ignore_filter_matches_words_case_insensitively() {
+        assert!(is_ignored_windows_shortcut("Uninstall Firefox"));
+        assert!(is_ignored_windows_shortcut("uninstall_app"));
+        assert!(is_ignored_windows_shortcut("ReadMe"));
+        assert!(is_ignored_windows_shortcut("App - Release Notes"));
+        assert!(is_ignored_windows_shortcut("MIT License"));
+        assert!(is_ignored_windows_shortcut("Python Documentation"));
+        assert!(is_ignored_windows_shortcut("Getting Help"));
+        assert!(is_ignored_windows_shortcut("User Manual"));
+        assert!(is_ignored_windows_shortcut("Project Website"));
+
+        assert!(!is_ignored_windows_shortcut("Visual Studio Code"));
+        assert!(!is_ignored_windows_shortcut("Helper Utility"));
+        assert!(!is_ignored_windows_shortcut("Phelps Notes"));
+        assert!(!is_ignored_windows_shortcut("Manuale"));
+    }
+
+    #[test]
+    fn windows_short_app_name_uses_last_title_segment_and_clamps() {
+        assert_eq!(
+            short_windows_app_name("apps.rs - my-ai-buddy - Visual Studio Code"),
+            "Visual Studio Code"
+        );
+        assert_eq!(short_windows_app_name("  Notepad  "), "Notepad");
+        assert_eq!(short_windows_app_name("Doc -  "), "Doc");
+        let long = "a".repeat(100);
+        assert_eq!(short_windows_app_name(&long).len(), 64);
     }
 }

@@ -1,4 +1,5 @@
-//! MyAIBuddy: hotkey voice typing for Linux (X11) and macOS.
+//! MyAIBuddy: hotkey voice typing for Linux (X11), macOS, and Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 /// The app's name as people see it, a literal so `concat!` can use it. The
 /// technical id (binary, app id, config folder, keychain service, sockets,
@@ -140,7 +141,7 @@ fn record_startup_problems(shared: &Arc<Shared>, problems: &[String]) {
     }
 }
 
-fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Result<(), String> {
+fn run(hidden: bool, listener: Option<instance::Listener>) -> Result<(), String> {
     let loaded = config::load();
     let config = loaded.config.clone();
     let shared = Shared::new();
@@ -160,7 +161,7 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
         }
     };
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut hotkeys = {
         let (hotkeys, hotkey_problems) = setup_hotkeys(commands, &config.hotkeys, &shared);
         startup_problems.extend(hotkey_problems);
@@ -180,7 +181,7 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
         viewport: ui::root_viewport(),
         ..Default::default()
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let hotkey_config = config.hotkeys.clone();
     let settings = ui::new_settings(config, loaded.error);
     let shared_for_app = Arc::clone(&shared);
@@ -188,9 +189,9 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
         "my-ai-buddy",
         options,
         Box::new(move |cc| {
-            // On macOS, GlobalHotKeyManager and TrayIcon both need NSApplication
-            // initialized on the main thread before they are created.
-            #[cfg(target_os = "macos")]
+            // On macOS and Windows, GlobalHotKeyManager and TrayIcon both need
+            // the native event loop initialized on the main thread before creation.
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             let (tray, hotkeys) = {
                 let mut problems = Vec::new();
                 let tray = match tray::start(&shared_for_app) {
@@ -207,7 +208,7 @@ fn run(hidden: bool, listener: Option<std::os::unix::net::UnixListener>) -> Resu
                 record_startup_problems(&shared_for_app, &problems);
                 (tray, hotkeys)
             };
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             let hotkeys = hotkeys.take();
             Ok(Box::new(ui::App::new(
                 &cc.egui_ctx,

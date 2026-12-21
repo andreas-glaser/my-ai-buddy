@@ -1064,9 +1064,9 @@ impl Settings {
         let mut next = None;
         self.hotkeys_available = hotkeys.is_some();
         self.hotkey_errors.clone_from(&status.hotkey_errors);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some((_, capture)) = &self.capture
-            && let Some(outcome) = mac_capture(ui)
+            && let Some(outcome) = event_capture(ui)
         {
             let _ = capture.sender().send(outcome);
         }
@@ -2835,8 +2835,8 @@ fn key_row(rows: &mut Rows<'_>, key: &mut KeyField) -> KeyAction {
 /// Maps an `egui::Key` to a token accepted by `hotkeys::parse`.
 /// Avoids `egui::Key::symbol_or_name()`, which emits Unicode arrow glyphs (`⏷`, etc.)
 /// that the hotkey parser does not accept.
-#[cfg(target_os = "macos")]
-fn mac_key_token(key: egui::Key) -> Option<&'static str> {
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn event_key_token(key: egui::Key) -> Option<&'static str> {
     use egui::Key;
     Some(match key {
         Key::ArrowDown => "Down",
@@ -2927,8 +2927,8 @@ fn mac_key_token(key: egui::Key) -> Option<&'static str> {
 
 /// True for standalone modifier/lock keys that egui 0.38 emits as `Event::Key`
 /// presses while the user is holding modifiers before pressing the main key.
-#[cfg(target_os = "macos")]
-fn is_mac_modifier_key(key: egui::Key) -> bool {
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn is_modifier_key(key: egui::Key) -> bool {
     matches!(
         key,
         egui::Key::ShiftLeft
@@ -2946,13 +2946,13 @@ fn is_mac_modifier_key(key: egui::Key) -> bool {
     )
 }
 
-#[cfg(target_os = "macos")]
-fn mac_capture_event(
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn event_capture_outcome(
     key: egui::Key,
     physical_key: Option<egui::Key>,
     modifiers: egui::Modifiers,
 ) -> Option<CaptureOutcome> {
-    if is_mac_modifier_key(key) || physical_key.is_some_and(is_mac_modifier_key) {
+    if is_modifier_key(key) || physical_key.is_some_and(is_modifier_key) {
         return None;
     }
     if !modifiers.any() && (physical_key == Some(egui::Key::Escape) || key == egui::Key::Escape) {
@@ -2960,13 +2960,19 @@ fn mac_capture_event(
     }
     // Prefer the unshifted physical key: on macOS, Shift+/ reports logical
     // Questionmark and Option+P composes π, whereas global-hotkey registers
-    // physical Carbon virtual keycodes.
+    // physical virtual keycodes; the same avoids shifted punctuation mismatches
+    // on Windows.
     let Some(token) = physical_key
-        .and_then(mac_key_token)
-        .or_else(|| mac_key_token(key))
+        .and_then(event_key_token)
+        .or_else(|| event_key_token(key))
     else {
+        let os = if cfg!(target_os = "macos") {
+            "macOS"
+        } else {
+            "Windows"
+        };
         return Some(CaptureOutcome::Failed(format!(
-            "{}: this key cannot be used as a hotkey on macOS",
+            "{}: this key cannot be used as a hotkey on {os}",
             key.name()
         )));
     };
@@ -2980,7 +2986,9 @@ fn mac_capture_event(
     if modifiers.shift {
         parts.push("Shift");
     }
-    if modifiers.mac_cmd {
+    // On Windows, `modifiers.mac_cmd` is always false and `modifiers.command`
+    // mirrors `ctrl`, so only map macOS Cmd to `"Super"`.
+    if cfg!(target_os = "macos") && modifiers.mac_cmd {
         parts.push("Super");
     }
     parts.push(token);
@@ -2991,9 +2999,9 @@ fn mac_capture_event(
     })
 }
 
-/// macOS captures a hotkey from the window's own key events.
-#[cfg(target_os = "macos")]
-fn mac_capture(ui: &Ui) -> Option<CaptureOutcome> {
+/// macOS and Windows capture a hotkey from the window's own key events.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn event_capture(ui: &Ui) -> Option<CaptureOutcome> {
     ui.input(|input| {
         input.events.iter().find_map(|event| {
             let egui::Event::Key {
@@ -3006,7 +3014,7 @@ fn mac_capture(ui: &Ui) -> Option<CaptureOutcome> {
             else {
                 return None;
             };
-            mac_capture_event(*key, *physical_key, *modifiers)
+            event_capture_outcome(*key, *physical_key, *modifiers)
         })
     })
 }
@@ -3329,9 +3337,9 @@ mod tests {
         assert_eq!(shared_server_note(false, false), None);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
-    fn mac_hotkey_capture_ignores_modifiers_and_maps_chords() {
+    fn event_hotkey_capture_ignores_modifiers_and_maps_chords() {
         let ctrl = egui::Modifiers {
             ctrl: true,
             ..Default::default()
@@ -3362,43 +3370,59 @@ mod tests {
             egui::Key::SuperRight,
             egui::Key::Fn,
         ] {
-            assert_eq!(mac_capture_event(modifier, Some(modifier), cmd_shift), None);
+            assert_eq!(
+                event_capture_outcome(modifier, Some(modifier), cmd_shift),
+                None
+            );
         }
         assert_eq!(
-            mac_capture_event(egui::Key::Escape, None, egui::Modifiers::NONE),
+            event_capture_outcome(egui::Key::Escape, None, egui::Modifiers::NONE),
             Some(CaptureOutcome::Cancelled)
         );
         assert_eq!(
-            mac_capture_event(egui::Key::Slash, Some(egui::Key::Slash), ctrl),
+            event_capture_outcome(egui::Key::Slash, Some(egui::Key::Slash), ctrl),
             Some(CaptureOutcome::Hotkey("Ctrl+/".into()))
         );
         // Shift+/ emits logical Questionmark on macOS; physical Slash must win.
         assert_eq!(
-            mac_capture_event(egui::Key::Questionmark, Some(egui::Key::Slash), ctrl_shift),
+            event_capture_outcome(egui::Key::Questionmark, Some(egui::Key::Slash), ctrl_shift),
             Some(CaptureOutcome::Hotkey("Ctrl+Shift+/".into()))
         );
         assert_eq!(
-            mac_capture_event(egui::Key::Num4, Some(egui::Key::Num4), opt_shift),
+            event_capture_outcome(egui::Key::Num4, Some(egui::Key::Num4), opt_shift),
             Some(CaptureOutcome::Hotkey("Alt+Shift+4".into()))
         );
         assert_eq!(
-            mac_capture_event(egui::Key::ArrowUp, Some(egui::Key::ArrowUp), ctrl),
+            event_capture_outcome(egui::Key::ArrowUp, Some(egui::Key::ArrowUp), ctrl),
             Some(CaptureOutcome::Hotkey("Ctrl+Up".into()))
         );
         assert_eq!(
-            mac_capture_event(egui::Key::ArrowDown, Some(egui::Key::ArrowDown), ctrl),
+            event_capture_outcome(egui::Key::ArrowDown, Some(egui::Key::ArrowDown), ctrl),
             Some(CaptureOutcome::Hotkey("Ctrl+Down".into()))
         );
+        #[cfg(target_os = "macos")]
         assert_eq!(
-            mac_capture_event(egui::Key::PageUp, Some(egui::Key::PageUp), cmd_shift),
+            event_capture_outcome(egui::Key::PageUp, Some(egui::Key::PageUp), cmd_shift),
             Some(CaptureOutcome::Hotkey("Shift+Super+Page_Up".into()))
         );
+        #[cfg(target_os = "windows")]
+        {
+            let ctrl_command = egui::Modifiers {
+                ctrl: true,
+                command: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                event_capture_outcome(egui::Key::PageUp, Some(egui::Key::PageUp), ctrl_command),
+                Some(CaptureOutcome::Hotkey("Ctrl+Page_Up".into()))
+            );
+        }
         assert_eq!(
-            mac_capture_event(egui::Key::F18, Some(egui::Key::F18), egui::Modifiers::NONE),
+            event_capture_outcome(egui::Key::F18, Some(egui::Key::F18), egui::Modifiers::NONE),
             Some(CaptureOutcome::Hotkey("F18".into()))
         );
         assert!(matches!(
-            mac_capture_event(egui::Key::A, Some(egui::Key::A), egui::Modifiers::NONE),
+            event_capture_outcome(egui::Key::A, Some(egui::Key::A), egui::Modifiers::NONE),
             Some(CaptureOutcome::Failed(_))
         ));
     }

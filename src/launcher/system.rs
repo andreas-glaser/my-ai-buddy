@@ -1,4 +1,4 @@
-//! Safe, allowlisted OS system commands for Linux (X11) and macOS.
+//! Safe, allowlisted OS system commands for Linux (X11), macOS, and Windows.
 //!
 //! Every action invokes a fixed platform utility with explicit argv slices,
 //! never a shell, and clamps numeric parameters before they reach the OS.
@@ -16,7 +16,15 @@ pub fn set_volume(percent: u8) -> Result<String, String> {
     {
         macos_set_volume(pct)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = pct;
+        Err(
+            "Setting an exact volume percentage is not yet supported on Windows; try volume up, down, or mute"
+                .into(),
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = pct;
         Err("Volume control is not supported on this platform".into())
@@ -35,7 +43,11 @@ pub fn adjust_volume(delta: i8) -> Result<String, String> {
     {
         macos_adjust_volume(delta)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_adjust_volume(delta)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = delta;
         Err("Volume control is not supported on this platform".into())
@@ -52,7 +64,11 @@ pub fn set_mute(mode: MuteMode) -> Result<String, String> {
     {
         macos_set_mute(mode)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        windows_set_mute(mode)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = mode;
         Err("Mute control is not supported on this platform".into())
@@ -84,7 +100,16 @@ pub fn lock_screen() -> Result<String, String> {
         run_ok("pmset", &["displaysleepnow"], "Could not lock the screen")?;
         Ok("Screen locked".into())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::System::Shutdown::LockWorkStation;
+        if unsafe { LockWorkStation() } != 0 {
+            Ok("Screen locked".into())
+        } else {
+            Err("Could not lock the screen".into())
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("Screen lock is not supported on this platform".into())
     }
@@ -102,7 +127,16 @@ pub fn sleep() -> Result<String, String> {
         run_ok("pmset", &["sleepnow"], "Could not put Mac to sleep")?;
         Ok("Putting Mac to sleep".into())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        run_ok(
+            "rundll32.exe",
+            &["powrprof.dll,SetSuspendState", "0,1,0"],
+            "Could not put computer to sleep",
+        )?;
+        Ok("Putting computer to sleep".into())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("Sleep is not supported on this platform".into())
     }
@@ -124,7 +158,16 @@ pub fn reboot() -> Result<String, String> {
         )?;
         Ok("Restarting Mac".into())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        run_ok(
+            "shutdown.exe",
+            &["/r", "/t", "0"],
+            "Could not restart the computer",
+        )?;
+        Ok("Restarting computer".into())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("Reboot is not supported on this platform".into())
     }
@@ -150,7 +193,16 @@ pub fn shutdown() -> Result<String, String> {
         )?;
         Ok("Shutting down Mac".into())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        run_ok(
+            "shutdown.exe",
+            &["/s", "/t", "0"],
+            "Could not shut down the computer",
+        )?;
+        Ok("Shutting down computer".into())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("Shutdown is not supported on this platform".into())
     }
@@ -197,7 +249,12 @@ pub fn log_out() -> Result<String, String> {
         )?;
         Ok("Logging out".into())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(target_os = "windows")]
+    {
+        run_ok("shutdown.exe", &["/l"], "Could not log out")?;
+        Ok("Logging out".into())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Err("Log out is not supported on this platform".into())
     }
@@ -428,22 +485,82 @@ fn macos_set_mute(mode: MuteMode) -> Result<String, String> {
     }
 }
 
+// ------------------------------------------------------------ Windows volume
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(target_os = "windows")]
+fn windows_tap_key(vk: u16) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, keybd_event};
+
+    let key = vk as u8;
+    unsafe {
+        keybd_event(key, 0, 0, 0);
+        keybd_event(key, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_adjust_volume(delta: i8) -> Result<String, String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_VOLUME_DOWN, VK_VOLUME_UP};
+
+    if delta == 0 {
+        return Ok("Volume unchanged".into());
+    }
+    let abs = delta.unsigned_abs();
+    // Windows steps volume by ~2% per media key tap.
+    let taps = (abs as usize).div_ceil(2).clamp(1, 50);
+    let key = if delta > 0 {
+        VK_VOLUME_UP
+    } else {
+        VK_VOLUME_DOWN
+    };
+    for _ in 0..taps {
+        windows_tap_key(key);
+    }
+    if delta > 0 {
+        Ok(format!("Volume up ~{abs}%"))
+    } else {
+        Ok(format!("Volume down ~{abs}%"))
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_set_mute(mode: MuteMode) -> Result<String, String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_VOLUME_MUTE;
+
+    match mode {
+        MuteMode::Toggle => {
+            windows_tap_key(VK_VOLUME_MUTE);
+            Ok("Toggled mute".into())
+        }
+        MuteMode::Mute | MuteMode::Unmute => {
+            Err("Try toggle mute on Windows (direct mute state is not yet supported)".into())
+        }
+    }
+}
+
 // ------------------------------------------------------------ helpers
 
 fn run_ok(program: &str, args: &[&str], err_prefix: &str) -> Result<(), String> {
-    let status = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|e| {
-            if err_prefix.is_empty() {
-                format!("{program}: {e}")
-            } else {
-                format!("{err_prefix}: {e}")
-            }
-        })?;
+        .stderr(std::process::Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let status = cmd.status().map_err(|e| {
+        if err_prefix.is_empty() {
+            format!("{program}: {e}")
+        } else {
+            format!("{err_prefix}: {e}")
+        }
+    })?;
     if status.success() {
         Ok(())
     } else if err_prefix.is_empty() {

@@ -3,6 +3,8 @@
 use std::sync::Mutex;
 #[cfg(target_os = "macos")]
 use std::sync::atomic::AtomicI32;
+#[cfg(target_os = "windows")]
+use std::sync::atomic::AtomicIsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -93,8 +95,13 @@ const FOCUS_RETURN: Duration = Duration::from_millis(1500);
 #[cfg(target_os = "macos")]
 static LAST_EXTERNAL_APP_PID: AtomicI32 = AtomicI32::new(0);
 
-/// Remembers the currently frontmost external app (macOS) before a MyAIBuddy
-/// window opens and takes focus.
+/// Handle (`HWND`) of the last non-MyAIBuddy foreground window on Windows, so
+/// Replace / Insert can return focus to it after closing one of our windows.
+#[cfg(target_os = "windows")]
+static LAST_EXTERNAL_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Remembers the currently frontmost external app (macOS / Windows) before a
+/// MyAIBuddy window opens and takes focus.
 pub fn remember_frontmost_app() {
     #[cfg(target_os = "macos")]
     {
@@ -109,6 +116,23 @@ pub fn remember_frontmost_app() {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        // SAFETY: reads the foreground window handle and writes its owning PID to `pid`.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if !hwnd.is_null() {
+            let mut pid: u32 = 0;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+            }
+            if pid != 0 && pid != std::process::id() {
+                LAST_EXTERNAL_HWND.store(hwnd as isize, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 /// Whether our own app currently owns keyboard focus.
@@ -120,7 +144,23 @@ fn focus_is_ours_now() -> bool {
             .frontmostApplication()
             .map_or_else(|| ours.isActive(), |front| front == ours)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        // SAFETY: reads the foreground window handle and writes its owning PID to `pid`.
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        pid == std::process::id()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         focused_window_class().is_some_and(|names| focus_is_ours(&names))
     }
@@ -150,8 +190,29 @@ fn yield_focus_if_ours() {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn yield_focus_if_ours() {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+
+    if !focus_is_ours_now() {
+        return;
+    }
+    let raw = LAST_EXTERNAL_HWND.load(Ordering::Relaxed);
+    if raw == 0 {
+        return;
+    }
+    let hwnd = raw as HWND;
+    // SAFETY: `IsWindow` checks the saved handle is still valid before focusing it.
+    unsafe {
+        if IsWindow(hwnd) != 0 {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+}
+
 /// Whether the window with focus is one of this app's (its WM_CLASS).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn focus_is_ours(names: &[String]) -> bool {
     names.iter().any(|name| name == crate::config::APP_NAME)
 }
@@ -160,23 +221,23 @@ fn focus_is_ours(names: &[String]) -> bool {
 /// in the user's app, so the paste never lands in our own window. If focus
 /// does not come back in time the text is only copied.
 pub fn deliver_after_focus_leaves(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         // Let the closing Polish / Image / Ask viewport tear down on the next
-        // UI frame before handing activation back to the previous app, so
-        // AppKit's window-close focus change cannot pull focus back to Settings.
+        // UI frame before handing activation back to the previous app, so a
+        // window-close focus change cannot pull focus back to Settings.
         thread::sleep(Duration::from_millis(60));
         yield_focus_if_ours();
     }
     let deadline = std::time::Instant::now() + FOCUS_RETURN;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let mut last_yield = std::time::Instant::now();
     while focus_is_ours_now() {
         if std::time::Instant::now() >= deadline {
             copy_text(text)?;
             return Err("Focus did not return to an app, so the text was copied instead".into());
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if last_yield.elapsed() >= Duration::from_millis(180) {
             yield_focus_if_ours();
             last_yield = std::time::Instant::now();
@@ -373,13 +434,13 @@ fn set_primary(clipboard: &mut arboard::Clipboard, text: &str) -> Result<(), arb
         .text(text.to_string())
 }
 
-// macOS has no PRIMARY selection and never pastes with Shift+Insert.
-#[cfg(target_os = "macos")]
+// macOS and Windows have no PRIMARY selection and never paste with Shift+Insert.
+#[cfg(not(target_os = "linux"))]
 fn primary_text(_: &mut arboard::Clipboard) -> Option<String> {
     None
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn set_primary(_: &mut arboard::Clipboard, _: &str) -> Result<(), arboard::Error> {
     Ok(())
 }
@@ -434,6 +495,8 @@ fn new_enigo() -> Result<Enigo, String> {
                 "Cannot send keystrokes ({e}). Allow Accessibility access for {} in System Settings → Privacy & Security → Accessibility",
                 display_name!()
             )
+        } else if cfg!(target_os = "windows") {
+            format!("Cannot send keystrokes ({e})")
         } else {
             format!("Cannot send keystrokes ({e}). An X11 session is required")
         }
@@ -558,6 +621,12 @@ fn focused_window_class() -> Option<Vec<String>> {
     Some(Vec::new())
 }
 
+#[cfg(target_os = "windows")]
+fn focused_window_class() -> Option<Vec<String>> {
+    // Windows Terminal and cmd.exe accept Ctrl+V by default, and there is no X11 WM_CLASS.
+    Some(Vec::new())
+}
+
 /// Cmd+V on macOS, where modifier and key come from fixed key codes so the
 /// keyboard layout never has to be consulted off the main thread.
 fn paste_keys(keys: PasteKeys) -> (Vec<Key>, Key) {
@@ -640,7 +709,29 @@ fn wait_for_modifiers_release() -> bool {
     false
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+fn wait_for_modifiers_release() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+
+    let keys = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
+    let deadline = std::time::Instant::now() + Duration::from_millis(450);
+    while std::time::Instant::now() < deadline {
+        // A negative return value means the high-order bit (0x8000) is set (key down).
+        // SAFETY: `GetAsyncKeyState` only queries global virtual-key state.
+        let held = keys
+            .iter()
+            .any(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0);
+        if !held {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    false
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn wait_for_modifiers_release() -> bool {
     thread::sleep(Duration::from_millis(120));
     true

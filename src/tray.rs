@@ -1,8 +1,8 @@
 //! The tray icon: the logo, with a coloured status badge while recording,
 //! busy, or after an error.
 //!
-//! Linux runs the tray on its own GTK thread; on macOS it lives on the main
-//! thread and `Tray::pump` applies changes from the UI loop.
+//! Linux runs the tray on its own GTK thread; on macOS and Windows it lives on
+//! the main thread and `Tray::pump` applies changes from the UI loop.
 
 use std::sync::Arc;
 
@@ -162,7 +162,7 @@ fn install_event_handlers(shared: &Arc<Shared>) {
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         handle_menu(&menu_shared, &event.id.0);
     })));
-    // Left click opens Settings where the platform reports clicks (macOS).
+    // Left click opens Settings where the platform reports clicks (macOS, Windows).
     let click_shared = Arc::clone(shared);
     tray_icon::TrayIconEvent::set_event_handler(Some(move |event: tray_icon::TrayIconEvent| {
         if let tray_icon::TrayIconEvent::Click {
@@ -197,18 +197,18 @@ fn build(indicator_kind: IndicatorKind) -> Result<TrayIcon, String> {
     // macOS a title would be text beside the icon in the menu bar.)
     #[cfg(target_os = "linux")]
     let builder = builder.with_title(display_name!());
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.with_menu_on_left_click(false);
     builder
         .build()
         .map_err(|e| format!("Could not create the tray icon: {e}"))
 }
 
-/// Keeps the tray alive; on macOS it also applies indicator changes.
+/// Keeps the tray alive; on macOS and Windows it also applies indicator changes.
 pub struct Tray {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     icon: TrayIcon,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pending: Arc<std::sync::Mutex<Option<Indicator>>>,
 }
 
@@ -259,7 +259,7 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
     Ok(Tray {})
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
     let icon = build(IndicatorKind::Idle)?;
     install_event_handlers(shared);
@@ -278,7 +278,7 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
 impl Tray {
     /// Applies a pending indicator change; call from the main thread.
     pub fn pump(&self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(indicator) = self.pending.lock().ok().and_then(|mut p| p.take()) {
             apply(&self.icon, &indicator);
         }

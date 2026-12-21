@@ -384,6 +384,186 @@ pub fn grab_screen() -> Result<ScreenShot, String> {
     })
 }
 
+/// Captures the primary monitor on Windows using Win32 GDI.
+#[cfg(target_os = "windows")]
+pub fn grab_screen() -> Result<ScreenShot, String> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HDC, HGDIOBJ, RGBQUAD, ReleaseDC,
+        SRCCOPY, SelectObject,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+
+    struct ScreenDc(HDC);
+    impl Drop for ScreenDc {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: releases the desktop DC returned by `GetDC(null_mut())`.
+                unsafe {
+                    ReleaseDC(std::ptr::null_mut(), self.0);
+                }
+            }
+        }
+    }
+
+    struct MemDc(HDC);
+    impl Drop for MemDc {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: deletes the memory DC created by `CreateCompatibleDC`.
+                unsafe {
+                    DeleteDC(self.0);
+                }
+            }
+        }
+    }
+
+    struct Bitmap(HGDIOBJ);
+    impl Drop for Bitmap {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: deletes the bitmap once it is no longer selected into any DC.
+                unsafe {
+                    DeleteObject(self.0);
+                }
+            }
+        }
+    }
+
+    struct Selected {
+        dc: HDC,
+        prev: HGDIOBJ,
+    }
+    impl Drop for Selected {
+        fn drop(&mut self) {
+            if !self.prev.is_null() {
+                // SAFETY: restores the prior GDI object into `self.dc`.
+                unsafe {
+                    SelectObject(self.dc, self.prev);
+                }
+            }
+        }
+    }
+
+    // SAFETY: reads the primary monitor pixel dimensions.
+    let width_i32 = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let height_i32 = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    if width_i32 <= 0 || height_i32 <= 0 {
+        return Err("The display reported an empty screen".into());
+    }
+    let width = width_i32 as u32;
+    let height = height_i32 as u32;
+    let pixels = usize::try_from(u64::from(width) * u64::from(height))
+        .map_err(|_| "The screen size is too large to capture".to_string())?;
+    let byte_len = pixels
+        .checked_mul(4)
+        .ok_or("The screen size is too large to capture")?;
+
+    // SAFETY: acquires the screen DC; released by `ScreenDc::drop`.
+    let screen_dc = ScreenDc(unsafe { GetDC(std::ptr::null_mut()) });
+    if screen_dc.0.is_null() {
+        return Err("Could not access the screen".into());
+    }
+
+    // SAFETY: creates a compatible memory DC; deleted by `MemDc::drop`.
+    let mem_dc = MemDc(unsafe { CreateCompatibleDC(screen_dc.0) });
+    if mem_dc.0.is_null() {
+        return Err("Could not prepare screen capture".into());
+    }
+
+    // SAFETY: creates a compatible bitmap for the primary monitor; deleted by `Bitmap::drop`.
+    let raw_bmp = unsafe { CreateCompatibleBitmap(screen_dc.0, width_i32, height_i32) };
+    let bitmap = Bitmap(raw_bmp.cast());
+    if bitmap.0.is_null() {
+        return Err("Could not allocate the screenshot image".into());
+    }
+
+    let blit_ok = {
+        // SAFETY: selects our bitmap into `mem_dc`; `Selected::drop` restores the old
+        // object before `GetDIBits` runs and before `bitmap` or `mem_dc` are destroyed.
+        let prev = unsafe { SelectObject(mem_dc.0, bitmap.0) };
+        if prev.is_null() {
+            return Err("Could not select the screenshot bitmap".into());
+        }
+        let _selected = Selected { dc: mem_dc.0, prev };
+        unsafe {
+            BitBlt(
+                mem_dc.0,
+                0,
+                0,
+                width_i32,
+                height_i32,
+                screen_dc.0,
+                0,
+                0,
+                SRCCOPY,
+            ) != 0
+        }
+    };
+    if !blit_ok {
+        return Err("Could not copy pixels from the screen".into());
+    }
+
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width_i32,
+            // Negative height requests a top-down DIB (row 0 at the top).
+            biHeight: -height_i32,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [RGBQUAD {
+            rgbBlue: 0,
+            rgbGreen: 0,
+            rgbRed: 0,
+            rgbReserved: 0,
+        }; 1],
+    };
+
+    let mut bgra = vec![0u8; byte_len];
+    // SAFETY: `raw_bmp` is no longer selected into `mem_dc`, and `bgra` has exact
+    // length `width * height * 4` bytes for a 32-bit uncompressed top-down DIB.
+    let rows = unsafe {
+        GetDIBits(
+            mem_dc.0,
+            raw_bmp,
+            0,
+            height,
+            bgra.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        )
+    };
+    if rows <= 0 {
+        return Err("Could not read pixels from the screenshot".into());
+    }
+
+    let mut rgba = vec![255u8; byte_len];
+    for (dst, src) in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(bgra.as_chunks::<4>().0)
+    {
+        dst[0] = src[2];
+        dst[1] = src[1];
+        dst[2] = src[0];
+    }
+
+    Ok(ScreenShot {
+        width,
+        height,
+        rgba,
+    })
+}
+
 /// Encoded image bytes returned by macOS `screencapture`.
 #[cfg(target_os = "macos")]
 pub enum Captured {

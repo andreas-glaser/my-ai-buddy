@@ -1,7 +1,8 @@
-# Builds the Linux AppImages (x86_64, aarch64) and macOS .dmg images (arm64,
-# x86_64) and, for a pushed v* tag only, publishes a GitHub release with
-# checksums and build provenance. Pushes to main and manual runs build and
-# upload the artifacts but never publish, so packaging is proven before tagging.
+# Builds the Linux AppImages (x86_64, aarch64), macOS .dmg images (arm64,
+# x86_64), and Windows x86_64 portable archive and, for a pushed v* tag only,
+# publishes a GitHub release with checksums and build provenance. Pushes to
+# main and manual runs build and upload the artifacts but never publish, so
+# packaging is proven before tagging.
 name: release
 
 on:
@@ -134,10 +135,51 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-windows:
+    needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    name: build-windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_NET_RETRY: "10"
+      CARGO_HTTP_TIMEOUT: "120"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Use LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain
+        run: rustup show
+
+      - name: Build the Windows package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python packaging/windows/package.py build --target $env:TARGET
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/MyAIBuddy-*-windows.zip
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
     # Tags only; a manual run never publishes.
     if: github.ref_type == 'tag'
-    needs: [build, build-macos]
+    needs: [build, build-macos, build-windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -161,15 +203,22 @@ jobs:
           path: release
           merge-multiple: true
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-*
+          path: release
+          merge-multiple: true
+
       - name: Checksums
         working-directory: release
-        run: sha256sum MyAIBuddy-*.AppImage MyAIBuddy-*.dmg > SHA256SUMS
+        run: sha256sum MyAIBuddy-*.AppImage MyAIBuddy-*.dmg MyAIBuddy-*-windows.zip > SHA256SUMS
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release/MyAIBuddy-*.AppImage
             release/MyAIBuddy-*.dmg
+            release/MyAIBuddy-*-windows.zip
             release/SHA256SUMS
 
       - name: Release notes from the changelog
@@ -191,5 +240,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$TAG" release/MyAIBuddy-*.AppImage release/MyAIBuddy-*.dmg release/SHA256SUMS \
+          gh release create "$TAG" release/MyAIBuddy-*.AppImage release/MyAIBuddy-*.dmg release/MyAIBuddy-*-windows.zip release/SHA256SUMS \
             --verify-tag --title "MyAIBuddy ${TAG#v}" --notes-file notes.md

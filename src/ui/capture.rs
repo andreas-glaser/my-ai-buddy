@@ -1,4 +1,4 @@
-//! Minimal built-in region-selector overlay (Linux X11).
+//! Minimal built-in region-selector overlay (Linux X11 and Windows).
 //!
 //! Grabs the desktop via `capture::grab_screen`, displays the frozen screen in
 //! a borderless fullscreen viewport, and crops the dragged rectangle on release.
@@ -145,7 +145,7 @@ impl CaptureOverlay {
     fn spawn_grab(&mut self, ctx: &egui::Context, target: CaptureTarget, restore_image: bool) {
         if target == CaptureTarget::ReadImageFull {
             let mut task = Task::idle();
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             task.spawn(ctx, || {
                 let shot = crate::capture::grab_screen()?;
                 Ok(CapturedInput::Picture(Arc::new(picture::from_rgba(
@@ -154,9 +154,9 @@ impl CaptureOverlay {
                     shot.rgba,
                 )?)))
             });
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             task.spawn(ctx, || {
-                Err("Built-in screen capture is only used on Linux".into())
+                Err("Built-in screen capture is only used on Linux and Windows".into())
             });
             self.state = State::Encoding {
                 task,
@@ -166,11 +166,11 @@ impl CaptureOverlay {
             return;
         }
         let mut task = Task::idle();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         task.spawn(ctx, crate::capture::grab_screen);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         task.spawn(ctx, || {
-            Err("Built-in screen capture is only used on Linux".into())
+            Err("Built-in screen capture is only used on Linux and Windows".into())
         });
         self.state = State::Grabbing {
             task,

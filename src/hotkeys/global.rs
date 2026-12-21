@@ -1,4 +1,4 @@
-//! Global hotkeys on macOS through the `global-hotkey` crate.
+//! Global hotkeys on macOS and Windows through the `global-hotkey` crate.
 //!
 //! Not compiled on Linux: keep this file small and conservative.
 
@@ -120,7 +120,7 @@ pub fn to_global_hotkey(spec: &HotkeySpec) -> Result<HotKey, String> {
         ));
     };
     let code = code_for(raw)
-        .ok_or_else(|| format!("{spec}: this key cannot be used as a hotkey on macOS"))?;
+        .ok_or_else(|| format!("{spec}: this key cannot be used as a hotkey on this platform"))?;
     let mut mods = Modifiers::empty();
     for (flag, modifier) in [
         (Mods::CTRL, Modifiers::CONTROL),

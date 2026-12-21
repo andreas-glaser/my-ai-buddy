@@ -1,19 +1,21 @@
 //! Choosing files through the desktop's own file dialog: zenity or kdialog on
-//! Linux, the standard panel through `osascript` on macOS. No GUI toolkit
-//! dialog runs in this process, so nothing competes with the tray's GTK thread
-//! or the egui windows.
+//! Linux, the standard panel through `osascript` on macOS, or Windows Forms
+//! dialogs through PowerShell on Windows. No GUI toolkit dialog runs in this
+//! process, so nothing competes with the tray's GTK thread or the egui windows.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Dialog {
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Zenity,
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Kdialog,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Osascript,
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    PowerShell,
 }
 
 /// What the dialog is for.
@@ -50,6 +52,9 @@ impl Purpose {
     }
 
     fn no_dialog(self) -> &'static str {
+        if cfg!(target_os = "windows") {
+            return "Could not open the Windows file dialog (PowerShell was not found)";
+        }
         match self {
             Purpose::OpenImage => {
                 "No file dialog found (install zenity); drop the image on the window or paste it instead"
@@ -143,12 +148,61 @@ fn command(dialog: Dialog, purpose: Purpose) -> Command {
             c.args(["-e", &script]);
             c
         }
+        Dialog::PowerShell => {
+            let mut c = Command::new("powershell.exe");
+            let script = powershell_script(purpose);
+            c.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &script,
+            ]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                c.creation_flags(CREATE_NO_WINDOW);
+            }
+            c
+        }
     };
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     command
+}
+
+fn windows_filter(kind: &str, patterns: &str) -> String {
+    let semi = patterns.split_whitespace().collect::<Vec<_>>().join(";");
+    format!("{kind} ({semi})|{semi}|All files (*.*)|*.*")
+}
+
+/// Builds a PowerShell script using only hardcoded strings from `Purpose`.
+fn powershell_script(purpose: Purpose) -> String {
+    let title = purpose.title();
+    let (kind, patterns) = purpose.patterns();
+    let prelude = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; Add-Type -AssemblyName System.Windows.Forms;";
+    match purpose {
+        Purpose::ChooseFolder => format!(
+            "{prelude} $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '{title}'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::WriteLine($d.SelectedPath) }}"
+        ),
+        Purpose::SaveAudio => {
+            let filter = windows_filter(kind, patterns);
+            format!(
+                "{prelude} $d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = '{title}'; $d.Filter = '{filter}'; $d.FileName = 'speech.wav'; $d.OverwritePrompt = $true; $d.DefaultExt = 'wav'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::WriteLine($d.FileName) }}"
+            )
+        }
+        Purpose::OpenImage | Purpose::OpenAudio => {
+            let filter = windows_filter(kind, patterns);
+            format!(
+                "{prelude} $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{title}'; $d.Filter = '{filter}'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ [Console]::WriteLine($d.FileName) }}"
+            )
+        }
+    }
 }
 
 /// The chosen path from the dialog's output; `None` when the user cancelled.
@@ -166,7 +220,12 @@ fn dialogs() -> &'static [Dialog] {
     &[Dialog::Osascript]
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn dialogs() -> &'static [Dialog] {
+    &[Dialog::PowerShell]
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn dialogs() -> &'static [Dialog] {
     &[Dialog::Zenity, Dialog::Kdialog]
 }
@@ -209,15 +268,32 @@ pub fn save_audio_file() -> Result<Option<PathBuf>, String> {
     }))
 }
 
+fn is_windows_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
 /// A path from pasted text: a `file://` URI or an absolute path, as file
 /// managers put on the clipboard when a file is copied.
 pub fn path_from_text(text: &str) -> Option<PathBuf> {
     let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
     let path = match line.strip_prefix("file://") {
-        Some(rest) => percent_decode(rest.strip_prefix("localhost").unwrap_or(rest))?,
+        Some(rest) => {
+            let decoded = percent_decode(rest.strip_prefix("localhost").unwrap_or(rest))?;
+            // Windows file URIs look like `file:///C:/path`; strip the leading slash.
+            match decoded.strip_prefix('/') {
+                Some(without_slash) if is_windows_drive_path(without_slash) => {
+                    without_slash.to_string()
+                }
+                _ => decoded,
+            }
+        }
         None => line.to_string(),
     };
-    path.starts_with('/').then(|| PathBuf::from(path))
+    (path.starts_with('/') || is_windows_drive_path(&path)).then(|| PathBuf::from(path))
 }
 
 fn percent_decode(text: &str) -> Option<String> {
@@ -314,8 +390,48 @@ mod tests {
             path_from_text("  /tmp/b.jpg  "),
             Some(PathBuf::from("/tmp/b.jpg"))
         );
+        assert_eq!(
+            path_from_text(r"C:\Users\u\Pictures\shot.png"),
+            Some(PathBuf::from(r"C:\Users\u\Pictures\shot.png"))
+        );
+        assert_eq!(
+            path_from_text("C:/Users/u/Pictures/shot.png"),
+            Some(PathBuf::from("C:/Users/u/Pictures/shot.png"))
+        );
+        assert_eq!(
+            path_from_text("file:///C:/Users/u/Pictures/shot%201.png"),
+            Some(PathBuf::from("C:/Users/u/Pictures/shot 1.png"))
+        );
+        assert_eq!(
+            path_from_text("file://localhost/D:/audio/clip.wav"),
+            Some(PathBuf::from("D:/audio/clip.wav"))
+        );
+        assert_eq!(path_from_text("c:relative.txt"), None);
         assert_eq!(path_from_text("just some words"), None);
         assert_eq!(path_from_text("file:///bad%zz"), None);
         assert_eq!(path_from_text(""), None);
+    }
+
+    #[test]
+    fn powershell_dialogs_use_expected_forms_and_filters() {
+        let open_img = command(Dialog::PowerShell, Purpose::OpenImage);
+        assert_eq!(open_img.get_program(), "powershell.exe");
+        let args: Vec<String> = open_img
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"-STA".to_string()));
+        let script = args.last().unwrap();
+        assert!(script.contains("OpenFileDialog"));
+        assert!(script.contains("Images (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp|All files (*.*)|*.*"));
+
+        let save = powershell_script(Purpose::SaveAudio);
+        assert!(save.contains("SaveFileDialog"));
+        assert!(save.contains("OverwritePrompt = $true"));
+        assert!(save.contains("WAV audio (*.wav)|*.wav|All files (*.*)|*.*"));
+
+        let folder = powershell_script(Purpose::ChooseFolder);
+        assert!(folder.contains("FolderBrowserDialog"));
+        assert!(folder.contains("SelectedPath"));
     }
 }
