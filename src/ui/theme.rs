@@ -687,6 +687,7 @@ pub fn tint(tint: Tint, dark: bool) -> Color32 {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn font_match_parsing_accepts_only_absolute_font_files_and_indices() {
         assert_eq!(

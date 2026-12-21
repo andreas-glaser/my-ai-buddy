@@ -618,6 +618,7 @@ mod tests {
         assert!(error.contains("does not exist yet"), "{error}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn encodes_and_decodes_local_file_uris_cleanly() {
         let path = Path::new("/home/user/My Shots/Screenshot #1 (50%).png");

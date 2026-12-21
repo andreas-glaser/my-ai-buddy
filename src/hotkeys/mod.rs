@@ -755,7 +755,7 @@ mod tests {
         assert!(capture_finished(&both, true));
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     #[test]
     fn captures_the_copilot_sequence() {
         let events = [
@@ -785,7 +785,7 @@ mod tests {
             capture_result(&events),
             CaptureOutcome::Hotkey("Ctrl+/".into())
         );
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         {
             let unmapped = [ev(true, 201, None), ev(false, 201, None)];
             assert_eq!(
