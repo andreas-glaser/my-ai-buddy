@@ -61,6 +61,11 @@ and click **Open Anyway**, or run:
 xattr -dr com.apple.quarantine /Applications/MyAIBuddy.app
 ```
 
+**Windows (64-bit):** download `MyAIBuddy-<version>-x86_64-windows.zip`,
+unzip it anywhere you like, and run **MyAIBuddy.exe**. Because the build is
+unsigned, Windows SmartScreen may show a warning on first launch; click
+**More info → Run anyway**. The app runs in the system tray.
+
 Or [build from source](#building-from-source). The app starts at
 login by default; you can switch that off in Settings, under General.
 
@@ -80,6 +85,13 @@ Requirements on macOS:
   **Microphone** (for voice recording), and **Screen & System Audio Recording**
   (for screenshots and reading the screen) in **System Settings → Privacy & Security**
   when prompted.
+
+Requirements on Windows:
+
+- Windows 10 or Windows 11 (64-bit `x86_64`).
+- The app stores API keys in **Windows Credential Manager**, starts at login via
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, and uses built-in
+  PowerShell WinForms dialogs for Open/Save/Folder pickers.
 
 ## Getting started
 
@@ -108,6 +120,14 @@ Where things live on macOS:
 - Voice Inbox notes: `~/Documents/MyAIBuddy/` (plain `.md` files, configurable in Settings).
 - API keys: macOS Keychain, under the service `my-ai-buddy`.
 - Autostart: `~/Library/LaunchAgents/my-ai-buddy.plist`.
+
+Where things live on Windows:
+
+- Settings, history, and stats: `%APPDATA%\my-ai-buddy\`
+  (`config.json`, `history.jsonl`, `history-images/`, `stats.json`).
+- Voice Inbox notes: `%USERPROFILE%\Documents\MyAIBuddy\` (plain `.md` files, configurable in Settings).
+- API keys: Windows Credential Manager, under the service `my-ai-buddy`.
+- Autostart: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (`MyAIBuddy`).
 
 ## Privacy
 

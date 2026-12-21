@@ -24,6 +24,7 @@ Use plain cargo (the Rust version is pinned in `rust-toolchain.toml`):
 | `cargo fmt --check` and `cargo clippy --all-targets --locked -- -D warnings` | Format and lint |
 | `python3 -m unittest discover -s packaging/linux -p 'test_*.py'` | Linux packaging script tests |
 | `python3 -m unittest discover -s packaging/macos -p 'test_*.py'` | macOS packaging script tests |
+| `python -m unittest discover -s packaging/windows -p 'test_*.py'` | Windows packaging script tests |
 | `cargo fmt` | Format in place |
 | `cargo run` | Build and run the app on this desktop |
 
@@ -94,6 +95,12 @@ Rules for tests:
   stops any running copy launched from that bundle, installs `MyAIBuddy.app`
   into `/Applications` (or `--dest`), and reopens it if it was running.
 
+- `python packaging/windows/package.py build [--target TRIPLE]` builds the
+  release binary (`x86_64-pc-windows-msvc`) natively on Windows, exports
+  `MyAIBuddy.ico` from `assets/logo/logo-dark.svg` via `export_icons`, collects
+  `LICENSE`, `NOTICE`, and `THIRD-PARTY-LICENSES.txt`, and writes a portable
+  `dist/MyAIBuddy-<version>-x86_64-windows.zip` archive.
+
 To release version `X.Y.Z`:
 
 1. Set `version = "X.Y.Z"` in `Cargo.toml` (and refresh `Cargo.lock`).
@@ -131,13 +138,15 @@ architecture is proven before a tag. Only tag a commit whose release run on
 ## Tech Stack
 
 - App: one native Rust binary; egui/eframe UI, tray-icon, x11rb and xkeysym
-  (Linux hotkeys and capture), global-hotkey and objc2-app-kit (macOS hotkeys
-  and focus handoff), cpal, ureq, arboard, enigo, keyring-core with the Secret
-  Service and Apple stores, zbus, resvg, image, base64, symphonia and
+  (Linux hotkeys and capture), global-hotkey (macOS and Windows hotkeys),
+  objc2-app-kit (macOS focus handoff and icons), windows-sys (Windows GDI
+  capture, focus handoff, registry autostart, launcher, and shell open/reveal),
+  cpal, ureq, arboard, enigo, keyring-core with the Secret Service, Apple, and
+  Windows Credential Manager stores, zbus, resvg, image, base64, symphonia and
   symphonia-opus (decoding long audio files). Why each:
   [architecture](architecture.md#stack-and-why).
-- Targets: Linux X11 (AppImage, x86_64 and arm64) and macOS (`.dmg`, arm64 and
-  x86_64).
+- Targets: Linux X11 (AppImage, x86_64 and arm64), macOS (`.dmg`, arm64 and
+  x86_64), and Windows 64-bit (portable `.zip`, `x86_64`).
 - Toolchain: Rust pinned in `rust-toolchain.toml`; the optional container is
   `docker/toolchain/Dockerfile` plus `docker/toolchain/install.sh`, which CI
   uses too.

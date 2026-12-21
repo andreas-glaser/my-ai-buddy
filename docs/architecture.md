@@ -1,6 +1,6 @@
 # Architecture
 
-MyAIBuddy is one native Rust binary for Linux (X11) and macOS. No web view,
+MyAIBuddy is one native Rust binary for Linux (X11), macOS, and Windows (64-bit). No web view,
 no JavaScript, no Tauri.
 
 ## Features
@@ -298,18 +298,18 @@ the [version policy](development.md#version-policy)).
 | Window and UI | `eframe`/`egui` 0.38, glow (OpenGL) backend, no wgpu (features `glow`, `default_fonts`, `clipboard`, `x11`) | Pure Rust, one code path on Linux and macOS, immediate mode keeps UI state trivially consistent with config; small compared with GTK4, iced, or Slint |
 | Logo | `resvg` 0.50, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
 | Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
-| Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
+| Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS & Windows: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
 | Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
 | HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
 | Output & macOS desktop | `arboard` 3 (feature `image-data`) + `enigo` 0.6; macOS: `objc2` 0.6, `objc2-foundation` 0.3, `objc2-app-kit` 0.3 (`NSRunningApplication`, `NSWorkspace`, `NSImage`, `NSBitmapImageRep`, `NSGraphicsContext`) | Put text on the clipboard (`image-data` also reads a pasted image; `file_list` reads copied Finder / file-manager files), send the paste shortcut, restore the previous clipboard; on macOS, remember the previously frontmost external app and reactivate it before pasting after closing a window, list/switch/close running apps, and rasterize native `.app` bundle icons for the Launcher |
-| API keys | `keyring-core` 1 with `zbus-secret-service-keyring-store` (Linux) and `apple-native-keyring-store` (macOS) | OS keychain. `keyring` 4 only re-exports `keyring-core` and bundles the stores behind features, so the app depends on the core and the two stores directly. The Linux store is pure Rust (zbus, no libdbus) |
+| API keys | `keyring-core` 1 with `zbus-secret-service-keyring-store` (Linux), `apple-native-keyring-store` (macOS), and `windows-native-keyring-store` (Windows) | OS keychain / Credential Manager. `keyring` 4 only re-exports `keyring-core` and bundles the stores behind features, so the app depends on the core and platform stores directly. The Linux store is pure Rust (zbus, no libdbus) |
 | Images | `image` 0.25, default features off, codecs `png` `jpeg` `webp` `gif` `bmp` | Decodes what people paste or open, downscales with a text-friendly filter, and encodes the PNG or JPEG sent to the vision model. No other codecs, so fewer parsers face untrusted files |
 | Long audio files | `symphonia` 0.6, default features off, features `mp3` `aac` `isomp4` `flac` `vorbis` `ogg` `pcm` `wav` `mkv` `id3v1` `id3v2` | Pure-Rust decoder for the Transcribe fallback: a file the server refuses as too long is decoded here and sent in pieces. Only the accepted formats are enabled (no `opt-simd`, so no `rustfft`), so fewer parsers face untrusted files. MPL-2.0, used unmodified |
 | Opus | `symphonia-opus` 0.1 | Symphonia 0.6 has no Opus decoder; this pure-Rust one (no libopus, no C toolchain) is registered at fallback tier for Ogg/Opus and WebM/Opus. MPL-2.0, used unmodified |
 | Base64 | `base64` 0.23 | Embeds the encoded image in the JSON request body; the maintained standard encoder |
 | Config | `serde`, `serde_json`, `directories` | One JSON file |
-| Autostart | in-house | A `~/.config/autostart/my-ai-buddy.desktop` file on Linux, a LaunchAgent plist on macOS, both starting with `--hidden` |
+| Autostart | in-house | A `~/.config/autostart/my-ai-buddy.desktop` file on Linux, a LaunchAgent plist on macOS, and `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` on Windows, each starting with `--hidden` |
 
 Wayland is not supported: it offers no global hotkeys or synthetic input to
 ordinary apps. Linux support targets X11 desktops.
@@ -928,16 +928,16 @@ src/speech_text.rs   cleaning and splitting text into pieces to speak
 src/reader.rs        reading aloud: render ahead, play, stop; whole-text rendering for Save
 src/playback.rs      WAV decoding, resampling, and the audio output
 src/output.rs        paste, type, clipboard
-src/capture.rs       native X11 desktop grab on Linux, `screencapture` on macOS; screenshot PNG saving and clipboard
+src/capture.rs       native X11 desktop grab on Linux, Win32 GDI grab on Windows, `screencapture` on macOS; screenshot PNG saving and clipboard
 src/folder.rs        opening and revealing files and folders in the file manager
 src/picture.rs       decoding, scaling, and encoding pictures for the model
 src/pick.rs          the desktop's open-file dialog, pasted file references
 src/audio_file.rs    accepted audio extensions and content types, reading an audio file within a limit
-src/hotkeys/         spec format, press and capture logic; x11.rs, macos.rs
+src/hotkeys/         spec format, press and capture logic; x11.rs, global.rs (macOS & Windows)
 src/icon.rs          logo rasterizing (assets/logo/) and the badge shape helpers
 src/tray.rs          tray icon states and menu
-src/instance.rs      single instance over a Unix socket
-src/autostart.rs     Linux .desktop and macOS LaunchAgent
+src/instance.rs      single instance over a Unix socket (Unix) or nonce-authenticated loopback TCP (Windows)
+src/autostart.rs     Linux .desktop, macOS LaunchAgent, and Windows Run registry value
 src/history.rs       the opt-in history (JSON Lines)
 src/inbox.rs         local-first Markdown Voice Inbox store (YAML frontmatter, checkboxes, revisions)
 src/launcher/        in-memory app index, fuzzy search, window switcher, voice command parser & router

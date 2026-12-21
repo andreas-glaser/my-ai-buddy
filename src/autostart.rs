@@ -7,10 +7,13 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "windows"))]
 use directories::BaseDirs;
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 const LABEL: &str = "my-ai-buddy";
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 const MACOS_BUNDLE_ID: &str = "io.github.andreas-glaser.MyAIBuddy";
 
 /// Quotes one argument of a Desktop Entry `Exec` line.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn exec_quote(arg: &str) -> String {
     let needs_quotes = arg
         .chars()
@@ -29,6 +32,7 @@ fn exec_quote(arg: &str) -> String {
     out.replace('%', "%%")
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub fn desktop_entry(exe: &Path) -> String {
     format!(
         concat!(
@@ -40,12 +44,14 @@ pub fn desktop_entry(exe: &Path) -> String {
     )
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
 
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub fn launch_agent_plist(exe: &Path) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key>\n\t<string>{LABEL}</string>\n\t<key>AssociatedBundleIdentifiers</key>\n\t<string>{MACOS_BUNDLE_ID}</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{}</string>\n\t\t<string>--hidden</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>\n",

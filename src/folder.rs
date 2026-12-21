@@ -98,6 +98,7 @@ fn spawn_detached(cmd: &mut Command, target: &Path) -> Result<(), String> {
 }
 
 /// Compares two directory paths, resolving symlinks when both exist on disk.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn paths_match(target: &Path, candidate: &Path) -> bool {
     if target == candidate {
         return true;
