@@ -6,6 +6,19 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
+Native Windows 64-bit (`x86_64`) support and portable release packaging, unified `<kbd>` keycap shortcuts across the UI, and native macOS app icons in the Launcher.
+
+- Windows 64-bit (`x86_64`) support:
+  - Portable zip release (`MyAIBuddy-0.6.0-x86_64-windows.zip`) containing `MyAIBuddy.exe`, `MyAIBuddy.ico` (multi-size PNG-in-ICO built from the logo SVG), `LICENSE`, `NOTICE`, `THIRD-PARTY-LICENSES.txt`, and `README.txt` with tester notes.
+  - Native Windows backends: Credential Manager API key storage (`windows-native-keyring-store`), `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` autostart, nonce-authenticated loopback single-instance lock, main-thread system tray icon with left-click Settings, and `global-hotkey` global shortcuts with Settings key-event capture.
+  - Desktop integration: Win32 focus/yield/modifier-release paste handling, built-in GDI primary-monitor screen capture with the region-selector overlay, `ShellExecuteW` file/folder open and Explorer `/select,` reveal, PowerShell WinForms Open/Save/Folder dialogs, Windows drive-path paste parsing, Start Menu `.lnk` Launcher indexing, `EnumWindows` running-window switcher/closer, system controls (lock, sleep, restart, shutdown, log out, volume up/down, mute toggle), and Segoe UI / Segoe UI Symbol / CJK system fonts.
+  - Release binaries use the Windows GUI subsystem (no background console window).
+  - CI and release workflows now run `check-windows` and `build-windows` natively on `windows-latest`.
+- Unified keycap shortcut UI & coherent modifier ordering: replaced muted inline shortcut text across Settings, History, Shortcuts, Launcher, Voice Inbox, Image, Polish, Read aloud, and Transcribe with tactile `<kbd>` keycap chips, crisp vector modifier glyphs on macOS, plain-text tooltips without `+` on macOS, and consistent modifier order (`⇧`, `⌃`, `⌥`, `⌘`).
+- macOS Launcher polish: renders native `.app` bundle icons via `NSWorkspace` / `NSBitmapImageRep`, deduplicates running apps against installed entries, indexes Finder and Utilities, keeps guarded destructive actions out of 1-character queries, and places overlay scrollbars cleanly in the right gutter.
+
 ## [0.5.0] - 2026-12-14
 
 Voice-directed text edits, a local-first Markdown Voice Inbox, unified native vector icon buttons across every screen, and UI/UX polish.
@@ -67,7 +80,8 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.2.0...v0.3.0
