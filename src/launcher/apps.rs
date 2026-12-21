@@ -1377,11 +1377,12 @@ fn windows_launch_shortcut(path: &Path, name: &str) -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 fn windows_list_running_apps() -> Vec<RunningApp> {
-    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowTextW,
         GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
     };
+    use windows_sys::core::BOOL;
 
     struct EnumState {
         my_pid: u32,

@@ -3,8 +3,6 @@
 //! second launch asks it to show Settings and exits.
 
 use std::fs::{File, OpenOptions, TryLockError};
-#[cfg(target_os = "windows")]
-use std::io::Read;
 use std::io::{BufRead, BufReader, Write};
 #[cfg(target_os = "windows")]
 use std::net::{SocketAddr, TcpListener, TcpStream};
