@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-22
+
 - More reliable audio on Linux, macOS, and Windows:
   - A brief audio glitch ("A buffer underrun or overrun occurred") no longer discards the recording or stops Read aloud.
   - Larger audio buffers on Linux and Windows make such glitches less likely when the computer is busy.
@@ -103,7 +105,8 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.4.0...v0.5.0
