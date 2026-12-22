@@ -154,7 +154,12 @@ def encode_png(width: int, height: int, rgba: bytes) -> bytes:
         raw.extend(rgba[start : start + stride])
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw), level=9)
-    return PNG_SIGNATURE + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
+    return (
+        PNG_SIGNATURE
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", idat)
+        + _png_chunk(b"IEND", b"")
+    )
 
 
 def build_ico(png_entries: list[tuple[int, bytes]]) -> bytes:
@@ -211,16 +216,14 @@ def build_ico_from_pams(icons_dir: Path, output_ico: Path) -> bytes:
 def readme_text(release: str) -> str:
     """Short tester guide included inside the portable Windows zip."""
     return (
-        f"{DISPLAY_NAME} {release} for Windows (x86_64)\n"
-        + "=" * 42
-        + "\n\n"
+        f"{DISPLAY_NAME} {release} for Windows (x86_64)\n" + "=" * 42 + "\n\n"
         "Getting started\n"
         "---------------\n"
         f"1. Unzip the {DISPLAY_NAME} folder anywhere you like (for example, your Desktop or\n"
         "   a Programs folder).\n"
         f"2. Run {DISPLAY_NAME}.exe.\n"
         "3. Because this build is not code-signed yet, Windows SmartScreen may show a\n"
-        "   warning. Click \"More info\" and then \"Run anyway\" to launch it.\n"
+        '   warning. Click "More info" and then "Run anyway" to launch it.\n'
         f"4. {DISPLAY_NAME} lives in the system tray (notification area near the clock).\n"
         "   Open the tray icon menu to open Settings, view history, or quit.\n\n"
         "Files and secrets\n"

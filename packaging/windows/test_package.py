@@ -106,10 +106,22 @@ class EncodePngTest(unittest.TestCase):
     def test_encodes_valid_png_signature_chunks_and_pixels(self) -> None:
         rgba = bytes(
             [
-                255, 0, 0, 255,
-                0, 255, 0, 128,
-                0, 0, 255, 255,
-                10, 20, 30, 0,
+                255,
+                0,
+                0,
+                255,
+                0,
+                255,
+                0,
+                128,
+                0,
+                0,
+                255,
+                255,
+                10,
+                20,
+                30,
+                0,
             ]
         )
         png = package.encode_png(2, 2, rgba)
@@ -216,9 +228,11 @@ class PackageOutputTest(TempDirCase):
 
     def test_unsupported_target_fails_before_running_cargo(self) -> None:
         root = self.repo()
-        with mock.patch.object(package, "run") as run_mock:
-            with self.assertRaisesRegex(package.PackagingError, "unsupported target"):
-                package.build(root, "x86_64-unknown-linux-gnu")
+        with (
+            mock.patch.object(package, "run") as run_mock,
+            self.assertRaisesRegex(package.PackagingError, "unsupported target"),
+        ):
+            package.build(root, "x86_64-unknown-linux-gnu")
         run_mock.assert_not_called()
 
     def test_build_packs_expected_zip_entries(self) -> None:
