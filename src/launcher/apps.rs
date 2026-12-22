@@ -788,7 +788,12 @@ fn load_macos_bundle_icon(path: &Path, size: u32) -> Option<Vec<u8>> {
 fn rasterize_svg_icon(bytes: &[u8], size: u32) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
 
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        bytes,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let w = tree.size().width();
     let h = tree.size().height();
     if w <= 0.0 || h <= 0.0 {

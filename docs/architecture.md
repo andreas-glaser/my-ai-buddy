@@ -296,7 +296,7 @@ the [version policy](development.md#version-policy)).
 | Concern | Crate | Why |
 |---|---|---|
 | Window and UI | `eframe`/`egui` 0.38, glow (OpenGL) backend, no wgpu (features `glow`, `default_fonts`, `clipboard`, `x11`) | Pure Rust, one code path on Linux and macOS, immediate mode keeps UI state trivially consistent with config; small compared with GTK4, iced, or Slint |
-| Logo | `resvg` 0.50, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
+| Logo | `resvg` 0.51, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
 | Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
 | Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS & Windows: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
 | Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate). See [Audio streams](#audio-streams) |

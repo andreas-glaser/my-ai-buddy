@@ -117,7 +117,9 @@ pub fn render(size: u32, shade: impl Fn(f32, f32) -> Rgba) -> Vec<u8> {
 pub fn logo_premultiplied(dark: bool, size: u32) -> Vec<u8> {
     let svg = if dark { LOGO_DARK } else { LOGO_LIGHT };
     // The SVGs are fixed build inputs, pinned by the tests below.
-    let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+    let Ok(tree) =
+        usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default())
+    else {
         log::error!("the embedded logo SVG does not parse");
         return vec![0; (size * size * 4) as usize];
     };
