@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- More reliable audio on Linux, macOS, and Windows:
+  - A brief audio glitch ("A buffer underrun or overrun occurred") no longer discards the recording or stops Read aloud.
+  - Larger audio buffers on Linux and Windows make such glitches less likely when the computer is busy.
+  - If the microphone changes, disconnects, or stops sending audio while recording (such as a Bluetooth headset switching modes), the app opens the current default microphone and keeps recording. If none is available, what was said so far is still transcribed.
+
 ## [0.7.0] - 2026-12-22
 
 Full English (`en`) and German (`de`) localization with automatic OS language detection and live switching, plus instant live refresh for newly installed apps in the Launcher.

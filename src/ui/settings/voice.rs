@@ -245,13 +245,22 @@ impl SampleRecording {
             .name("voice-sample".into())
             .spawn(move || {
                 let level = Arc::new(AtomicU32::new(0));
-                let result = Recorder::start(MAX_SAMPLE_SECONDS as u32, &level).and_then(|rec| {
-                    // Up to the limit, or until Stop (or the form going away).
-                    match stopped.recv_timeout(Duration::from_secs(MAX_SAMPLE_SECONDS)) {
-                        Ok(()) | Err(RecvTimeoutError::Timeout) => rec.finish(),
-                        Err(RecvTimeoutError::Disconnected) => Err(String::new()),
-                    }
-                });
+                let result =
+                    Recorder::start(MAX_SAMPLE_SECONDS as u32, &level).and_then(|mut rec| {
+                        // Up to the limit, or until Stop (or the form going away).
+                        let until = Instant::now() + Duration::from_secs(MAX_SAMPLE_SECONDS);
+                        loop {
+                            match stopped.recv_timeout(Duration::from_millis(100)) {
+                                Ok(()) => return rec.finish(),
+                                Err(RecvTimeoutError::Disconnected) => return Err(String::new()),
+                                Err(RecvTimeoutError::Timeout) => {}
+                            }
+                            let now = Instant::now();
+                            if now >= until || rec.keep_alive(now).is_err() {
+                                return rec.finish();
+                            }
+                        }
+                    });
                 level.store(0, Ordering::Relaxed);
                 let _ = finish.send(result);
                 wake.request_repaint();

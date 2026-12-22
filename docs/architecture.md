@@ -202,7 +202,7 @@ linear resampling to the device rate, live 0–300% gain with a smooth soft-knee
 limiter so boosting quiet voices never hard-clips, and non-destructive
 pause/resume). Server audio is untrusted: at most 64 MB per reply, 1 to 8
 channels, 8 to 192 kHz, 30 minutes; anything else is refused with a message. A
-device that reports an error, or queued audio that does not move for 5 seconds
+device that is lost (a brief glitch is not), or queued audio that does not move for 5 seconds
 while unpaused, ends the reading with "The speakers stopped working". The
 request timeout is 240 s (`Timeouts::SPEECH`): a model on a CPU may need 2.5 s
 per second of speech.
@@ -299,7 +299,7 @@ the [version policy](development.md#version-policy)).
 | Logo | `resvg` 0.50, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
 | Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
 | Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS & Windows: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
-| Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate) |
+| Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate). See [Audio streams](#audio-streams) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
 | HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
 | Output & macOS desktop | `arboard` 3 (feature `image-data`) + `enigo` 0.6; macOS: `objc2` 0.6, `objc2-foundation` 0.3, `objc2-app-kit` 0.3 (`NSRunningApplication`, `NSWorkspace`, `NSImage`, `NSBitmapImageRep`, `NSGraphicsContext`) | Put text on the clipboard (`image-data` also reads a pasted image; `file_list` reads copied Finder / file-manager files), send the paste shortcut, restore the previous clipboard; on macOS, remember the previously frontmost external app and reactivate it before pasting after closing a window, list/switch/close running apps, and rasterize native `.app` bundle icons for the Launcher |
@@ -313,6 +313,23 @@ the [version policy](development.md#version-policy)).
 
 Wayland is not supported: it offers no global hotkeys or synthetic input to
 ordinary apps. Linux support targets X11 desktops.
+
+### Audio streams
+
+`cpal` reports passing glitches and real failures through one error callback.
+`src/audio.rs` tells them apart for recording and playback:
+
+- **Glitches** (a buffer overrun or underrun, an automatic reroute, a refused
+  priority boost): the stream keeps running, so the app does too. A recording
+  logs how many it had when it ends.
+- **Buffers:** Linux asks for periods of about 40 ms (`cpal` keeps only two) and
+  Windows for a 100 ms ring buffer, to ride out short CPU spikes. A device that
+  refuses gets its default. macOS always uses the device's default.
+- **A lost microphone** (unplugged, its sample rate changed, or no audio for
+  4 s): the engine's 100 ms tick opens the current default microphone and the
+  recording continues, up to 5 attempts per recording, 500 ms apart after a
+  failed one. If that fails, the recording stops, the error shows, and what was
+  said so far is still processed.
 
 ## Threads
 

@@ -2527,17 +2527,22 @@ impl Engine {
 
     fn tick(&mut self) {
         let limit = Duration::from_secs(u64::from(self.config.recording.max_seconds));
-        let recording = match &self.state {
+        let recording = match &mut self.state {
             State::Recording {
                 recorder, since, ..
-            } => Some((recorder.failure(), since.elapsed() >= limit)),
+            } => Some((
+                recorder.keep_alive(Instant::now()).err(),
+                since.elapsed() >= limit,
+            )),
             _ => None,
         };
         match recording {
             Some((Some(failure), _)) => {
-                self.state = State::Idle;
-                self.set_phase(Phase::Idle);
-                self.fail(failure);
+                // What was said before the microphone went away still counts.
+                self.stop_recording();
+                if !matches!(self.state, State::Idle) {
+                    self.fail(failure);
+                }
             }
             Some((None, true)) => {
                 log::info!("recording stopped at the time limit");

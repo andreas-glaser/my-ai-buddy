@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 
+use crate::audio::{is_recoverable, open_steady};
+
 const MIN_RATE: u32 = 8_000;
 const MAX_RATE: u32 = 192_000;
 const MAX_CHANNELS: u16 = 8;
@@ -315,6 +317,13 @@ fn write_frames<T: Sample + FromSample<f32>>(
     }
 }
 
+/// The queue would never drain after a lost output; the reader sees this and stops.
+fn on_stream_error(failed: &AtomicBool, error: &cpal::Error) {
+    if !is_recoverable(error) {
+        failed.store(true, Ordering::Relaxed);
+    }
+}
+
 fn build_stream<T: SizedSample + FromSample<f32> + Send + 'static>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -335,8 +344,7 @@ fn build_stream<T: SizedSample + FromSample<f32> + Send + 'static>(
             let is_paused = paused.load(Ordering::Relaxed);
             write_frames(&mut lock(&queue), data, channels, live_gain, is_paused);
         },
-        // The queue would never drain; the reader sees this and stops.
-        move |_| failed.store(true, Ordering::Relaxed),
+        move |error| on_stream_error(&failed, &error),
         None,
     )
 }
@@ -364,12 +372,11 @@ impl Player {
             .map_err(|e| format!("Cannot use the speakers: {e}"))?;
         let sample_rate = supported.sample_rate();
         let format = supported.sample_format();
-        let config: cpal::StreamConfig = supported.into();
         let queue = Arc::new(Mutex::new(Queue::default()));
         let gain = Arc::new(AtomicU32::new(1.0f32.to_bits()));
         let paused = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
-        let stream = match format {
+        let stream = open_steady(&supported, |config| match format {
             SampleFormat::F32 => {
                 build_stream::<f32>(&device, config, &queue, &gain, &paused, &failed)
             }
@@ -382,8 +389,11 @@ impl Player {
             SampleFormat::I32 => {
                 build_stream::<i32>(&device, config, &queue, &gain, &paused, &failed)
             }
-            other => return Err(format!("Unsupported speaker sample format: {other}")),
-        }
+            other => Err(cpal::Error::with_message(
+                cpal::ErrorKind::UnsupportedConfig,
+                format!("unsupported sample format {other}"),
+            )),
+        })
         .map_err(|e| format!("Could not open the speakers: {e}"))?;
         stream
             .play()
@@ -453,6 +463,16 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_lost_output_stops_playback() {
+        let failed = AtomicBool::new(false);
+        on_stream_error(&failed, &cpal::ErrorKind::Xrun.into());
+        on_stream_error(&failed, &cpal::ErrorKind::DeviceChanged.into());
+        assert!(!failed.load(Ordering::Relaxed));
+        on_stream_error(&failed, &cpal::ErrorKind::DeviceNotAvailable.into());
+        assert!(failed.load(Ordering::Relaxed));
+    }
 
     fn fmt_chunk(tag: u16, channels: u16, rate: u32, bits: u16) -> Vec<u8> {
         let align = channels * (bits / 8);
