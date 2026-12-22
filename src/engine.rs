@@ -2051,7 +2051,8 @@ enum State {
     Capturing,
     Recording {
         role: Role,
-        recorder: Recorder,
+        // Boxed: far larger than the other states.
+        recorder: Box<Recorder>,
         since: Instant,
     },
     Busy {
@@ -2570,7 +2571,7 @@ impl Engine {
                 let since = pressed_at;
                 self.state = State::Recording {
                     role,
-                    recorder,
+                    recorder: Box::new(recorder),
                     since,
                 };
                 self.shared.level.store(0, Ordering::Relaxed);
