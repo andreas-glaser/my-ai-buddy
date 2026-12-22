@@ -6,6 +6,24 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+Full English (`en`) and German (`de`) localization with automatic OS language detection and live switching, plus instant live refresh for newly installed apps in the Launcher.
+
+- Internationalization & German (`de`) localization:
+  - Embedded domain-split JSON catalogs under `locales/<lang>/<domain>.json` (`common`, `settings`, `voice`, `launcher`, `overlays`, `inbox`, `history`, `engine` — 1,163 keys per language) with zero new dependencies.
+  - Managed by `src/i18n/mod.rs` with BCP 47 / POSIX locale tag parsing, CLDR cardinal plural rules, `{placeholder}` interpolation, locale-aware number/decimal formatting, fallback chain (`active` → `en` → key), and automated parity tests checking keys, placeholders, plural forms, and every literal `i18n::t*` reference in `src/`.
+  - OS language auto-detection (`app.language = "system"` by default) via `LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`, macOS `AppleLanguages`, and Windows `LocaleName`; explicit codes (such as `"en"` or `"de"`) apply live across all windows, window titles, the status pill, the Launcher, the tray menu, and the Read aloud sample text without restarting.
+  - Unknown future language tags are preserved in `config.json` and safely fall back to the OS locale / English.
+  - All 29 speech/translation language display names are localized while stored `translate.target_language` values stay canonical English.
+  - German Launcher search keywords, `notiz ` inline note capture, Unicode umlaut normalization, and German voice commands (`öffne`, `starte`, `schließe`, `lautstärke`, `stumm`, `herunterfahren`, etc.), plus dynamic label/button widths for longer German strings.
+  - Added **Localization (i18n)** contributor guide in `docs/development.md` for adding future languages.
+- Launcher live app-index refresh:
+  - Replaces the bare 60-second cached index with a panic-safe `IndexStore` tracking generation and in-flight state, coalescing concurrent background rescans (with at most one bounded rerun), and waking callbacks outside the lock.
+  - Adds cross-platform watched-directory mtime fingerprinting (detecting newly created directories such as `~/Applications` and `~/.local/share/applications` as well as newly installed apps) so both Launcher searches and voice commands find newly installed apps immediately.
+  - Opening the Launcher shows cached apps instantly (0 ms) while refreshing in the background and live-updates results as soon as the scan completes; retries previously failed icon lookups and shows `"Indexing installed apps…"` when empty during an active scan.
+  - Hardens macOS bundle scanning with case-insensitive `.app` directory checks (skipping regular files and broken symlinks) and orders `/System/Applications/Utilities` before `/System/Applications` so utility apps keep their category.
+
 ## [0.6.0] - 2026-12-21
 
 Native Windows 64-bit (`x86_64`) support and portable release packaging, unified `<kbd>` keycap shortcuts across the UI, and native macOS app icons in the Launcher.
@@ -80,7 +98,8 @@ First release, for Linux on X11.
 - Optional local history and counts-only usage stats; API keys are kept in the system keyring.
 - AppImages for x86_64 and arm64 (aarch64), with SHA-256 checksums and build provenance.
 
-[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/andreas-glaser/my-ai-buddy/compare/v0.3.0...v0.4.0

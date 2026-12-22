@@ -1,0 +1,236 @@
+{
+  "common": {
+    "word_count": {
+      "one": "{count} word",
+      "other": "{count} words"
+    },
+    "file_dialog_stopped": "The file dialog stopped",
+    "open_ellipsis": "Open…",
+    "paste": "Paste",
+    "translate_to": "Translate to {language}"
+  },
+  "pill": {
+    "preparing": "Preparing…",
+    "uploading": "Uploading…",
+    "transcribing": "Transcribing…",
+    "paused": "Paused",
+    "play": "Play",
+    "pause": "Pause",
+    "folder": "Folder",
+    "badge": {
+      "dictate": "Dictate",
+      "command": "Command",
+      "polish": "Polish",
+      "inbox": "Inbox",
+      "screen": "Screen",
+      "screenshot": "Screenshot",
+      "transcribe": "Transcribe",
+      "error": "Error"
+    },
+    "working": {
+      "polishing": "Polishing…",
+      "voice_edit": "Applying edit…",
+      "inbox_capture": "Saving note…",
+      "inbox": "Opening inbox…",
+      "translate": "Translating…",
+      "ask": "Thinking…",
+      "image": "Reading the image…",
+      "screenshot": "Saving screenshot…",
+      "read_aloud": "Reading aloud…",
+      "transcribe": "Transcribing…",
+      "launcher": "Launching…",
+      "voice_command": "Understanding…",
+      "settings": "Opening settings…",
+      "shortcuts": "Opening shortcuts…"
+    }
+  },
+  "ask": {
+    "you_asked": "You asked"
+  },
+  "polish": {
+    "title": "Polish",
+    "changes": "Changes",
+    "changes_tip": "Highlight words removed and added",
+    "compare": "Compare",
+    "compare_tip": "Show before and after side by side",
+    "initial_polish": "Initial polish",
+    "replace": "Replace",
+    "insert": "Insert",
+    "replace_tip": "Replace the selected text ({keys})",
+    "insert_tip": "Paste into the previous app ({keys})",
+    "polish_tip": "Polish this text ({keys})",
+    "chips": {
+      "shorter": "Shorter",
+      "friendlier": "Friendlier",
+      "more_formal": "More formal",
+      "simpler": "Simpler",
+      "translate": "Translate ({target})"
+    },
+    "instruction_hint": "Ask for changes… or click the mic to speak",
+    "mic_stop_tip": "Stop recording and apply your spoken edit",
+    "mic_start_tip": "Speak an editing instruction for this draft",
+    "update": "Update",
+    "empty_no_hotkey": "Paste or type text below to polish it.",
+    "empty_hint_before": "Select text in any app and press",
+    "empty_hint_after": ", or paste text below.",
+    "manual_input_hint": "Paste or type text here…",
+    "before": "Before",
+    "after": "After",
+    "edited": "· edited",
+    "added": "added",
+    "removed": "removed"
+  },
+  "image": {
+    "title_size": "Image · {width} × {height}",
+    "title_empty": "Read an image",
+    "read_error": "Could not read the image",
+    "clipboard_no_image": "The clipboard holds no image",
+    "clipboard_has_text": "The clipboard holds text, not an image",
+    "full_screen": "Full screen",
+    "full_screen_tip": "Capture the full screen",
+    "full_screen_tip_key": "Capture the full screen ({keys})",
+    "capture_area": "Capture area",
+    "capture_area_tip": "Select an area of the screen",
+    "capture_area_tip_key": "Select an area of the screen ({keys})",
+    "loading": "Loading…",
+    "drop_title": "Drop an image here",
+    "drop_before": "or paste one with",
+    "drop_after": ", open a file, or capture an area of the screen.",
+    "hint_capture_area": "captures an area",
+    "hint_capture_full": "reads full screen",
+    "hint_capture_anywhere": "captures from anywhere",
+    "chips": {
+      "read": "Read",
+      "read_tip": "Text, a table, or a description: the model decides",
+      "text": "Text only",
+      "text_tip": "Every piece of text, exactly as written",
+      "describe": "Describe",
+      "describe_tip": "What the picture shows",
+      "translate_tip": "Translate the text in it"
+    },
+    "question_hint": "Ask about this image…",
+    "mic_stop_tip": "Stop recording and ask your spoken question",
+    "mic_start_tip": "Speak a question about this image",
+    "hint_asks": "asks",
+    "hint_asks_voice": "asks by voice",
+    "hint_follow_ups": "follow-ups keep the conversation",
+    "empty_prompt": "Choose what to do with the image below.",
+    "shrink_tip": "Click to shrink",
+    "expand_tip": "Click to show in full",
+    "you_said": "You said: {text}",
+    "insert_tip": "Close this window and paste into the app you were using",
+    "on_clipboard": "On the clipboard",
+    "voice_question": "Voice question",
+    "kind": {
+      "result": "Result",
+      "text": "Text",
+      "table": "Table",
+      "description": "Description",
+      "answer": "Answer"
+    },
+    "stage": {
+      "uploading": "Uploading…",
+      "transcribing": "Transcribing…",
+      "reading": "Reading…"
+    }
+  },
+  "transcribe": {
+    "title": "Transcribe",
+    "read_error": "Could not read the file",
+    "transcription_stopped": "The transcription stopped unexpectedly",
+    "request_stopped": "The request stopped unexpectedly",
+    "clipboard_no_file": "The clipboard holds no copied file",
+    "detect_auto": "Detect automatically",
+    "reading_file": "Reading the file…",
+    "read_tip": "Read the transcript aloud",
+    "polish_tip": "Clean it up in your dictation style",
+    "translate_tip": "Polish and translate it",
+    "summarize": "Summarize",
+    "summarize_tip": "Short bullet points, in its own language",
+    "question_hint": "Ask about this transcript…",
+    "no_speech": "No speech found in this file.",
+    "action_progress": "{action}…",
+    "drop_hint": "Open, paste, or drop an audio file (MP3, M4A, WAV, OGG, Opus, FLAC, WebM…)",
+    "action": {
+      "polished": "Polished",
+      "translated": "Translated to {language}",
+      "summary": "Summary"
+    },
+    "stage": {
+      "splitting": "The file is too long for the server; splitting it…",
+      "part_of": "Transcribing part {n} of {of}…",
+      "part": "Transcribing part {n}…"
+    }
+  },
+  "read_aloud": {
+    "paused_part": "Paused · part {part} of {parts}",
+    "preparing_speech": "Preparing speech…",
+    "preparing_part": "Preparing part {part} of {parts}…",
+    "reading_part": "Reading part {part} of {parts}",
+    "reading": "Reading",
+    "save_error": "Could not save {path}: {error}",
+    "save_stopped": "Saving stopped unexpectedly",
+    "saved": "Saved {path}",
+    "resume": "Resume",
+    "pause_tip": "Pause or resume reading ({keys})",
+    "prev_part_tip": "Previous part ({keys})",
+    "next_part_tip": "Next part ({keys})",
+    "read_tip": "Read this text aloud ({keys})",
+    "cancel_saving": "Cancel saving",
+    "rendering": "Rendering the audio…",
+    "text_label": "Text",
+    "clipboard_no_text": "The clipboard holds no text",
+    "text_hint": "Paste or type the text to read aloud."
+  },
+  "capture": {
+    "window_title": "Select area",
+    "unsupported_platform": "Built-in screen capture is only used on Linux and Windows",
+    "grab_stopped": "Capturing the screen stopped unexpectedly",
+    "prepare_stopped": "Preparing the screenshot stopped unexpectedly",
+    "crop_error": "Could not crop the selected area",
+    "select_hint": "Drag to select an area · Esc or right-click to cancel"
+  },
+  "shortcuts": {
+    "title": "Keyboard shortcuts",
+    "edit_hotkeys": "Edit hotkeys",
+    "toggle": "Toggle",
+    "off": "Off",
+    "groups": {
+      "voice": "Voice",
+      "selected_text": "Selected text",
+      "read_screen": "Read screen (AI)",
+      "screenshots": "Screenshots",
+      "audio_files": "Audio files",
+      "app": "App"
+    },
+    "roles": {
+      "dictation": "Dictation",
+      "image": "Read screen area",
+      "image_full": "Read full screen"
+    },
+    "hints": {
+      "launcher": "Apps, OS commands, + note, or ? AI",
+      "voice_command": "Speak an app or OS command directly",
+      "dictation": "Speak and paste polished text",
+      "translate": "Speak and paste a translation",
+      "ask": "Speak a question for a quick answer",
+      "inbox_capture": "Speak a quick note into Voice Inbox",
+      "inbox": "Open or toggle the Voice Inbox window",
+      "polish": "Review and improve selected text",
+      "voice_edit": "Speak an edit instruction for selected text",
+      "read_aloud": "Speak selected or copied text",
+      "image_full": "Read or describe the full screen",
+      "image": "Read or describe a screen region",
+      "screenshot_full": "Save or copy the full screen",
+      "screenshot_area": "Save or copy a screen region",
+      "transcribe": "Transcribe an audio file",
+      "settings": "Open MyAIBuddy Settings",
+      "shortcuts": "Toggle this shortcuts cheat sheet"
+    },
+    "modes": {
+      "auto": "Voice keys: Auto (tap to toggle, or hold while speaking)",
+      "toggle": "Voice keys: Toggle (press once to start, again to stop)",
+      "hold": "Voice keys: Hold (hold while speaking, release to send)"
+    }
+  }
+}

@@ -22,6 +22,7 @@ mod folder;
 mod history;
 mod hotkeys;
 mod http;
+mod i18n;
 mod icon;
 mod inbox;
 mod instance;
@@ -144,6 +145,7 @@ fn record_startup_problems(shared: &Arc<Shared>, problems: &[String]) {
 fn run(hidden: bool, listener: Option<instance::Listener>) -> Result<(), String> {
     let loaded = config::load();
     let config = loaded.config.clone();
+    i18n::init(&config.app.language);
     let shared = Shared::new();
     if let Some(listener) = listener {
         instance::serve(listener, Arc::clone(&shared));

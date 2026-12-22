@@ -1,6 +1,7 @@
 //! The Settings window: a sidebar of sections and one section at a time on the
 //! right. Every change is validated and applied at once; there is no Save button.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,11 +16,13 @@ use super::task::Task;
 use super::theme::{self, ERROR};
 use super::widgets::{self, HintPart, Rows, Tone};
 use crate::config::{
-    self, AfterScreenshot, AppTheme, Config, DEFAULT_INBOX_PROMPT, DEFAULT_POLISH_PROMPT, Field,
-    HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem, problem_for,
+    self, AfterScreenshot, AppLanguage, AppTheme, Config, DEFAULT_INBOX_PROMPT,
+    DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem,
+    problem_for,
 };
 use crate::engine::{Command, NoticeKind, Phase, Role, Shared, UiRequest, notice_is_fresh};
 use crate::hotkeys::{Capture, CaptureOutcome, Hotkeys};
+use crate::i18n;
 use crate::secrets::{self, Account};
 use crate::{autostart, folder, llm, pick, stt};
 
@@ -81,17 +84,17 @@ impl ModelKind {
 
     fn title(self) -> &'static str {
         match self {
-            ModelKind::Speech => "Speech-to-text",
-            ModelKind::Chat => "Language & vision",
-            ModelKind::Voice => "Text-to-speech",
+            ModelKind::Speech => i18n::t("settings.models.speech_title"),
+            ModelKind::Chat => i18n::t("settings.models.chat_title"),
+            ModelKind::Voice => i18n::t("settings.models.voice_title"),
         }
     }
 
     fn purpose(self) -> &'static str {
         match self {
-            ModelKind::Speech => "Dictation, Ask, Translate, Voice edit & Voice Inbox",
-            ModelKind::Chat => "Polish, Voice edit, Voice Inbox, Translate, Ask & Vision",
-            ModelKind::Voice => "Read aloud, Ask spoken answers",
+            ModelKind::Speech => i18n::t("settings.models.speech_purpose"),
+            ModelKind::Chat => i18n::t("settings.models.chat_purpose"),
+            ModelKind::Voice => i18n::t("settings.models.voice_purpose"),
         }
     }
 }
@@ -137,13 +140,13 @@ impl ModelList {
     fn poll(&mut self) {
         if let Some(result) = self
             .task
-            .poll_or(|| Err("Fetching the models stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("settings.models.fetch_stopped").into()))
         {
             self.result = Some(result.map(|listing| {
                 let count = listing.models.len();
                 self.models = rank_models(listing.models, self.kind);
                 self.voices = listing.voices;
-                format!("{count} models on the server")
+                i18n::tp("settings.models.count", count as u64, &[])
             }));
         }
     }
@@ -208,17 +211,17 @@ impl ModelList {
     fn note(&self, rows: &mut Rows<'_>, model: &str) {
         let model = model.trim();
         match &self.result {
-            _ if self.task.running() => rows.busy_note("Fetching the server's models…"),
+            _ if self.task.running() => rows.busy_note(i18n::t("settings.models.fetching")),
             Some(Err(message)) => rows.note(message, true),
             Some(Ok(_)) if !model.is_empty() && !self.models.iter().any(|m| m == model) => {
-                rows.note(&format!("{model} is not on the server's list."), true);
+                rows.note(
+                    &i18n::tf("settings.models.not_on_list", &[("model", model)]),
+                    true,
+                );
             }
             Some(Ok(message)) => rows.note(message, false),
             None if self.models.is_empty() => {
-                rows.note(
-                    "Type a model name, or fetch the list from the server.",
-                    false,
-                );
+                rows.note(i18n::t("settings.models.list_hint"), false);
             }
             None => {}
         }
@@ -276,7 +279,7 @@ fn model_row(
 ) -> bool {
     let mut commit = false;
     let fetching = list.task.running();
-    rows.row("Model", None, |ui| {
+    rows.row(i18n::t("settings.models.model_label"), None, |ui| {
         *fetch |= widgets::refresh_button(ui, !fetching);
         commit = widgets::editable_combo(ui, id, model, &list.models, widgets::WIDE_WIDTH - 30.0);
     });
@@ -300,13 +303,30 @@ pub(super) enum Section {
     Stats,
 }
 
-const NAV_GROUPS: &[(&str, &[Section])] = &[
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NavGroup {
+    Setup,
+    Features,
+    Activity,
+}
+
+impl NavGroup {
+    fn title(self) -> &'static str {
+        match self {
+            NavGroup::Setup => i18n::t("settings.nav.setup"),
+            NavGroup::Features => i18n::t("settings.nav.features"),
+            NavGroup::Activity => i18n::t("settings.nav.activity"),
+        }
+    }
+}
+
+const NAV_GROUPS: &[(NavGroup, &[Section])] = &[
     (
-        "Setup",
+        NavGroup::Setup,
         &[Section::General, Section::Models, Section::Hotkeys],
     ),
     (
-        "Features",
+        NavGroup::Features,
         &[
             Section::Writing,
             Section::Inbox,
@@ -315,7 +335,7 @@ const NAV_GROUPS: &[(&str, &[Section])] = &[
             Section::Launcher,
         ],
     ),
-    ("Activity", &[Section::History, Section::Stats]),
+    (NavGroup::Activity, &[Section::History, Section::Stats]),
 ];
 
 impl Section {
@@ -335,51 +355,37 @@ impl Section {
 
     fn title(self) -> &'static str {
         match self {
-            Section::General => "General",
-            Section::Models => "Models",
-            Section::Hotkeys => "Hotkeys",
-            Section::Writing => "Dictation & writing",
-            Section::Inbox => "Voice Inbox",
-            Section::Screen => "Screen & images",
-            Section::ReadAloud => "Read aloud",
-            Section::Launcher => "Launcher & OS",
-            Section::History => "History",
-            Section::Stats => "Stats",
+            Section::General => i18n::t("settings.sections.general"),
+            Section::Models => i18n::t("settings.sections.models"),
+            Section::Hotkeys => i18n::t("settings.sections.hotkeys"),
+            Section::Writing => i18n::t("settings.sections.writing"),
+            Section::Inbox => i18n::t("settings.sections.inbox"),
+            Section::Screen => i18n::t("settings.sections.screen"),
+            Section::ReadAloud => i18n::t("settings.sections.read_aloud"),
+            Section::Launcher => i18n::t("settings.sections.launcher"),
+            Section::History => i18n::t("settings.sections.history"),
+            Section::Stats => i18n::t("settings.sections.stats"),
         }
     }
 
-    fn description(self) -> &'static str {
+    fn description(self) -> Cow<'static, str> {
         match self {
-            Section::General => concat!(
-                "Startup, text delivery, and local folders. Closing this window keeps ",
-                display_name!(),
-                " running in the tray."
-            ),
-            Section::Models => {
-                "Connected AI models, what each one powers, and their server connections."
-            }
-            Section::Hotkeys => {
-                "Switch a hotkey off to free its keys. Change records new keys: hold the modifiers and press one key."
-            }
-            Section::Writing => {
-                "Spoken language, recording length, writing style polish, voice edits, and translation target."
-            }
-            Section::Inbox => {
-                "Zero-friction voice and typed notes saved as plain Markdown files in a folder you choose."
-            }
-            Section::Screen => {
-                "Read text or ask about your screen with a vision model, or take plain screenshots."
-            }
-            Section::ReadAloud => {
-                "Reads selected text, pasted text, and Ask answers aloud with your voice model."
-            }
-            Section::Launcher => {
-                "Fast app launcher, voice commands, and which OS tools are allowed to run."
-            }
-            Section::History => {
-                "A local list of past dictations, polishes, translations, answers, images, and screenshots."
-            }
-            Section::Stats => concat!("What ", display_name!(), " has done for you so far."),
+            Section::General => Cow::Owned(i18n::tf(
+                "settings.sections.general_desc",
+                &[("app", display_name!())],
+            )),
+            Section::Models => Cow::Borrowed(i18n::t("settings.sections.models_desc")),
+            Section::Hotkeys => Cow::Borrowed(i18n::t("settings.sections.hotkeys_desc")),
+            Section::Writing => Cow::Borrowed(i18n::t("settings.sections.writing_desc")),
+            Section::Inbox => Cow::Borrowed(i18n::t("settings.sections.inbox_desc")),
+            Section::Screen => Cow::Borrowed(i18n::t("settings.sections.screen_desc")),
+            Section::ReadAloud => Cow::Borrowed(i18n::t("settings.sections.read_aloud_desc")),
+            Section::Launcher => Cow::Borrowed(i18n::t("settings.sections.launcher_desc")),
+            Section::History => Cow::Borrowed(i18n::t("settings.sections.history_desc")),
+            Section::Stats => Cow::Owned(i18n::tf(
+                "settings.sections.stats_desc",
+                &[("app", display_name!())],
+            )),
         }
     }
 }
@@ -648,17 +654,19 @@ fn merge_valid(applied: &Config, wanted: &Config, problems: &[Problem]) -> Confi
 
 fn recording_options(current: u32) -> Vec<(u32, String)> {
     let mut options: Vec<(u32, String)> = [
-        (30, "30 seconds"),
-        (60, "1 minute"),
-        (120, "2 minutes"),
-        (300, "5 minutes"),
-        (600, "10 minutes"),
+        (30, i18n::tp("settings.writing.seconds", 30, &[])),
+        (60, i18n::tp("settings.writing.minutes", 1, &[])),
+        (120, i18n::tp("settings.writing.minutes", 2, &[])),
+        (300, i18n::tp("settings.writing.minutes", 5, &[])),
+        (600, i18n::tp("settings.writing.minutes", 10, &[])),
     ]
-    .iter()
-    .map(|(n, label)| (*n, (*label).to_string()))
+    .into_iter()
     .collect();
     if !options.iter().any(|(n, _)| *n == current) {
-        options.push((current, format!("{current} seconds")));
+        options.push((
+            current,
+            i18n::tp("settings.writing.seconds", u64::from(current), &[]),
+        ));
         options.sort_by_key(|(n, _)| *n);
     }
     options
@@ -798,7 +806,7 @@ impl Settings {
         for key in [&mut self.stt_key, &mut self.llm_key, &mut self.tts_key] {
             match key
                 .lookup
-                .poll_or(|| Err("Reading the keychain stopped unexpectedly".into()))
+                .poll_or(|| Err(i18n::t("settings.errors.keychain_read_stopped").into()))
             {
                 Some(Ok(stored)) => key.stored = Some(stored),
                 Some(Err(e)) => {
@@ -809,7 +817,7 @@ impl Settings {
             }
             match key
                 .reveal
-                .poll_or(|| Err("Reading the keychain stopped unexpectedly".into()))
+                .poll_or(|| Err(i18n::t("settings.errors.keychain_read_stopped").into()))
             {
                 // Only fill the field if the user still wants it shown and typed nothing meanwhile.
                 Some(Ok(Some(stored))) if key.shown && key.input.is_empty() => {
@@ -821,7 +829,7 @@ impl Settings {
             }
             match key
                 .save
-                .poll_or(|| Err("Saving the key stopped unexpectedly".into()))
+                .poll_or(|| Err(i18n::t("settings.errors.keychain_save_stopped").into()))
             {
                 Some(Ok(())) => {
                     key.stored = Some(key.stored_after);
@@ -835,13 +843,13 @@ impl Settings {
         }
         if let Some(result) = self
             .stt_test
-            .poll_or(|| Err("The test stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("settings.errors.test_stopped").into()))
         {
             self.stt_result = Some(result);
         }
         if let Some(result) = self
             .llm_test
-            .poll_or(|| Err("The test stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("settings.errors.test_stopped").into()))
         {
             self.llm_result = Some(result);
         }
@@ -852,7 +860,7 @@ impl Settings {
         self.stats_view.poll(shared);
         if let Some(result) = self
             .folder_pick
-            .poll_or(|| Err("The folder dialog stopped".into()))
+            .poll_or(|| Err(i18n::t("settings.errors.folder_dialog_stopped").into()))
         {
             match result {
                 Ok(Some(path)) => {
@@ -865,7 +873,7 @@ impl Settings {
         }
         if let Some(result) = self
             .inbox_folder_pick
-            .poll_or(|| Err("The folder dialog stopped".into()))
+            .poll_or(|| Err(i18n::t("settings.errors.folder_dialog_stopped").into()))
         {
             match result {
                 Ok(Some(path)) => {
@@ -1025,8 +1033,10 @@ impl Settings {
         if notes.is_empty() {
             self.feedback.saved();
         } else {
-            self.feedback
-                .failed(format!("Saved, but: {}", notes.join("; ")));
+            self.feedback.failed(i18n::tf(
+                "settings.feedback.saved_with_warning",
+                &[("details", &notes.join("; "))],
+            ));
         }
     }
 
@@ -1083,11 +1093,11 @@ impl Settings {
                 sidebar_header(ui, &status);
                 ui.add_space(12.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                for (index, (group_title, sections)) in NAV_GROUPS.iter().enumerate() {
+                for (index, (group, sections)) in NAV_GROUPS.iter().enumerate() {
                     if index > 0 {
                         ui.add_space(10.0);
                     }
-                    widgets::nav_group_label(ui, group_title);
+                    widgets::nav_group_label(ui, group.title());
                     ui.add_space(2.0);
                     for &section in *sections {
                         if widgets::nav_item(ui, section.title(), self.section == section).clicked()
@@ -1103,7 +1113,10 @@ impl Settings {
                             ui.add_space(10.0);
                             widgets::hint_wrapped(
                                 ui,
-                                &[HintPart::Text("Dictate with"), HintPart::Hotkey(dictation)],
+                                &[
+                                    HintPart::Text(i18n::t("settings.sidebar.dictate_with")),
+                                    HintPart::Hotkey(dictation),
+                                ],
                             );
                         });
                     });
@@ -1185,13 +1198,13 @@ impl Settings {
                 Some(voice) => {
                     self.previewing_voice = Some(voice.clone());
                     shared.send(Command::ReadWithVoice {
-                        text: voice::SAMPLE_TEXT.into(),
+                        text: voice::sample_text().into(),
                         voice,
                     });
                 }
                 None => {
                     self.previewing_voice = None;
-                    shared.send(Command::Read(voice::SAMPLE_TEXT.into()));
+                    shared.send(Command::Read(voice::sample_text().into()));
                 }
             }
         }
@@ -1221,7 +1234,11 @@ impl Settings {
                 } else if let Some(at) = self.feedback.saved_at {
                     let elapsed = at.elapsed();
                     if elapsed < SAVED_SHOWN {
-                        ui.label(RichText::new("Saved").small().color(theme::muted(ui)));
+                        ui.label(
+                            RichText::new(i18n::t("settings.feedback.saved"))
+                                .small()
+                                .color(theme::muted(ui)),
+                        );
                         ui.ctx().request_repaint_after(SAVED_SHOWN - elapsed);
                     } else {
                         self.feedback.saved_at = None;
@@ -1230,8 +1247,10 @@ impl Settings {
             });
         });
         ui.add(
-            egui::Label::new(RichText::new(self.section.description()).color(theme::muted(ui)))
-                .wrap(),
+            egui::Label::new(
+                RichText::new(self.section.description().as_ref()).color(theme::muted(ui)),
+            )
+            .wrap(),
         );
         ui.add_space(16.0);
     }
@@ -1262,7 +1281,11 @@ impl Settings {
             toggled = ui
                 .add_enabled_ui(!capturing, |ui| widgets::switch(ui, &mut on))
                 .inner;
-            let button = if capturing { "Cancel" } else { "Change" };
+            let button = if capturing {
+                i18n::t("common.actions.cancel")
+            } else {
+                i18n::t("settings.hotkeys.change")
+            };
             let enabled = capturing || (available && on && !busy);
             if ui.add_enabled(enabled, egui::Button::new(button)).clicked() {
                 request = Some(if capturing {
@@ -1273,7 +1296,7 @@ impl Settings {
             }
             if capturing {
                 let accent = theme::accent(theme::is_dark(ui));
-                ui.label(RichText::new("Press keys…").color(accent));
+                ui.label(RichText::new(i18n::t("settings.hotkeys.press_keys")).color(accent));
             } else if !text.is_empty() {
                 widgets::keycaps(ui, &text, on);
             }
@@ -1302,9 +1325,9 @@ impl Settings {
                 widgets::hint_wrapped(
                     ui,
                     &[
-                        HintPart::Text("Hold the modifiers, press one key, then release."),
+                        HintPart::Text(i18n::t("settings.hotkeys.capture_hint_before")),
                         HintPart::Keys(&["Esc"]),
-                        HintPart::Text("cancels."),
+                        HintPart::Text(i18n::t("settings.hotkeys.capture_hint_after")),
                     ],
                 );
             });
@@ -1314,16 +1337,43 @@ impl Settings {
     // ------------------------------------------------------------ sections
 
     fn general(&mut self, ui: &mut Ui, ctx: &egui::Context, shared: &Arc<Shared>) {
-        widgets::group(ui, Some("App"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.general.group_app")), |rows| {
             rows.row(
-                "Appearance",
-                Some("Applied live across every window, the Launcher, and the status pill."),
+                i18n::t("settings.general.language"),
+                Some(i18n::t("settings.general.language_desc")),
+                |ui| {
+                    let sys = i18n::system_locale();
+                    let follow_label = i18n::tf(
+                        "common.language.follow_system",
+                        &[("language", sys.native_name())],
+                    );
+                    let mut options: Vec<(AppLanguage, String)> =
+                        vec![(AppLanguage::System, follow_label)];
+                    for &locale in i18n::Locale::ALL {
+                        options.push((
+                            AppLanguage::Code(locale.code().to_string()),
+                            locale.native_name().to_string(),
+                        ));
+                    }
+                    if widgets::choice(ui, "app-language", &mut self.draft.app.language, &options) {
+                        i18n::set_preference(&self.draft.app.language);
+                        ctx.request_repaint();
+                        self.commit = true;
+                    }
+                },
+            );
+            rows.row(
+                i18n::t("settings.general.appearance"),
+                Some(i18n::t("settings.general.appearance_desc")),
                 |ui| {
                     let options = widgets::options(&[
-                        (AppTheme::System, "Follow system"),
-                        (AppTheme::Light, "Light"),
-                        (AppTheme::Dark, "Dark"),
-                        (AppTheme::DeadDark, "Dead dark"),
+                        (AppTheme::System, i18n::t("settings.general.theme_system")),
+                        (AppTheme::Light, i18n::t("settings.general.theme_light")),
+                        (AppTheme::Dark, i18n::t("settings.general.theme_dark")),
+                        (
+                            AppTheme::DeadDark,
+                            i18n::t("settings.general.theme_dead_dark"),
+                        ),
                     ]);
                     if widgets::choice(ui, "app-theme", &mut self.draft.app.theme, &options) {
                         theme::set_preference(ctx, self.draft.app.theme);
@@ -1332,8 +1382,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Start at login",
-                Some("Starts in the tray, without opening this window."),
+                i18n::t("settings.general.autostart"),
+                Some(i18n::t("settings.general.autostart_desc")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.app.autostart) {
                         self.commit = true;
@@ -1346,11 +1396,14 @@ impl Settings {
         let data_dir = config::data_dir();
         // macOS keeps both in one Application Support folder: one row then.
         let folders = if settings_dir == data_dir {
-            vec![("Settings, history, and stats", settings_dir)]
+            vec![(i18n::t("settings.general.folder_all"), settings_dir)]
         } else {
-            vec![("Settings", settings_dir), ("History and stats", data_dir)]
+            vec![
+                (i18n::t("settings.general.folder_settings"), settings_dir),
+                (i18n::t("settings.general.folder_data"), data_dir),
+            ]
         };
-        widgets::group(ui, Some("Files"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.general.group_files")), |rows| {
             for (label, dir) in folders {
                 let Some(dir) = dir else { continue };
                 let exists = dir.is_dir();
@@ -1365,7 +1418,10 @@ impl Settings {
                             let sub = if exists {
                                 shown.clone()
                             } else {
-                                format!("{shown} (created on first use)")
+                                i18n::tf(
+                                    "settings.general.folder_created_on_use",
+                                    &[("path", &shown)],
+                                )
                             };
                             ui.add(
                                 egui::Label::new(
@@ -1379,7 +1435,10 @@ impl Settings {
                     },
                     |ui| {
                         if ui
-                            .add_enabled(exists, egui::Button::new("Open folder"))
+                            .add_enabled(
+                                exists,
+                                egui::Button::new(i18n::t("common.actions.open_folder")),
+                            )
                             .clicked()
                             && let Err(e) = folder::open(&dir)
                         {
@@ -1394,7 +1453,10 @@ impl Settings {
         }
         if let Some(error) = shared.status().last_error {
             ui.add_space(4.0);
-            widgets::error(ui, &format!("Last problem: {error}"));
+            widgets::error(
+                ui,
+                &i18n::tf("settings.general.last_problem", &[("error", &error)]),
+            );
         }
     }
 
@@ -1405,10 +1467,12 @@ impl Settings {
         let mut next_model = None;
         widgets::group_with_header(
             ui,
-            "Connected models",
+            i18n::t("settings.models.group_connected"),
             |ui| {
                 test_all = ui
-                    .add_enabled_ui(!all_busy, |ui| widgets::quiet_button(ui, "Test all"))
+                    .add_enabled_ui(!all_busy, |ui| {
+                        widgets::quiet_button(ui, i18n::t("settings.models.test_all"))
+                    })
                     .inner;
             },
             |rows| {
@@ -1509,9 +1573,9 @@ impl Settings {
 
     fn stt_server(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let mut fetch = self.stt_models.wants_auto_fetch(&self.config, &self.draft);
-        widgets::group(ui, Some("Speech-to-text server"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.models.stt_server")), |rows| {
             let problem = problem_for(&self.problems, Field::SttUrl);
-            rows.row("Server URL", None, |ui| {
+            rows.row(i18n::t("settings.models.server_url"), None, |ui| {
                 self.commit |= widgets::text(ui, &mut self.draft.stt.base_url, problem.is_some());
             });
             if let Some(problem) = problem {
@@ -1530,10 +1594,7 @@ impl Settings {
             } else {
                 self.stt_models.note(rows, &self.draft.stt.model);
             }
-            rows.note(
-                "Any server with an OpenAI-style /audio/transcriptions endpoint, such as Whisper.",
-                false,
-            );
+            rows.note(i18n::t("settings.models.stt_note"), false);
         });
         if fetch {
             let target = self.stt_target();
@@ -1546,7 +1607,7 @@ impl Settings {
             self.draft.llm_shares_stt_server(),
             self.draft.tts.same_server,
         );
-        let action = widgets::group(ui, Some("Authentication"), |rows| {
+        let action = widgets::group(ui, Some(i18n::t("settings.models.group_auth")), |rows| {
             let action = key_row(rows, &mut self.stt_key);
             if let Some(note) = shared_note {
                 rows.note(note, false);
@@ -1556,9 +1617,13 @@ impl Settings {
         self.key_action(ctx, Account::Stt, action);
         let busy = self.stt_test.running();
         let mut test = false;
-        widgets::group(ui, Some("Connection"), |rows| {
-            test = connection_row(rows, busy, self.stt_result.as_ref());
-        });
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.models.group_connection")),
+            |rows| {
+                test = connection_row(rows, busy, self.stt_result.as_ref());
+            },
+        );
         if test {
             self.start_stt_test(ctx);
         }
@@ -1567,11 +1632,11 @@ impl Settings {
     fn llm_server(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let mut fetch = self.llm_models.wants_auto_fetch(&self.config, &self.draft);
         let shares = self.draft.llm_shares_stt_server();
-        widgets::group(ui, Some("Language & vision server"), |rows| {
-            rows.row("API style", None, |ui| {
+        widgets::group(ui, Some(i18n::t("settings.models.llm_server")), |rows| {
+            rows.row(i18n::t("settings.models.api_style"), None, |ui| {
                 let options = widgets::options(&[
-                    (LlmApi::Openai, "OpenAI-compatible"),
-                    (LlmApi::Anthropic, "Anthropic (Claude)"),
+                    (LlmApi::Openai, i18n::t("settings.models.api_openai")),
+                    (LlmApi::Anthropic, i18n::t("settings.models.api_anthropic")),
                 ]);
                 if widgets::choice(ui, "llm-api", &mut self.draft.llm.api, &options) {
                     self.commit = true;
@@ -1579,8 +1644,8 @@ impl Settings {
             });
             if self.draft.llm.api == LlmApi::Openai {
                 rows.row(
-                    "Same server as speech",
-                    Some("Uses the speech server's URL and API key."),
+                    i18n::t("settings.models.same_server_as_speech"),
+                    Some(i18n::t("settings.models.same_server_as_speech_desc")),
                     |ui| {
                         if widgets::switch(ui, &mut self.draft.llm.same_server) {
                             self.commit = true;
@@ -1590,14 +1655,14 @@ impl Settings {
                 );
             }
             if shares {
-                rows.row("Server URL", None, |ui| {
+                rows.row(i18n::t("settings.models.server_url"), None, |ui| {
                     let url = self.draft.stt.base_url.trim();
                     ui.add(egui::Label::new(RichText::new(url).color(theme::muted(ui))).truncate())
                         .on_hover_text(url);
                 });
             } else {
                 let problem = problem_for(&self.problems, Field::LlmUrl);
-                rows.row("Server URL", None, |ui| {
+                rows.row(i18n::t("settings.models.server_url"), None, |ui| {
                     self.commit |=
                         widgets::text(ui, &mut self.draft.llm.base_url, problem.is_some());
                 });
@@ -1613,10 +1678,7 @@ impl Settings {
                 &mut fetch,
             );
             self.llm_models.note(rows, &self.draft.llm.model);
-            rows.note(
-                "Pick a vision-capable model to read screenshots and images.",
-                false,
-            );
+            rows.note(i18n::t("settings.models.llm_vision_note"), false);
         });
         if fetch {
             let target = self.llm_target();
@@ -1627,16 +1689,20 @@ impl Settings {
         }
         if !shares {
             self.llm_key.ensure_loaded(ctx);
-            let action = widgets::group(ui, Some("Authentication"), |rows| {
+            let action = widgets::group(ui, Some(i18n::t("settings.models.group_auth")), |rows| {
                 key_row(rows, &mut self.llm_key)
             });
             self.key_action(ctx, Account::Llm, action);
         }
         let busy = self.llm_test.running();
         let mut test = false;
-        widgets::group(ui, Some("Connection"), |rows| {
-            test = connection_row(rows, busy, self.llm_result.as_ref());
-        });
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.models.group_connection")),
+            |rows| {
+                test = connection_row(rows, busy, self.llm_result.as_ref());
+            },
+        );
         if test {
             self.start_llm_test(ctx);
         }
@@ -1690,23 +1756,27 @@ impl Settings {
         let mut jump_hotkeys = false;
         widgets::group_with_header(
             ui,
-            "Dictation",
+            i18n::t("settings.writing.group_dictation"),
             |ui| {
-                jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
+                jump_hotkeys |= widgets::quiet_button(ui, i18n::t("settings.edit_hotkeys"));
             },
             |rows| {
                 let problem = problem_for(&self.problems, Field::SttLanguage);
                 rows.row(
-                    "Spoken language",
-                    Some("Auto-detect keeps whatever language you speak."),
+                    i18n::t("settings.writing.spoken_language"),
+                    Some(i18n::t("settings.writing.spoken_language_desc")),
                     |ui| {
-                        let mut options = vec![(LangPick::Auto, "Auto-detect".to_string())];
-                        options.extend(
-                            LANGUAGES
-                                .iter()
-                                .map(|(code, name)| (LangPick::Known(code), (*name).to_string())),
-                        );
-                        options.push((LangPick::Other, "Other…".into()));
+                        let mut options = vec![(
+                            LangPick::Auto,
+                            i18n::t("settings.writing.lang_auto").to_string(),
+                        )];
+                        options.extend(LANGUAGES.iter().map(|(code, _)| {
+                            (LangPick::Known(code), languages::display_name(code))
+                        }));
+                        options.push((
+                            LangPick::Other,
+                            i18n::t("settings.writing.lang_other").into(),
+                        ));
                         let mut pick = stt_pick(&self.draft.stt.language, self.stt_language_other);
                         if widgets::choice(ui, "stt-language", &mut pick, &options) {
                             self.stt_language_other = pick == LangPick::Other;
@@ -1730,14 +1800,11 @@ impl Settings {
                 if let Some(problem) = problem {
                     rows.note(problem, true);
                 } else if self.stt_language_other {
-                    rows.note(
-                        "A two-letter code such as en. Empty means auto-detect.",
-                        false,
-                    );
+                    rows.note(i18n::t("settings.writing.lang_code_note"), false);
                 }
                 rows.row(
-                    "Longest recording",
-                    Some("Recording stops by itself after this long."),
+                    i18n::t("settings.writing.max_recording"),
+                    Some(i18n::t("settings.writing.max_recording_desc")),
                     |ui| {
                         let options = recording_options(self.draft.recording.max_seconds);
                         if widgets::choice(
@@ -1751,8 +1818,8 @@ impl Settings {
                     },
                 );
                 rows.row(
-                    "Polish dictation",
-                    Some("Runs dictation through the language model before pasting."),
+                    i18n::t("settings.writing.polish_dictation"),
+                    Some(i18n::t("settings.writing.polish_dictation_desc")),
                     |ui| {
                         if widgets::switch(ui, &mut self.draft.polish.enabled) {
                             self.commit = true;
@@ -1767,55 +1834,57 @@ impl Settings {
         let style_enabled = self.draft.polish.enabled
             || self.draft.hotkeys.is_on(Role::Polish)
             || self.draft.hotkeys.is_on(Role::VoiceEdit);
-        widgets::group(ui, Some("Polish & voice edits"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.writing.group_polish")), |rows| {
             rows.row_sub(
-                "Polish window",
+                i18n::t("settings.writing.polish_window"),
                 |ui| {
                     if polish_key.is_empty() {
                         ui.label(
-                            RichText::new(
-                                "Paste or type text directly to compare before and after.",
-                            )
-                            .small()
-                            .color(theme::muted(ui)),
+                            RichText::new(i18n::t("settings.writing.polish_window_desc"))
+                                .small()
+                                .color(theme::muted(ui)),
                         );
                     } else {
                         widgets::hint_wrapped(
                             ui,
                             &[
-                                HintPart::Text("Select text and press"),
+                                HintPart::Text(i18n::t(
+                                    "settings.writing.polish_window_hint_before",
+                                )),
                                 HintPart::Hotkey(&polish_key),
-                                HintPart::Text(", or open to paste text directly."),
+                                HintPart::Text(i18n::t(
+                                    "settings.writing.polish_window_hint_after",
+                                )),
                             ],
                         );
                     }
                 },
                 |ui| {
-                    if ui.button("Open").clicked() {
+                    if ui.button(i18n::t("common.actions.open")).clicked() {
                         shared.request_ui(UiRequest::ShowPolish);
                     }
                 },
             );
             rows.row_sub(
-                "Replace directly on voice edit",
+                i18n::t("settings.writing.voice_edit_instant"),
                 |ui| {
                     if voice_edit_key.is_empty() {
                         ui.label(
-                            RichText::new(
-                                "Off: review the diff in Polish first. On: replace selected text directly.",
-                            )
-                            .small()
-                            .color(theme::muted(ui)),
+                            RichText::new(i18n::t("settings.writing.voice_edit_instant_desc"))
+                                .small()
+                                .color(theme::muted(ui)),
                         );
                     } else {
                         widgets::hint_wrapped(
                             ui,
                             &[
-                                HintPart::Text("Select text, press"),
+                                HintPart::Text(i18n::t(
+                                    "settings.writing.voice_edit_instant_hint_before",
+                                )),
                                 HintPart::Hotkey(&voice_edit_key),
-                                HintPart::Text(
-                                    ", and speak an edit. Off reviews in Polish first; On replaces right away.",
-                                ),
+                                HintPart::Text(i18n::t(
+                                    "settings.writing.voice_edit_instant_hint_after",
+                                )),
                             ],
                         );
                     }
@@ -1827,9 +1896,12 @@ impl Settings {
                 },
             );
             rows.block(|ui| {
-                ui.label(RichText::new("Style instructions").color(ui.visuals().text_color()));
                 ui.label(
-                    RichText::new("Used for both Polish selected text and Polish dictation.")
+                    RichText::new(i18n::t("settings.writing.style_instructions"))
+                        .color(ui.visuals().text_color()),
+                );
+                ui.label(
+                    RichText::new(i18n::t("settings.writing.style_instructions_desc"))
                         .small()
                         .color(theme::muted(ui)),
                 );
@@ -1842,7 +1914,7 @@ impl Settings {
                     );
                     self.commit |= response.lost_focus();
                     ui.add_space(6.0);
-                    if ui.button("Reset to default").clicked() {
+                    if ui.button(i18n::t("settings.reset_to_default")).clicked() {
                         self.draft.polish.prompt = DEFAULT_POLISH_PROMPT.to_string();
                         self.commit = true;
                     }
@@ -1851,62 +1923,75 @@ impl Settings {
         });
 
         let translate_key = self.config.hotkeys.active(Role::Translate).to_string();
-        widgets::group(ui, Some("Translate"), |rows| {
-            let problem = problem_for(&self.problems, Field::TranslateTarget);
-            rows.row_sub(
-                "Target language",
-                |ui| {
-                    if translate_key.is_empty() {
-                        ui.label(
-                            RichText::new("Used by Translate and translate quick actions.")
-                                .small()
-                                .color(theme::muted(ui)),
-                        );
-                    } else {
-                        widgets::hint_wrapped(
-                            ui,
-                            &[
-                                HintPart::Text("Speak in any language with"),
-                                HintPart::Hotkey(&translate_key),
-                                HintPart::Text("to paste in this language."),
-                            ],
-                        );
-                    }
-                },
-                |ui| {
-                    let mut options: Vec<(LangPick, String)> = LANGUAGES
-                        .iter()
-                        .map(|(_, name)| (LangPick::Known(name), (*name).to_string()))
-                        .collect();
-                    options.push((LangPick::Other, "Other…".into()));
-                    let mut pick =
-                        target_pick(&self.draft.translate.target_language, self.target_other);
-                    if widgets::choice(ui, "translate-target", &mut pick, &options) {
-                        self.target_other = pick == LangPick::Other;
-                        if let LangPick::Known(name) = pick {
-                            self.draft.translate.target_language = name.to_string();
-                            self.commit = true;
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.writing.group_translate")),
+            |rows| {
+                let problem = problem_for(&self.problems, Field::TranslateTarget);
+                rows.row_sub(
+                    i18n::t("settings.writing.target_language"),
+                    |ui| {
+                        if translate_key.is_empty() {
+                            ui.label(
+                                RichText::new(i18n::t("settings.writing.target_language_desc"))
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text(i18n::t(
+                                        "settings.writing.target_language_hint_before",
+                                    )),
+                                    HintPart::Hotkey(&translate_key),
+                                    HintPart::Text(i18n::t(
+                                        "settings.writing.target_language_hint_after",
+                                    )),
+                                ],
+                            );
                         }
-                    }
-                    if self.target_other {
-                        self.commit |= widgets::short_text(
-                            ui,
-                            &mut self.draft.translate.target_language,
-                            120.0,
-                            problem.is_some(),
-                        );
-                    }
-                },
-            );
-            if let Some(problem) = problem {
-                rows.note(problem, true);
-            } else if self.target_other {
-                rows.note(
-                    "Any language name the model understands, in English.",
-                    false,
+                    },
+                    |ui| {
+                        let mut options: Vec<(LangPick, String)> = LANGUAGES
+                            .iter()
+                            .map(|(_, name)| {
+                                (
+                                    LangPick::Known(name),
+                                    languages::display_name_for_english_name(name),
+                                )
+                            })
+                            .collect();
+                        options.push((
+                            LangPick::Other,
+                            i18n::t("settings.writing.lang_other").into(),
+                        ));
+                        let mut pick =
+                            target_pick(&self.draft.translate.target_language, self.target_other);
+                        if widgets::choice(ui, "translate-target", &mut pick, &options) {
+                            self.target_other = pick == LangPick::Other;
+                            if let LangPick::Known(name) = pick {
+                                self.draft.translate.target_language = name.to_string();
+                                self.commit = true;
+                            }
+                        }
+                        if self.target_other {
+                            self.commit |= widgets::short_text(
+                                ui,
+                                &mut self.draft.translate.target_language,
+                                120.0,
+                                problem.is_some(),
+                            );
+                        }
+                    },
                 );
-            }
-        });
+                if let Some(problem) = problem {
+                    rows.note(problem, true);
+                } else if self.target_other {
+                    rows.note(i18n::t("settings.writing.target_other_note"), false);
+                }
+            },
+        );
 
         if jump_hotkeys {
             self.jump = Some(Section::Hotkeys);
@@ -1917,88 +2002,95 @@ impl Settings {
         let capture_key = self.config.hotkeys.active(Role::InboxCapture).to_string();
         let open_key = self.config.hotkeys.active(Role::Inbox).to_string();
 
-        widgets::group(ui, Some("Quick actions"), |rows| {
-            rows.row_sub(
-                "Voice Inbox window",
-                |ui| {
-                    if open_key.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "Browse, check off tasks, pin, archive, or digest your captured notes.",
-                            )
-                            .small()
-                            .color(theme::muted(ui)),
-                        );
-                    } else {
-                        widgets::hint_wrapped(
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.inbox.group_quick_actions")),
+            |rows| {
+                rows.row_sub(
+                    i18n::t("settings.inbox.window"),
+                    |ui| {
+                        if open_key.is_empty() {
+                            ui.label(
+                                RichText::new(i18n::t("settings.inbox.window_desc"))
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text(i18n::t("settings.inbox.window_hint_before")),
+                                    HintPart::Hotkey(&open_key),
+                                    HintPart::Text(i18n::t("settings.inbox.window_hint_after")),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if ui.button(i18n::t("common.actions.open")).clicked() {
+                            shared.request_ui(UiRequest::OpenInbox(None));
+                        }
+                    },
+                );
+                rows.row_sub(
+                    i18n::t("settings.inbox.capture"),
+                    |ui| {
+                        if capture_key.is_empty() {
+                            ui.label(
+                                RichText::new(i18n::t("settings.inbox.capture_desc"))
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text(i18n::t("settings.inbox.capture_hint_before")),
+                                    HintPart::Hotkey(&capture_key),
+                                    HintPart::Text(i18n::t("settings.inbox.capture_hint_after")),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if widgets::mic_pill_button(
                             ui,
-                            &[
-                                HintPart::Text("Press"),
-                                HintPart::Hotkey(&open_key),
-                                HintPart::Text("to toggle the floating Voice Inbox triage window."),
-                            ],
-                        );
-                    }
-                },
-                |ui| {
-                    if ui.button("Open").clicked() {
-                        shared.request_ui(UiRequest::OpenInbox(None));
-                    }
-                },
-            );
-            rows.row_sub(
-                "Capture voice note",
-                |ui| {
-                    if capture_key.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "Speak a quick thought from anywhere without leaving your current app.",
-                            )
-                            .small()
-                            .color(theme::muted(ui)),
-                        );
-                    } else {
-                        widgets::hint_wrapped(
-                            ui,
-                            &[
-                                HintPart::Text("Press"),
-                                HintPart::Hotkey(&capture_key),
-                                HintPart::Text(
-                                    "anywhere to capture a voice note without stealing focus.",
-                                ),
-                            ],
-                        );
-                    }
-                },
-                |ui| {
-                    if widgets::mic_pill_button(ui, "Speak now", true, false, theme::CONTROL_HEIGHT)
+                            i18n::t("settings.inbox.speak_now"),
+                            true,
+                            false,
+                            theme::CONTROL_HEIGHT,
+                        )
                         .clicked()
-                    {
-                        shared.send(Command::Toggle(Role::InboxCapture));
-                    }
-                },
-            );
-        });
+                        {
+                            shared.send(Command::Toggle(Role::InboxCapture));
+                        }
+                    },
+                );
+            },
+        );
 
         let inbox_dir = self.draft.inbox_dir();
         let dir_label = inbox_dir
             .as_deref()
             .map(home_relative)
-            .unwrap_or_else(|| "Not set".into());
+            .unwrap_or_else(|| i18n::t("settings.not_set").into());
         let dir_exists = inbox_dir.as_deref().is_some_and(Path::is_dir);
         let dir_sub = if dir_exists || inbox_dir.is_none() {
             dir_label.clone()
         } else {
-            format!("{dir_label} (created on first note)")
+            i18n::tf(
+                "settings.inbox.folder_created_on_use",
+                &[("path", &dir_label)],
+            )
         };
 
-        widgets::group(ui, Some("Markdown folder"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.inbox.group_folder")), |rows| {
             rows.row_with(
                 true,
                 |ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label("Notes folder");
+                        ui.label(i18n::t("settings.inbox.notes_folder"));
                         let full = inbox_dir
                             .as_deref()
                             .map(|p| p.display().to_string())
@@ -2013,13 +2105,19 @@ impl Settings {
                     });
                 },
                 |ui| {
-                    if !self.draft.inbox.dir.trim().is_empty() && ui.button("Reset").clicked() {
+                    if !self.draft.inbox.dir.trim().is_empty()
+                        && ui.button(i18n::t("common.actions.reset")).clicked()
+                    {
                         self.draft.inbox.dir.clear();
                         self.commit = true;
                     }
                     if ui
                         .add_enabled_ui(dir_exists, |ui| {
-                            widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open")
+                            widgets::icon_button_labeled(
+                                ui,
+                                widgets::Icon::Folder,
+                                i18n::t("common.actions.open"),
+                            )
                         })
                         .inner
                         .clicked()
@@ -2030,7 +2128,11 @@ impl Settings {
                     }
                     if ui
                         .add_enabled_ui(!self.inbox_folder_pick.running(), |ui| {
-                            widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Choose…")
+                            widgets::icon_button_labeled(
+                                ui,
+                                widgets::Icon::Folder,
+                                i18n::t("settings.choose"),
+                            )
                         })
                         .inner
                         .clicked()
@@ -2039,16 +2141,13 @@ impl Settings {
                     }
                 },
             );
-            rows.note(
-                "Each note is a plain .md file with YAML frontmatter — point this at an Obsidian vault or Syncthing folder to sync automatically.",
-                false,
-            );
+            rows.note(i18n::t("settings.inbox.folder_note"), false);
         });
 
-        widgets::group(ui, Some("AI organization"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.inbox.group_organize")), |rows| {
             rows.row(
-                "Organize voice captures with AI",
-                Some("Adds a short title, cleans filler words, turns tasks into - [ ] checkboxes, and tags topics."),
+                i18n::t("settings.inbox.organize"),
+                Some(i18n::t("settings.inbox.organize_desc")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.inbox.organize) {
                         self.commit = true;
@@ -2056,13 +2155,14 @@ impl Settings {
                 },
             );
             rows.block(|ui| {
-                ui.label(RichText::new("Organization style").color(ui.visuals().text_color()));
                 ui.label(
-                    RichText::new(
-                        "Guides how spoken captures are formatted. Raw transcripts remain tucked inside each note.",
-                    )
-                    .small()
-                    .color(theme::muted(ui)),
+                    RichText::new(i18n::t("settings.inbox.organize_style"))
+                        .color(ui.visuals().text_color()),
+                );
+                ui.label(
+                    RichText::new(i18n::t("settings.inbox.organize_style_desc"))
+                        .small()
+                        .color(theme::muted(ui)),
                 );
                 ui.add_space(6.0);
                 ui.add_enabled_ui(self.draft.inbox.organize, |ui| {
@@ -2073,7 +2173,7 @@ impl Settings {
                     );
                     self.commit |= response.lost_focus();
                     ui.add_space(6.0);
-                    if ui.button("Reset to default").clicked() {
+                    if ui.button(i18n::t("settings.reset_to_default")).clicked() {
                         self.draft.inbox.prompt = DEFAULT_INBOX_PROMPT.to_string();
                         self.commit = true;
                     }
@@ -2091,33 +2191,33 @@ impl Settings {
         let shot_full = self.config.hotkeys.active(Role::ScreenshotFull).to_string();
         widgets::group_with_header(
             ui,
-            "Read screen with AI",
+            i18n::t("settings.screen.group_read_ai"),
             |ui| {
-                jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
+                jump_hotkeys |= widgets::quiet_button(ui, i18n::t("settings.edit_hotkeys"));
             },
             |rows| {
                 rows.row_sub(
-                    "Read now",
+                    i18n::t("settings.screen.read_now"),
                     |ui| {
                         widgets::shortcut_pair_hint(
                             ui,
                             &image_area,
                             &image_full,
-                            "Uses your language model (must support vision).",
+                            i18n::t("settings.screen.read_now_desc"),
                         );
                     },
                     |ui| {
-                        if ui.button("Full screen").clicked() {
+                        if ui.button(i18n::t("settings.screen.full_screen")).clicked() {
                             shared.send(Command::Toggle(Role::ImageFull));
                         }
-                        if ui.button("Area").clicked() {
+                        if ui.button(i18n::t("settings.screen.area")).clicked() {
                             shared.send(Command::Toggle(Role::Image));
                         }
                     },
                 );
                 rows.row(
-                    "Copy text automatically",
-                    Some("Text and tables read from an image go straight to the clipboard."),
+                    i18n::t("settings.screen.auto_copy"),
+                    Some(i18n::t("settings.screen.auto_copy_desc")),
                     |ui| {
                         if widgets::switch(ui, &mut self.draft.image.auto_copy) {
                             self.commit = true;
@@ -2125,32 +2225,42 @@ impl Settings {
                     },
                 );
                 rows.row_sub(
-                    "Image window",
+                    i18n::t("settings.screen.image_window"),
                     |ui| {
                         if ask.is_empty() {
                             widgets::hint_wrapped(
                                 ui,
                                 &[
-                                    HintPart::Text("Paste"),
+                                    HintPart::Text(i18n::t(
+                                        "settings.screen.image_window_hint_start",
+                                    )),
                                     HintPart::Keys(&[super::CMD_LABEL, "V"]),
-                                    HintPart::Text(", drop, or open a picture."),
+                                    HintPart::Text(i18n::t(
+                                        "settings.screen.image_window_hint_end",
+                                    )),
                                 ],
                             );
                         } else {
                             widgets::hint_wrapped(
                                 ui,
                                 &[
-                                    HintPart::Text("Paste"),
+                                    HintPart::Text(i18n::t(
+                                        "settings.screen.image_window_hint_start",
+                                    )),
                                     HintPart::Keys(&[super::CMD_LABEL, "V"]),
-                                    HintPart::Text(", drop, or open a picture;"),
+                                    HintPart::Text(i18n::t(
+                                        "settings.screen.image_window_hint_mid",
+                                    )),
                                     HintPart::Hotkey(&ask),
-                                    HintPart::Text("asks about it by voice."),
+                                    HintPart::Text(i18n::t(
+                                        "settings.screen.image_window_hint_after_ask",
+                                    )),
                                 ],
                             );
                         }
                     },
                     |ui| {
-                        if ui.button("Open").clicked() {
+                        if ui.button(i18n::t("common.actions.open")).clicked() {
                             shared.request_ui(UiRequest::ShowImage);
                         }
                     },
@@ -2159,153 +2269,174 @@ impl Settings {
         );
 
         let after_options = widgets::options(&[
-            (AfterScreenshot::Nothing, "Do nothing"),
-            (AfterScreenshot::OpenFile, "Open screenshot"),
-            (AfterScreenshot::OpenFolder, "Open folder"),
+            (
+                AfterScreenshot::Nothing,
+                i18n::t("settings.screen.after_nothing"),
+            ),
+            (
+                AfterScreenshot::OpenFile,
+                i18n::t("settings.screen.after_open_file"),
+            ),
+            (
+                AfterScreenshot::OpenFolder,
+                i18n::t("common.actions.open_folder"),
+            ),
         ]);
         let save_dir = self.draft.screenshot_save_dir();
         let dir_label = save_dir
             .as_deref()
             .map(home_relative)
-            .unwrap_or_else(|| "Not set".into());
+            .unwrap_or_else(|| i18n::t("settings.not_set").into());
         let dir_exists = save_dir.as_deref().is_some_and(Path::is_dir);
         let dir_sub = if dir_exists || save_dir.is_none() {
             dir_label.clone()
         } else {
-            format!("{dir_label} (created on first screenshot)")
+            i18n::tf(
+                "settings.screen.folder_created_on_use",
+                &[("path", &dir_label)],
+            )
         };
 
-        widgets::group(ui, Some("Screenshots"), |rows| {
-            rows.row_sub(
-                "Take a screenshot now",
-                |ui| {
-                    widgets::shortcut_pair_hint(
-                        ui,
-                        &shot_area,
-                        &shot_full,
-                        "Capture directly without sending to an AI model.",
-                    );
-                },
-                |ui| {
-                    if ui.button("Full screen").clicked() {
-                        shared.send(Command::Toggle(Role::ScreenshotFull));
-                    }
-                    if ui.button("Area").clicked() {
-                        shared.send(Command::Toggle(Role::ScreenshotArea));
-                    }
-                },
-            );
-            rows.row(
-                "Copy to clipboard",
-                Some("Puts the screenshot on the clipboard right away."),
-                |ui| {
-                    if widgets::switch(ui, &mut self.draft.screenshot.copy_to_clipboard) {
-                        self.commit = true;
-                    }
-                },
-            );
-            rows.row(
-                "Save to file",
-                Some("Writes each screenshot as a PNG file."),
-                |ui| {
-                    if widgets::switch(ui, &mut self.draft.screenshot.save_to_file) {
-                        self.commit = true;
-                    }
-                },
-            );
-            if !self.draft.screenshot.copy_to_clipboard && !self.draft.screenshot.save_to_file {
-                rows.note(
-                    "With both switched off, screenshots still copy to the clipboard.",
-                    false,
-                );
-            }
-            if self.draft.screenshot.save_to_file {
-                rows.row_with(
-                    true,
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.screen.group_screenshots")),
+            |rows| {
+                rows.row_sub(
+                    i18n::t("settings.screen.take_now"),
                     |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label("Save folder");
-                            let full = save_dir
-                                .as_deref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_default();
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(&dir_sub).small().color(theme::muted(ui)),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&full);
-                        });
+                        widgets::shortcut_pair_hint(
+                            ui,
+                            &shot_area,
+                            &shot_full,
+                            i18n::t("settings.screen.take_now_desc"),
+                        );
                     },
                     |ui| {
-                        if ui
-                            .add_enabled_ui(dir_exists, |ui| {
-                                widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open")
-                            })
-                            .inner
-                            .clicked()
-                            && let Some(dir) = &save_dir
-                            && let Err(e) = folder::open(dir)
-                        {
-                            self.feedback.failed(e);
+                        if ui.button(i18n::t("settings.screen.full_screen")).clicked() {
+                            shared.send(Command::Toggle(Role::ScreenshotFull));
                         }
-                        if ui
-                            .add_enabled_ui(!self.folder_pick.running(), |ui| {
-                                widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Choose…")
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            self.folder_pick.spawn(ctx, pick::folder);
+                        if ui.button(i18n::t("settings.screen.area")).clicked() {
+                            shared.send(Command::Toggle(Role::ScreenshotArea));
                         }
                     },
                 );
                 rows.row(
-                    "After saving",
-                    Some("The status pill also offers Open and Folder briefly after each shot."),
+                    i18n::t("settings.screen.copy_to_clipboard"),
+                    Some(i18n::t("settings.screen.copy_to_clipboard_desc")),
                     |ui| {
-                        if widgets::choice(
-                            ui,
-                            "screenshot-after-save",
-                            &mut self.draft.screenshot.after_save,
-                            &after_options,
-                        ) {
+                        if widgets::switch(ui, &mut self.draft.screenshot.copy_to_clipboard) {
                             self.commit = true;
                         }
                     },
                 );
-                if self.draft.screenshot.after_save == AfterScreenshot::OpenFolder {
-                    rows.row(
-                        "Only if not already open",
-                        Some("Skips opening a new window when that folder is already open."),
+                rows.row(
+                    i18n::t("settings.screen.save_to_file"),
+                    Some(i18n::t("settings.screen.save_to_file_desc")),
+                    |ui| {
+                        if widgets::switch(ui, &mut self.draft.screenshot.save_to_file) {
+                            self.commit = true;
+                        }
+                    },
+                );
+                if !self.draft.screenshot.copy_to_clipboard && !self.draft.screenshot.save_to_file {
+                    rows.note(i18n::t("settings.screen.both_off_note"), false);
+                }
+                if self.draft.screenshot.save_to_file {
+                    rows.row_with(
+                        true,
                         |ui| {
-                            if widgets::switch(
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.label(i18n::t("settings.screen.save_folder"));
+                                let full = save_dir
+                                    .as_deref()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default();
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&dir_sub).small().color(theme::muted(ui)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&full);
+                            });
+                        },
+                        |ui| {
+                            if ui
+                                .add_enabled_ui(dir_exists, |ui| {
+                                    widgets::icon_button_labeled(
+                                        ui,
+                                        widgets::Icon::Folder,
+                                        i18n::t("common.actions.open"),
+                                    )
+                                })
+                                .inner
+                                .clicked()
+                                && let Some(dir) = &save_dir
+                                && let Err(e) = folder::open(dir)
+                            {
+                                self.feedback.failed(e);
+                            }
+                            if ui
+                                .add_enabled_ui(!self.folder_pick.running(), |ui| {
+                                    widgets::icon_button_labeled(
+                                        ui,
+                                        widgets::Icon::Folder,
+                                        i18n::t("settings.choose"),
+                                    )
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.folder_pick.spawn(ctx, pick::folder);
+                            }
+                        },
+                    );
+                    rows.row(
+                        i18n::t("settings.screen.after_save"),
+                        Some(i18n::t("settings.screen.after_save_desc")),
+                        |ui| {
+                            if widgets::choice(
                                 ui,
-                                &mut self.draft.screenshot.open_folder_only_if_closed,
+                                "screenshot-after-save",
+                                &mut self.draft.screenshot.after_save,
+                                &after_options,
                             ) {
                                 self.commit = true;
                             }
                         },
                     );
-                    if self.draft.screenshot.open_folder_only_if_closed {
+                    if self.draft.screenshot.after_save == AfterScreenshot::OpenFolder {
                         rows.row(
-                            "Bring to front",
-                            Some("Raises the existing window when the folder is already open."),
+                            i18n::t("settings.screen.only_if_closed"),
+                            Some(i18n::t("settings.screen.only_if_closed_desc")),
                             |ui| {
                                 if widgets::switch(
                                     ui,
-                                    &mut self.draft.screenshot.bring_folder_to_front,
+                                    &mut self.draft.screenshot.open_folder_only_if_closed,
                                 ) {
                                     self.commit = true;
                                 }
                             },
                         );
+                        if self.draft.screenshot.open_folder_only_if_closed {
+                            rows.row(
+                                i18n::t("settings.screen.bring_to_front"),
+                                Some(i18n::t("settings.screen.bring_to_front_desc")),
+                                |ui| {
+                                    if widgets::switch(
+                                        ui,
+                                        &mut self.draft.screenshot.bring_folder_to_front,
+                                    ) {
+                                        self.commit = true;
+                                    }
+                                },
+                            );
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
 
         if jump_hotkeys {
             self.jump = Some(Section::Hotkeys);
@@ -2316,63 +2447,68 @@ impl Settings {
         let mut jump_hotkeys = false;
         let launcher_key = self.config.hotkeys.active(Role::Launcher).to_string();
         let app_count_sub = match crate::launcher::indexed_app_count() {
-            Some(n) => format!("{n} applications indexed in memory for instant search."),
-            None => "Indexing installed desktop applications…".to_string(),
+            Some(n) => i18n::tp("settings.launcher.apps_indexed", n as u64, &[]),
+            None => i18n::t("settings.launcher.apps_indexing").to_string(),
         };
 
         widgets::group_with_header(
             ui,
-            "Launcher",
+            i18n::t("settings.launcher.group_launcher"),
             |ui| {
-                jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
+                jump_hotkeys |= widgets::quiet_button(ui, i18n::t("settings.edit_hotkeys"));
             },
             |rows| {
                 rows.row_sub(
-                    "Launcher bar",
+                    i18n::t("settings.launcher.bar"),
                     |ui| {
                         if launcher_key.is_empty() {
                             ui.label(
-                                RichText::new(
-                                    "Search installed apps, running windows, system commands, and AI.",
-                                )
-                                .small()
-                                .color(theme::muted(ui)),
+                                RichText::new(i18n::t("settings.launcher.bar_desc"))
+                                    .small()
+                                    .color(theme::muted(ui)),
                             );
                         } else {
                             widgets::hint_wrapped(
                                 ui,
                                 &[
-                                    HintPart::Text("Press"),
+                                    HintPart::Text(i18n::t("settings.launcher.bar_hint_before")),
                                     HintPart::Hotkey(&launcher_key),
-                                    HintPart::Text("anywhere to open the quick launcher bar."),
+                                    HintPart::Text(i18n::t("settings.launcher.bar_hint_after")),
                                 ],
                             );
                         }
                     },
                     |ui| {
-                        if ui.button("Open").clicked() {
+                        if ui.button(i18n::t("common.actions.open")).clicked() {
                             shared.request_ui(UiRequest::ToggleLauncher);
                         }
                     },
                 );
-                rows.row("Installed apps", Some(&app_count_sub), |ui| {
-                    if widgets::icon_button_labeled(ui, widgets::Icon::Refresh, "Rescan").clicked()
-                    {
-                        let wake = ctx.clone();
-                        crate::launcher::rescan_index_async(move || wake.request_repaint());
-                    }
-                });
+                rows.row(
+                    i18n::t("settings.launcher.installed_apps"),
+                    Some(&app_count_sub),
+                    |ui| {
+                        if widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Refresh,
+                            i18n::t("common.actions.rescan"),
+                        )
+                        .clicked()
+                        {
+                            let wake = ctx.clone();
+                            crate::launcher::rescan_index_async(move || wake.request_repaint());
+                        }
+                    },
+                );
                 rows.row_sub(
-                    "Ask AI from launcher",
+                    i18n::t("settings.launcher.ask_ai"),
                     |ui| {
                         widgets::hint_wrapped(
                             ui,
                             &[
-                                HintPart::Text("Type"),
+                                HintPart::Text(i18n::t("settings.launcher.ask_ai_hint_before")),
                                 HintPart::Keys(&["?"]),
-                                HintPart::Text(
-                                    "followed by a question, or pick the bottom Ask AI row.",
-                                ),
+                                HintPart::Text(i18n::t("settings.launcher.ask_ai_hint_after")),
                             ],
                         );
                     },
@@ -2386,75 +2522,83 @@ impl Settings {
         );
 
         let voice_key = self.config.hotkeys.active(Role::VoiceCommand).to_string();
-        widgets::group(ui, Some("Voice commands"), |rows| {
-            rows.row_sub(
-                "Speak a command",
-                |ui| {
-                    if voice_key.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "Say commands like \"start Firefox\", \"set volume to 50%\", or \"mute\".",
-                            )
-                            .small()
-                            .color(theme::muted(ui)),
-                        );
-                    } else {
-                        widgets::hint_wrapped(
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.launcher.group_voice_commands")),
+            |rows| {
+                rows.row_sub(
+                    i18n::t("settings.launcher.speak_command"),
+                    |ui| {
+                        if voice_key.is_empty() {
+                            ui.label(
+                                RichText::new(i18n::t("settings.launcher.speak_command_desc"))
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text(i18n::t(
+                                        "settings.launcher.speak_command_hint_before",
+                                    )),
+                                    HintPart::Hotkey(&voice_key),
+                                    HintPart::Text(i18n::t(
+                                        "settings.launcher.speak_command_hint_after",
+                                    )),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if widgets::mic_pill_button(
                             ui,
-                            &[
-                                HintPart::Text("Press"),
-                                HintPart::Hotkey(&voice_key),
-                                HintPart::Text(
-                                    "and speak a command (e.g. \"start Firefox\", \"lower volume by 10%\").",
-                                ),
-                            ],
-                        );
-                    }
-                },
-                |ui| {
-                    if widgets::mic_pill_button(ui, "Listen now", true, false, theme::CONTROL_HEIGHT)
+                            i18n::t("settings.launcher.listen_now"),
+                            true,
+                            false,
+                            theme::CONTROL_HEIGHT,
+                        )
                         .clicked()
-                    {
-                        shared.send(Command::Toggle(Role::VoiceCommand));
-                    }
-                },
-            );
-            rows.row(
-                "AI fallback for natural phrasing",
-                Some(
-                    "When local matching does not recognize a phrase literally, ask your language model to pick one allowlisted action.",
-                ),
-                |ui| {
-                    if widgets::switch(ui, &mut self.draft.launcher.ai_routing) {
-                        self.commit = true;
-                    }
-                },
-            );
-            let step_problem = problem_for(&self.problems, Field::LauncherVolumeStep);
-            rows.row(
-                "Default volume step",
-                Some("Used when raising or lowering volume without naming a percentage."),
-                |ui| {
-                    let options = volume_step_options(self.draft.launcher.volume_step);
-                    if widgets::choice(
-                        ui,
-                        "launcher-volume-step",
-                        &mut self.draft.launcher.volume_step,
-                        &options,
-                    ) {
-                        self.commit = true;
-                    }
-                },
-            );
-            if let Some(problem) = step_problem {
-                rows.note(problem, true);
-            }
-        });
+                        {
+                            shared.send(Command::Toggle(Role::VoiceCommand));
+                        }
+                    },
+                );
+                rows.row(
+                    i18n::t("settings.launcher.ai_routing"),
+                    Some(i18n::t("settings.launcher.ai_routing_desc")),
+                    |ui| {
+                        if widgets::switch(ui, &mut self.draft.launcher.ai_routing) {
+                            self.commit = true;
+                        }
+                    },
+                );
+                let step_problem = problem_for(&self.problems, Field::LauncherVolumeStep);
+                rows.row(
+                    i18n::t("settings.launcher.volume_step"),
+                    Some(i18n::t("settings.launcher.volume_step_desc")),
+                    |ui| {
+                        let options = volume_step_options(self.draft.launcher.volume_step);
+                        if widgets::choice(
+                            ui,
+                            "launcher-volume-step",
+                            &mut self.draft.launcher.volume_step,
+                            &options,
+                        ) {
+                            self.commit = true;
+                        }
+                    },
+                );
+                if let Some(problem) = step_problem {
+                    rows.note(problem, true);
+                }
+            },
+        );
 
-        widgets::group(ui, Some("Allowed OS tools"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.launcher.group_tools")), |rows| {
             rows.row(
-                "Launch and switch apps",
-                Some("Start installed applications and focus open windows."),
+                i18n::t("settings.launcher.allow_apps"),
+                Some(i18n::t("settings.launcher.allow_apps_desc")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.launcher.allow_apps) {
                         self.commit = true;
@@ -2462,16 +2606,18 @@ impl Settings {
                 },
             );
             rows.row_sub(
-                "Close running apps",
+                i18n::t("settings.launcher.allow_close_apps"),
                 |ui| {
                     widgets::hint_wrapped(
                         ui,
                         &[
-                            HintPart::Text(
-                                "Gracefully close open application windows via voice or",
-                            ),
+                            HintPart::Text(i18n::t(
+                                "settings.launcher.allow_close_apps_hint_before",
+                            )),
                             HintPart::Keys(&["Tab"]),
-                            HintPart::Text("."),
+                            HintPart::Text(i18n::t(
+                                "settings.launcher.allow_close_apps_hint_after",
+                            )),
                         ],
                     );
                 },
@@ -2482,8 +2628,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Volume and mute",
-                Some("Set volume percentage, raise or lower volume, and mute audio."),
+                i18n::t("settings.launcher.allow_volume"),
+                Some(i18n::t("settings.launcher.allow_volume_desc")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.launcher.allow_volume) {
                         self.commit = true;
@@ -2491,8 +2637,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Lock screen",
-                Some("Lock the desktop session immediately without a confirmation prompt."),
+                i18n::t("settings.launcher.allow_lock_screen"),
+                Some(i18n::t("settings.launcher.allow_lock_screen_desc")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.launcher.allow_lock_screen) {
                         self.commit = true;
@@ -2500,8 +2646,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Power and session actions",
-                Some("Sleep, Restart, Shut down, and Log out. Always asks for confirmation first."),
+                i18n::t("settings.launcher.allow_power_actions"),
+                Some(i18n::t("settings.launcher.allow_power_actions_desc")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.launcher.allow_power_actions) {
                         self.commit = true;
@@ -2517,61 +2663,78 @@ impl Settings {
 
     fn hotkeys(&mut self, ui: &mut Ui, shared: &Arc<Shared>) {
         if !self.hotkeys_available {
-            widgets::error(ui, "Global hotkeys are unavailable in this session.");
+            widgets::error(ui, i18n::t("settings.hotkeys.unavailable"));
             ui.add_space(4.0);
         }
-        widgets::group(ui, Some("Quick reference"), |rows| {
-            let key = self.config.hotkeys.active(Role::Shortcuts).to_string();
-            rows.row_sub(
-                "Shortcuts cheat sheet",
-                |ui| {
-                    if key.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "Open a floating cheat sheet of all your configured shortcuts.",
-                            )
-                            .small()
-                            .color(theme::muted(ui)),
-                        );
-                    } else {
-                        widgets::hint_wrapped(
-                            ui,
-                            &[
-                                HintPart::Text("Press"),
-                                HintPart::Hotkey(&key),
-                                HintPart::Text(
-                                    "anytime to glance at all your configured shortcuts.",
-                                ),
-                            ],
-                        );
-                    }
-                },
-                |ui| {
-                    if ui.button("Open").clicked() {
-                        shared.request_ui(UiRequest::ToggleShortcuts);
-                    }
-                },
-            );
-        });
-        for (title, roles) in HOTKEY_GROUPS {
-            widgets::group(ui, Some(title), |rows| {
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.hotkeys.group_quick_reference")),
+            |rows| {
+                let key = self.config.hotkeys.active(Role::Shortcuts).to_string();
+                rows.row_sub(
+                    i18n::t("settings.hotkeys.cheat_sheet"),
+                    |ui| {
+                        if key.is_empty() {
+                            ui.label(
+                                RichText::new(i18n::t("settings.hotkeys.cheat_sheet_desc"))
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text(i18n::t(
+                                        "settings.hotkeys.cheat_sheet_hint_before",
+                                    )),
+                                    HintPart::Hotkey(&key),
+                                    HintPart::Text(i18n::t(
+                                        "settings.hotkeys.cheat_sheet_hint_after",
+                                    )),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if ui.button(i18n::t("common.actions.open")).clicked() {
+                            shared.request_ui(UiRequest::ToggleShortcuts);
+                        }
+                    },
+                );
+            },
+        );
+        for (group, roles) in HOTKEY_GROUPS {
+            widgets::group(ui, Some(group.title()), |rows| {
                 for &role in *roles {
                     self.hotkey_row(rows, role, role.label(), None);
                 }
             });
         }
-        widgets::group(ui, Some("Behavior"), |rows| {
-            rows.row("Mode", Some(mode_help(self.draft.hotkeys.mode)), |ui| {
-                let options = widgets::options(&[
-                    (HotkeyMode::Auto, "Auto"),
-                    (HotkeyMode::Toggle, "Toggle"),
-                    (HotkeyMode::Hold, "Hold"),
-                ]);
-                if widgets::choice(ui, "hotkey-mode", &mut self.draft.hotkeys.mode, &options) {
-                    self.commit = true;
-                }
-            });
-        });
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.hotkeys.group_behavior")),
+            |rows| {
+                rows.row(
+                    i18n::t("settings.hotkeys.mode"),
+                    Some(mode_help(self.draft.hotkeys.mode)),
+                    |ui| {
+                        let options = widgets::options(&[
+                            (HotkeyMode::Auto, i18n::t("settings.hotkeys.mode_auto")),
+                            (HotkeyMode::Toggle, i18n::t("settings.hotkeys.mode_toggle")),
+                            (HotkeyMode::Hold, i18n::t("settings.hotkeys.mode_hold")),
+                        ]);
+                        if widgets::choice(
+                            ui,
+                            "hotkey-mode",
+                            &mut self.draft.hotkeys.mode,
+                            &options,
+                        ) {
+                            self.commit = true;
+                        }
+                    },
+                );
+            },
+        );
     }
 
     fn begin_capture(&mut self, ctx: &egui::Context, field: Field, hotkeys: &mut Option<Hotkeys>) {
@@ -2584,17 +2747,20 @@ impl Settings {
 
     fn output_group(&mut self, ui: &mut Ui) {
         let pastes = self.draft.output.method == OutputMethod::Paste;
-        widgets::group(ui, Some("Output"), |rows| {
+        widgets::group(ui, Some(i18n::t("settings.output.group")), |rows| {
             let sub = match self.draft.output.method {
-                OutputMethod::Paste => "Fast. Uses the clipboard and the paste shortcut.",
-                OutputMethod::Type => "Slower, but leaves the clipboard alone.",
-                OutputMethod::Clipboard => "Nothing is pasted; press paste yourself.",
+                OutputMethod::Paste => i18n::t("settings.output.method_paste_desc"),
+                OutputMethod::Type => i18n::t("settings.output.method_type_desc"),
+                OutputMethod::Clipboard => i18n::t("settings.output.method_clipboard_desc"),
             };
-            rows.row("Method", Some(sub), |ui| {
+            rows.row(i18n::t("settings.output.method"), Some(sub), |ui| {
                 let options = widgets::options(&[
-                    (OutputMethod::Paste, "Paste at the cursor"),
-                    (OutputMethod::Type, "Type the characters"),
-                    (OutputMethod::Clipboard, "Copy to the clipboard only"),
+                    (OutputMethod::Paste, i18n::t("settings.output.method_paste")),
+                    (OutputMethod::Type, i18n::t("settings.output.method_type")),
+                    (
+                        OutputMethod::Clipboard,
+                        i18n::t("settings.output.method_clipboard"),
+                    ),
                 ]);
                 if widgets::choice(ui, "output-method", &mut self.draft.output.method, &options) {
                     self.commit = true;
@@ -2602,14 +2768,23 @@ impl Settings {
             });
             if !cfg!(target_os = "macos") {
                 rows.row(
-                    "Paste shortcut",
-                    Some("Automatic uses each terminal's own paste keys."),
+                    i18n::t("settings.output.paste_shortcut"),
+                    Some(i18n::t("settings.output.paste_shortcut_desc")),
                     |ui| {
                         ui.add_enabled_ui(pastes, |ui| {
                             let options = widgets::options(&[
-                                (PasteShortcut::Auto, "Automatic"),
-                                (PasteShortcut::CtrlV, "Always Ctrl+V"),
-                                (PasteShortcut::CtrlShiftV, "Always Ctrl+Shift+V"),
+                                (
+                                    PasteShortcut::Auto,
+                                    i18n::t("settings.output.shortcut_auto"),
+                                ),
+                                (
+                                    PasteShortcut::CtrlV,
+                                    i18n::t("settings.output.shortcut_ctrl_v"),
+                                ),
+                                (
+                                    PasteShortcut::CtrlShiftV,
+                                    i18n::t("settings.output.shortcut_ctrl_shift_v"),
+                                ),
                             ]);
                             if widgets::choice(
                                 ui,
@@ -2624,8 +2799,8 @@ impl Settings {
                 );
             }
             rows.row(
-                "Restore clipboard",
-                Some("Puts back your previous clipboard text after pasting."),
+                i18n::t("settings.output.restore_clipboard"),
+                Some(i18n::t("settings.output.restore_clipboard_desc")),
                 |ui| {
                     ui.add_enabled_ui(pastes, |ui| {
                         if widgets::switch(ui, &mut self.draft.output.restore_clipboard) {
@@ -2665,18 +2840,51 @@ impl Settings {
     }
 }
 
-const HOTKEY_GROUPS: &[(&str, &[Role])] = &[
-    ("Launcher", &[Role::Launcher, Role::VoiceCommand]),
-    ("Voice", &[Role::Dictation, Role::Translate, Role::Ask]),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotkeyGroup {
+    Launcher,
+    Voice,
+    SelectedText,
+    Inbox,
+    ReadScreen,
+    Screenshots,
+    AudioFiles,
+    App,
+}
+
+impl HotkeyGroup {
+    fn title(self) -> &'static str {
+        match self {
+            HotkeyGroup::Launcher => i18n::t("settings.hotkeys.group_launcher"),
+            HotkeyGroup::Voice => i18n::t("settings.hotkeys.group_voice"),
+            HotkeyGroup::SelectedText => i18n::t("settings.hotkeys.group_selected_text"),
+            HotkeyGroup::Inbox => i18n::t("settings.hotkeys.group_inbox"),
+            HotkeyGroup::ReadScreen => i18n::t("settings.hotkeys.group_read_screen"),
+            HotkeyGroup::Screenshots => i18n::t("settings.hotkeys.group_screenshots"),
+            HotkeyGroup::AudioFiles => i18n::t("settings.hotkeys.group_audio_files"),
+            HotkeyGroup::App => i18n::t("settings.hotkeys.group_app"),
+        }
+    }
+}
+
+const HOTKEY_GROUPS: &[(HotkeyGroup, &[Role])] = &[
+    (HotkeyGroup::Launcher, &[Role::Launcher, Role::VoiceCommand]),
     (
-        "Selected text",
+        HotkeyGroup::Voice,
+        &[Role::Dictation, Role::Translate, Role::Ask],
+    ),
+    (
+        HotkeyGroup::SelectedText,
         &[Role::Polish, Role::VoiceEdit, Role::ReadAloud],
     ),
-    ("Voice Inbox", &[Role::InboxCapture, Role::Inbox]),
-    ("Read screen (AI)", &[Role::ImageFull, Role::Image]),
-    ("Screenshots", &[Role::ScreenshotFull, Role::ScreenshotArea]),
-    ("Audio files", &[Role::Transcribe]),
-    ("App", &[Role::Settings, Role::Shortcuts]),
+    (HotkeyGroup::Inbox, &[Role::InboxCapture, Role::Inbox]),
+    (HotkeyGroup::ReadScreen, &[Role::ImageFull, Role::Image]),
+    (
+        HotkeyGroup::Screenshots,
+        &[Role::ScreenshotFull, Role::ScreenshotArea],
+    ),
+    (HotkeyGroup::AudioFiles, &[Role::Transcribe]),
+    (HotkeyGroup::App, &[Role::Settings, Role::Shortcuts]),
 ];
 
 /// Display name and placeholder flag for one connected model row.
@@ -2686,8 +2894,8 @@ fn model_display_label(kind: ModelKind, model: &str) -> (String, bool) {
         return (model.to_string(), false);
     }
     let placeholder = match kind {
-        ModelKind::Voice => "Auto from server",
-        ModelKind::Speech | ModelKind::Chat => "Not set",
+        ModelKind::Voice => i18n::t("settings.models.auto_from_server"),
+        ModelKind::Speech | ModelKind::Chat => i18n::t("settings.not_set"),
     };
     (placeholder.to_string(), true)
 }
@@ -2695,18 +2903,18 @@ fn model_display_label(kind: ModelKind, model: &str) -> (String, bool) {
 /// Shared-server note shown under the speech server's authentication row.
 fn shared_server_note(llm_shares: bool, tts_shares: bool) -> Option<&'static str> {
     match (llm_shares, tts_shares) {
-        (true, true) => Some("Language and voice models share this server and key."),
-        (true, false) => Some("The language model shares this server and key."),
-        (false, true) => Some("The voice model shares this server and key."),
+        (true, true) => Some(i18n::t("settings.models.shared_both")),
+        (true, false) => Some(i18n::t("settings.models.shared_llm")),
+        (false, true) => Some(i18n::t("settings.models.shared_tts")),
         (false, false) => None,
     }
 }
 
 fn mode_help(mode: HotkeyMode) -> &'static str {
     match mode {
-        HotkeyMode::Auto => "Tap to start and stop, or hold to talk.",
-        HotkeyMode::Toggle => "Press once to start, again to stop.",
-        HotkeyMode::Hold => "Record only while the key is held down.",
+        HotkeyMode::Auto => i18n::t("settings.hotkeys.mode_auto_desc"),
+        HotkeyMode::Toggle => i18n::t("settings.hotkeys.mode_toggle_desc"),
+        HotkeyMode::Hold => i18n::t("settings.hotkeys.mode_hold_desc"),
     }
 }
 
@@ -2750,26 +2958,26 @@ fn home_relative(path: &Path) -> String {
 /// The sidebar's status words and dot tone for the engine phase.
 fn status_summary(phase: &Phase, error: bool, reading: bool) -> (&'static str, Tone) {
     match phase {
-        Phase::Recording { .. } => ("Recording", Tone::Bad),
+        Phase::Recording { .. } => (i18n::t("settings.status.recording"), Tone::Bad),
         Phase::Capturing { .. }
         | Phase::Uploading { .. }
         | Phase::Transcribing { .. }
-        | Phase::Working { .. } => ("Working", Tone::Busy),
-        Phase::Idle if error => ("Error", Tone::Bad),
-        Phase::Idle if reading => ("Reading aloud", Tone::Busy),
-        Phase::Idle => ("Ready", Tone::Good),
+        | Phase::Working { .. } => (i18n::t("settings.status.working"), Tone::Busy),
+        Phase::Idle if error => (i18n::t("settings.status.error"), Tone::Bad),
+        Phase::Idle if reading => (i18n::t("settings.status.reading_aloud"), Tone::Busy),
+        Phase::Idle => (i18n::t("settings.status.ready"), Tone::Good),
     }
 }
 
 /// The dot tone and words of a connection test.
 fn connection_summary(busy: bool, result: Option<&Outcome>) -> (Tone, String) {
     if busy {
-        return (Tone::Busy, "Testing…".into());
+        return (Tone::Busy, i18n::t("settings.connection.testing").into());
     }
     match result {
         Some(Ok(message)) => (Tone::Good, message.clone()),
-        Some(Err(_)) => (Tone::Bad, "Connection failed".into()),
-        None => (Tone::Idle, "Not tested".into()),
+        Some(Err(_)) => (Tone::Bad, i18n::t("settings.connection.failed").into()),
+        None => (Tone::Idle, i18n::t("settings.connection.not_tested").into()),
     }
 }
 
@@ -2789,7 +2997,10 @@ fn connection_row(rows: &mut Rows<'_>, busy: bool, result: Option<&Outcome>) -> 
         },
         |ui| {
             clicked = ui
-                .add_enabled(!busy, egui::Button::new("Test connection"))
+                .add_enabled(
+                    !busy,
+                    egui::Button::new(i18n::t("settings.connection.test_button")),
+                )
                 .clicked();
         },
     );
@@ -2803,24 +3014,34 @@ fn connection_row(rows: &mut Rows<'_>, busy: bool, result: Option<&Outcome>) -> 
 fn key_row(rows: &mut Rows<'_>, key: &mut KeyField) -> KeyAction {
     let mut action = KeyAction::None;
     let sub = match key.stored {
-        Some(true) => "Saved in keychain",
-        Some(false) => "Optional. Leave empty if the server needs no key.",
-        None => "Reading the keychain…",
+        Some(true) => i18n::t("settings.api_key.saved"),
+        Some(false) => i18n::t("settings.api_key.optional"),
+        None => i18n::t("settings.api_key.reading"),
     };
-    rows.row("API key", Some(sub), |ui| {
+    rows.row(i18n::t("settings.api_key.label"), Some(sub), |ui| {
         if key.stored == Some(true)
-            && widgets::icon_danger_button(ui, widgets::Icon::Trash, "Remove").clicked()
+            && widgets::icon_danger_button(
+                ui,
+                widgets::Icon::Trash,
+                i18n::t("settings.api_key.remove"),
+            )
+            .clicked()
         {
             action = KeyAction::Remove;
         }
-        if ui.button(if key.shown { "Hide" } else { "Show" }).clicked() {
+        let toggle_label = if key.shown {
+            i18n::t("settings.api_key.hide")
+        } else {
+            i18n::t("settings.api_key.show")
+        };
+        if ui.button(toggle_label).clicked() {
             key.toggle_shown(ui.ctx());
         }
         let response = ui.add(
             egui::TextEdit::singleline(&mut key.input)
                 .password(!key.shown)
                 .hint_text(match key.stored {
-                    Some(true) => "Type to replace",
+                    Some(true) => i18n::t("settings.api_key.replace_hint"),
                     _ => "",
                 })
                 .desired_width(150.0),
@@ -2971,9 +3192,9 @@ fn event_capture_outcome(
         } else {
             "Windows"
         };
-        return Some(CaptureOutcome::Failed(format!(
-            "{}: this key cannot be used as a hotkey on {os}",
-            key.name()
+        return Some(CaptureOutcome::Failed(i18n::tf(
+            "settings.hotkeys.unsupported_key",
+            &[("key", key.name()), ("os", os)],
         )));
     };
     let mut parts = Vec::new();

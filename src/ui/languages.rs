@@ -55,6 +55,26 @@ pub fn code_for_name(name: &str) -> Option<&'static str> {
         .map(|(c, _)| *c)
 }
 
+/// Localized display name for a language code (falls back to the English name or code).
+pub fn display_name(code: &str) -> String {
+    let key = format!("common.langs.{}", code.to_ascii_lowercase());
+    let translated = crate::i18n::t_dynamic(&key);
+    if translated != key {
+        translated
+    } else {
+        name_for_code(code).unwrap_or(code).to_string()
+    }
+}
+
+/// Localized display name for a canonical English language name (e.g. `"German"` → `"Deutsch"`).
+pub fn display_name_for_english_name(name: &str) -> String {
+    if let Some(code) = code_for_name(name) {
+        display_name(code)
+    } else {
+        name.to_string()
+    }
+}
+
 /// The canonical spelling of a language name from the list, if it is one.
 pub fn canonical_name(name: &str) -> Option<&'static str> {
     code_for_name(name).and_then(name_for_code)

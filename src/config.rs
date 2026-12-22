@@ -491,11 +491,58 @@ pub enum AppTheme {
     DeadDark,
 }
 
+/// UI language preference applied across every window, the Launcher, the status pill, and the tray.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AppLanguage {
+    /// Follow the operating system's preferred language.
+    #[default]
+    System,
+    /// Explicit BCP 47 language code (e.g. `"en"`, `"de"`). Unknown future codes
+    /// stay intact in `config.json` and safely fall back to the OS language / English.
+    Code(String),
+}
+
+impl AppLanguage {
+    /// Serialized string form used in `config.json`.
+    pub fn as_str(&self) -> &str {
+        match self {
+            AppLanguage::System => "system",
+            AppLanguage::Code(code) => code.as_str(),
+        }
+    }
+}
+
+impl Serialize for AppLanguage {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for AppLanguage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("system")
+            || trimmed.eq_ignore_ascii_case("auto")
+        {
+            return Ok(AppLanguage::System);
+        }
+        let normalized = trimmed.to_ascii_lowercase().replace('_', "-");
+        if let Some(known) = crate::i18n::Locale::from_tag(&normalized) {
+            Ok(AppLanguage::Code(known.code().to_string()))
+        } else {
+            Ok(AppLanguage::Code(normalized))
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     pub autostart: bool,
     pub theme: AppTheme,
+    pub language: AppLanguage,
 }
 
 impl Default for Config {
@@ -608,6 +655,7 @@ impl Default for AppConfig {
         Self {
             autostart: true,
             theme: AppTheme::System,
+            language: AppLanguage::System,
         }
     }
 }
@@ -1520,5 +1568,25 @@ mod tests {
         assert_eq!(parsed.screenshot.after_save, AfterScreenshot::OpenFolder);
         assert!(parsed.screenshot.open_folder_only_if_closed);
         assert!(parsed.screenshot.bring_folder_to_front);
+    }
+
+    #[test]
+    fn app_language_defaults_to_system_and_preserves_future_tags() {
+        assert_eq!(Config::default().app.language, AppLanguage::System);
+        let parsed: Config =
+            serde_json::from_str(r#"{"app":{"theme":"dark"}}"#).expect("older app config parses");
+        assert_eq!(parsed.app.language, AppLanguage::System);
+
+        let auto: AppLanguage = serde_json::from_str(r#""auto""#).expect("auto parses");
+        assert_eq!(auto, AppLanguage::System);
+        assert_eq!(serde_json::to_string(&auto).unwrap(), r#""system""#);
+
+        let de: AppLanguage = serde_json::from_str(r#""de_AT""#).expect("de_AT parses");
+        assert_eq!(de, AppLanguage::Code("de".into()));
+        assert_eq!(serde_json::to_string(&de).unwrap(), r#""de""#);
+
+        let future: AppLanguage = serde_json::from_str(r#""fr-CA""#).expect("future tag parses");
+        assert_eq!(future, AppLanguage::Code("fr-ca".into()));
+        assert_eq!(serde_json::to_string(&future).unwrap(), r#""fr-ca""#);
     }
 }

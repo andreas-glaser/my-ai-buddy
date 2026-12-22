@@ -25,7 +25,7 @@ use crate::picture::Picture;
 use crate::reader::{self, Progress};
 use crate::secrets::{self, Account};
 use crate::stats;
-use crate::{capture, history, hotkeys, inbox, launcher, llm, stt};
+use crate::{capture, history, hotkeys, i18n, inbox, launcher, llm, stt};
 
 /// What a hotkey does. New kinds of job slot in here and in `run_job`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,23 +87,23 @@ impl Role {
 
     pub fn label(self) -> &'static str {
         match self {
-            Role::Dictation => "Dictation",
-            Role::Ask => "Ask",
-            Role::Translate => "Translate",
-            Role::Polish => "Polish selected text",
-            Role::VoiceEdit => "Voice edit selection",
-            Role::InboxCapture => "Capture voice note",
-            Role::Inbox => "Voice Inbox",
-            Role::Image => "Read screen area",
-            Role::ImageFull => "Read full screen",
-            Role::ScreenshotArea => "Screenshot area",
-            Role::ScreenshotFull => "Full screen screenshot",
-            Role::ReadAloud => "Read aloud",
-            Role::Transcribe => "Transcribe an audio file",
-            Role::Launcher => "Launcher",
-            Role::VoiceCommand => "Voice command",
-            Role::Settings => "Settings",
-            Role::Shortcuts => "Shortcuts cheat sheet",
+            Role::Dictation => i18n::t("engine.roles.dictation"),
+            Role::Ask => i18n::t("engine.roles.ask"),
+            Role::Translate => i18n::t("engine.roles.translate"),
+            Role::Polish => i18n::t("engine.roles.polish"),
+            Role::VoiceEdit => i18n::t("engine.roles.voice_edit"),
+            Role::InboxCapture => i18n::t("engine.roles.inbox_capture"),
+            Role::Inbox => i18n::t("engine.roles.inbox"),
+            Role::Image => i18n::t("engine.roles.image"),
+            Role::ImageFull => i18n::t("engine.roles.image_full"),
+            Role::ScreenshotArea => i18n::t("engine.roles.screenshot_area"),
+            Role::ScreenshotFull => i18n::t("engine.roles.screenshot_full"),
+            Role::ReadAloud => i18n::t("common.actions.read_aloud"),
+            Role::Transcribe => i18n::t("engine.roles.transcribe"),
+            Role::Launcher => i18n::t("engine.roles.launcher"),
+            Role::VoiceCommand => i18n::t("engine.roles.voice_command"),
+            Role::Settings => i18n::t("engine.roles.settings"),
+            Role::Shortcuts => i18n::t("engine.roles.shortcuts"),
         }
     }
 
@@ -114,20 +114,22 @@ impl Role {
     /// What the pill and the tray say while the language model works.
     pub fn working_label(self) -> &'static str {
         match self {
-            Role::Dictation | Role::Polish => "Polishing",
-            Role::VoiceEdit => "Applying edit",
-            Role::InboxCapture => "Saving note",
-            Role::Inbox => "Opening inbox",
-            Role::Translate => "Translating",
-            Role::Ask => "Thinking",
-            Role::Image | Role::ImageFull => "Reading the image",
-            Role::ScreenshotArea | Role::ScreenshotFull => "Saving screenshot",
-            Role::ReadAloud => "Reading aloud",
-            Role::Transcribe => "Transcribing",
-            Role::Launcher => "Launching",
-            Role::VoiceCommand => "Understanding",
-            Role::Settings => "Opening settings",
-            Role::Shortcuts => "Opening shortcuts",
+            Role::Dictation | Role::Polish => i18n::t("engine.working.polishing"),
+            Role::VoiceEdit => i18n::t("engine.working.applying_edit"),
+            Role::InboxCapture => i18n::t("engine.working.saving_note"),
+            Role::Inbox => i18n::t("engine.working.opening_inbox"),
+            Role::Translate => i18n::t("engine.working.translating"),
+            Role::Ask => i18n::t("engine.working.thinking"),
+            Role::Image | Role::ImageFull => i18n::t("engine.working.reading_image"),
+            Role::ScreenshotArea | Role::ScreenshotFull => {
+                i18n::t("engine.working.saving_screenshot")
+            }
+            Role::ReadAloud => i18n::t("engine.working.reading_aloud"),
+            Role::Transcribe => i18n::t("engine.working.transcribing"),
+            Role::Launcher => i18n::t("engine.working.launching"),
+            Role::VoiceCommand => i18n::t("engine.working.understanding"),
+            Role::Settings => i18n::t("engine.working.opening_settings"),
+            Role::Shortcuts => i18n::t("engine.working.opening_shortcuts"),
         }
     }
 }
@@ -869,16 +871,20 @@ fn screenshot_history_entry(
     outcome: &capture::ScreenshotOutcome,
     image: Option<String>,
 ) -> history::Entry {
-    let kind_label = if full { "Full screen" } else { "Area" };
+    let kind_label = if full {
+        i18n::t("engine.history.full_screen")
+    } else {
+        i18n::t("engine.history.area")
+    };
     let transcript = format!("{kind_label} \u{b7} {width} \u{d7} {height}");
     let detail = match (&outcome.saved, outcome.copied) {
         (Some(path), _) => path
             .file_name()
             .and_then(|n| n.to_str())
             .map(str::to_string)
-            .unwrap_or_else(|| "Saved".into()),
-        (None, true) => "Copied to clipboard".into(),
-        (None, false) => "Captured".into(),
+            .unwrap_or_else(|| i18n::t("engine.history.saved").into()),
+        (None, true) => i18n::t("engine.history.copied_to_clipboard").into(),
+        (None, false) => i18n::t("engine.history.captured").into(),
     };
     let output = format!("{transcript} \u{b7} {detail}");
     let mut entry = history::Entry::now(history::Kind::Screenshot, transcript, output);
@@ -1075,7 +1081,7 @@ fn run_job(
         transcript.chars().count()
     );
     if transcript.is_empty() {
-        return Err("No speech was detected".to_string().into());
+        return Err(i18n::t("engine.errors.no_speech").to_string().into());
     }
     if cancelled() {
         return Err("Cancelled".to_string().into());
@@ -1111,12 +1117,12 @@ fn run_job(
         | Role::ScreenshotFull
         | Role::Polish
         | Role::Inbox => {
-            return Err("Internal error: this role runs no voice job"
+            return Err(i18n::t("engine.errors.internal_role_no_voice_job")
                 .to_string()
                 .into());
         }
         Role::VoiceEdit => {
-            return Err("Internal error: voice edit runs through its dedicated job"
+            return Err(i18n::t("engine.errors.internal_voice_edit_dedicated")
                 .to_string()
                 .into());
         }
@@ -1224,7 +1230,7 @@ fn run_job(
                 return Ok(Outcome::VoiceCommand {
                     spoken: transcript,
                     resolution: launcher::VoiceResolution::Reject(
-                        "Could not match that command".into(),
+                        i18n::t("engine.errors.no_matching_command").into(),
                     ),
                     timings: timings(transcribe_took, None),
                     usage: llm::Usage::default(),
@@ -1263,7 +1269,7 @@ fn run_job(
             });
         }
         Role::Image | Role::ImageFull => {
-            return Err("Internal error: an image job without a picture"
+            return Err(i18n::t("engine.errors.internal_image_no_picture")
                 .to_string()
                 .into());
         }
@@ -1453,13 +1459,13 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
                 || {
                     link.send(Command::ImagePending(
                         link.id,
-                        "Transcribing your question…".into(),
+                        i18n::t("engine.pending.transcribing_question").into(),
                     ));
                     link.stage(Stage::Transcribing);
                 },
             )?;
             if question.is_empty() {
-                return Err("No speech was detected".to_string().into());
+                return Err(i18n::t("engine.errors.no_speech").to_string().into());
             }
             (
                 llm::ImageRequest::Question(question),
@@ -1507,7 +1513,9 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
     );
     let reply = llm::parse_image_reply(&completion.text);
     if reply.text.trim().is_empty() {
-        return Err("The model returned an empty answer".to_string().into());
+        return Err(i18n::t("engine.errors.empty_model_answer")
+            .to_string()
+            .into());
     }
     if cancelled() {
         return Err("Cancelled".to_string().into());
@@ -1684,7 +1692,7 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
     let cancelled = || job.cancel.load(Ordering::Relaxed);
     let selected = job.selected.clone();
     if selected.trim().is_empty() {
-        return Err("Select some text first, then use Voice edit."
+        return Err(i18n::t("engine.errors.select_text_for_voice_edit")
             .to_string()
             .into());
     }
@@ -1706,7 +1714,9 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
     )?;
     let transcribe_took = started.elapsed();
     if instruction.trim().is_empty() {
-        return Err("No edit instruction was detected".to_string().into());
+        return Err(i18n::t("engine.errors.no_edit_instruction")
+            .to_string()
+            .into());
     }
     if cancelled() {
         return Err("Cancelled".to_string().into());
@@ -1811,7 +1821,9 @@ fn run_polish_voice_refine_job(
     let transcribe_took = started.elapsed();
     let instruction = instruction.trim().to_string();
     if instruction.is_empty() {
-        return Err("No edit instruction was detected".to_string().into());
+        return Err(i18n::t("engine.errors.no_edit_instruction")
+            .to_string()
+            .into());
     }
     if cancelled() {
         return Err("Cancelled".to_string().into());
@@ -1900,7 +1912,9 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
     let transcribe_took = started.elapsed();
     let instruction = instruction.trim().to_string();
     if instruction.is_empty() {
-        return Err("No edit instruction was detected".to_string().into());
+        return Err(i18n::t("engine.errors.no_edit_instruction")
+            .to_string()
+            .into());
     }
     if cancelled() {
         return Err("Cancelled".to_string().into());
@@ -1910,7 +1924,7 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
         .list()?
         .into_iter()
         .find(|n| n.id == job.note_id)
-        .ok_or_else(|| "That Voice Inbox note no longer exists".to_string())?;
+        .ok_or_else(|| i18n::t("engine.errors.inbox_note_missing").to_string())?;
 
     let server = llm_server(&job.config, &job.keys);
     let mut llm_took = None;
@@ -1987,7 +2001,10 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
     if job.config.history.enabled {
         let entry = history::Entry::now(
             history::Kind::Inbox,
-            format!("Voice edit: {instruction}"),
+            i18n::tf(
+                "engine.history.voice_edit",
+                &[("instruction", &instruction)],
+            ),
             note.plain_markdown(),
         )
         .with_models(&job.config.stt.model, llm_model)
@@ -1999,7 +2016,7 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
     link.data_changed();
     Ok(Outcome::InboxSaved {
         note_id: note.id,
-        title: format!("Updated {}", note.title),
+        title: i18n::tf("engine.notices.note_updated", &[("title", &note.title)]),
     })
 }
 
@@ -2104,7 +2121,7 @@ pub fn spawn(shared: &Arc<Shared>, config: Config) -> Result<Sender<Command>, St
     thread::Builder::new()
         .name("engine".into())
         .spawn(move || engine.run(&rx))
-        .map_err(|e| format!("Could not start the engine: {e}"))?;
+        .map_err(|e| i18n::tf("engine.errors.start_engine", &[("error", &e.to_string())]))?;
     Ok(tx)
 }
 
@@ -2129,7 +2146,7 @@ impl Engine {
                 Err(_) => {
                     log::error!("engine recovered from an internal error");
                     self.state = State::Idle;
-                    self.fail("Internal error; the job was dropped".into());
+                    self.fail(i18n::t("engine.errors.internal_job_dropped").into());
                 }
             }
         }
@@ -2476,7 +2493,10 @@ impl Engine {
                 });
             if let Err(e) = spawned {
                 self.voice_edit_pending = None;
-                self.fail(format!("Could not read the selected text: {e}"));
+                self.fail(i18n::tf(
+                    "engine.errors.read_selected_text",
+                    &[("error", &e.to_string())],
+                ));
             }
             return;
         }
@@ -2495,7 +2515,7 @@ impl Engine {
             return;
         }
         let Some(selected) = text.filter(|t| !t.trim().is_empty()) else {
-            self.fail("Select some text first, then use Voice edit.".into());
+            self.fail(i18n::t("engine.errors.select_text_for_voice_edit").into());
             return;
         };
         if released_early && self.config.hotkeys.mode == HotkeyMode::Hold {
@@ -2583,7 +2603,7 @@ impl Engine {
             && let Some(session) = self.shared.status().image
         {
             self.update_session(session.id, |s| {
-                s.pending = Some("Uploading your question…".into());
+                s.pending = Some(i18n::t("engine.pending.uploading_question").into());
                 s.error = None;
             });
             self.start_image_job(
@@ -2603,7 +2623,7 @@ impl Engine {
             let config = self.config.clone();
             if let Some(session) = self.shared.status().polish {
                 self.update_polish_session(session.id, |s| {
-                    s.pending = Some("Listening to your edit…".into());
+                    s.pending = Some(i18n::t("engine.pending.listening_edit").into());
                     s.error = None;
                 });
                 self.spawn_job(
@@ -2632,7 +2652,7 @@ impl Engine {
             }
             let Some(selected) = self.voice_edit_selection.take() else {
                 self.set_phase(Phase::Idle);
-                self.fail("Select some text first, then use Voice edit.".into());
+                self.fail(i18n::t("engine.errors.select_text_for_voice_edit").into());
                 return;
             };
             self.spawn_job(
@@ -2733,7 +2753,11 @@ impl Engine {
                     &link,
                 )
             }))
-            .unwrap_or_else(|_| Err("Internal error while processing".to_string().into()));
+            .unwrap_or_else(|_| {
+                Err(i18n::t("engine.errors.internal_processing")
+                    .to_string()
+                    .into())
+            });
             link.send(Command::JobDone(id, result));
         });
         match spawned {
@@ -2748,7 +2772,10 @@ impl Engine {
             }
             Err(e) => {
                 self.set_phase(Phase::Idle);
-                self.fail(format!("Could not start the job: {e}"));
+                self.fail(i18n::tf(
+                    "engine.errors.start_job",
+                    &[("error", &e.to_string())],
+                ));
             }
         }
     }
@@ -2885,7 +2912,7 @@ impl Engine {
                         Ok(Some(outcome))
                     },
                 ))
-                .unwrap_or_else(|_| Err("Internal error while taking the screenshot".into()));
+                .unwrap_or_else(|_| Err(i18n::t("engine.errors.internal_screenshot").into()));
                 match result {
                     Ok(Some(outcome)) => {
                         let _ = tx.send(Command::ScreenshotDone(Ok(outcome)));
@@ -2900,7 +2927,10 @@ impl Engine {
             });
         if let Err(e) = spawned {
             self.set_screenshot_active(false);
-            self.fail(format!("Could not take the screenshot: {e}"));
+            self.fail(i18n::tf(
+                "engine.errors.take_screenshot",
+                &[("error", &e.to_string())],
+            ));
         }
     }
 
@@ -2940,10 +2970,10 @@ impl Engine {
         match result {
             Ok(outcome) => {
                 let text = match (outcome.copied, outcome.saved.is_some()) {
-                    (true, true) => "Screenshot copied & saved",
-                    (true, false) => "Screenshot copied",
-                    (false, true) => "Screenshot saved",
-                    (false, false) => "Screenshot captured",
+                    (true, true) => i18n::t("engine.notices.screenshot_copied_saved"),
+                    (true, false) => i18n::t("engine.notices.screenshot_copied"),
+                    (false, true) => i18n::t("engine.notices.screenshot_saved"),
+                    (false, false) => i18n::t("engine.notices.screenshot_captured"),
                 };
                 self.shared.update(|s| {
                     s.notice = Some(Notice {
@@ -3122,7 +3152,10 @@ impl Engine {
                 shared.request_ui(UiRequest::ShowTranscribe(path));
             });
         if let Err(e) = spawned {
-            self.fail(format!("Could not open the Transcribe window: {e}"));
+            self.fail(i18n::tf(
+                "engine.errors.open_transcribe",
+                &[("error", &e.to_string())],
+            ));
         }
     }
 
@@ -3138,7 +3171,10 @@ impl Engine {
                 let _ = tx.send(Command::PolishCaptured(text));
             });
         if let Err(e) = spawned {
-            self.fail(format!("Could not read the selected text: {e}"));
+            self.fail(i18n::tf(
+                "engine.errors.read_selected_text",
+                &[("error", &e.to_string())],
+            ));
         }
     }
 
@@ -3172,7 +3208,7 @@ impl Engine {
             id,
             original: text,
             revisions: Vec::new(),
-            pending: Some("Polishing…".into()),
+            pending: Some(i18n::t("engine.pending.polishing").into()),
             error: None,
             from_selection,
             llm_model: None,
@@ -3349,7 +3385,10 @@ impl Engine {
                 }
             });
         if let Err(e) = spawned {
-            self.fail(format!("Could not save note to Voice Inbox: {e}"));
+            self.fail(i18n::tf(
+                "engine.errors.save_inbox_note",
+                &[("error", &e.to_string())],
+            ));
         }
     }
 
@@ -3363,7 +3402,10 @@ impl Engine {
             }
         });
         if let Err(e) = spawned {
-            self.fail(format!("Could not start pasting: {e}"));
+            self.fail(i18n::tf(
+                "engine.errors.start_pasting",
+                &[("error", &e.to_string())],
+            ));
         }
     }
 
@@ -3450,7 +3492,7 @@ impl Engine {
                     s.last_error = None;
                     if role == Role::VoiceEdit {
                         s.notice = Some(Notice {
-                            text: "Edit applied".into(),
+                            text: i18n::t("engine.notices.edit_applied").into(),
                             at: Instant::now(),
                             kind: NoticeKind::Info,
                         });
@@ -3765,7 +3807,7 @@ impl Engine {
                 self.shared.update(|s| {
                     s.ask = Some(AskContent {
                         question: Some(question),
-                        answer: Err("Use the launcher bar to ask AI inline".into()),
+                        answer: Err(i18n::t("engine.errors.use_launcher_for_ask").into()),
                     });
                     s.ask_seq += 1;
                 });
@@ -3825,7 +3867,7 @@ impl Engine {
     fn start_reading(&mut self, text: Option<String>, voice_override: Option<String>) {
         if matches!(self.state, State::Recording { .. }) {
             // The microphone would hear it.
-            return self.fail("Reading aloud waits until the recording ends".into());
+            return self.fail(i18n::t("engine.errors.read_waits_for_recording").into());
         }
         self.stop_reading();
         let keys = self.keys.clone();
@@ -3853,7 +3895,7 @@ impl Engine {
             }))
             .unwrap_or_else(|_| {
                 log::error!("reader recovered from an internal error");
-                ReadEnd::Failed("Reading stopped after an internal error".into())
+                ReadEnd::Failed(i18n::t("engine.errors.reading_internal_error").into())
             });
             if let ReadEnd::Finished(summary) = &end {
                 record_reading(&config, summary, &shared);
@@ -3861,7 +3903,10 @@ impl Engine {
             let _ = tx.send(Command::ReadDone(id, end));
         });
         if let Err(e) = spawned {
-            return self.fail(format!("Could not start reading: {e}"));
+            return self.fail(i18n::tf(
+                "engine.errors.start_reading",
+                &[("error", &e.to_string())],
+            ));
         }
         self.reading = Some((id, control));
         let since = Instant::now();
@@ -3958,42 +4003,60 @@ impl Engine {
             Phase::Recording { role, .. } => {
                 let key = hotkeys::label(role.hotkey(&self.config));
                 let text = if key.is_empty() {
-                    "Recording".to_string()
+                    i18n::t("engine.tooltip.recording").to_string()
                 } else if self.config.hotkeys.mode == HotkeyMode::Hold {
-                    format!("Recording (release {key} to stop)")
+                    i18n::tf("engine.tooltip.recording_release", &[("key", &key)])
                 } else {
-                    format!("Recording ({key} to stop)")
+                    i18n::tf("engine.tooltip.recording_toggle", &[("key", &key)])
                 };
                 (IndicatorKind::Recording, text)
             }
-            Phase::Capturing { .. } => (IndicatorKind::Busy, "Select an area to read".into()),
-            Phase::Uploading { .. } => (IndicatorKind::Busy, "Uploading".into()),
-            Phase::Transcribing { .. } => (IndicatorKind::Busy, "Transcribing".into()),
+            Phase::Capturing { .. } => (
+                IndicatorKind::Busy,
+                i18n::t("engine.tooltip.capturing").into(),
+            ),
+            Phase::Uploading { .. } => (
+                IndicatorKind::Busy,
+                i18n::t("engine.tooltip.uploading").into(),
+            ),
+            Phase::Transcribing { .. } => (
+                IndicatorKind::Busy,
+                i18n::t("engine.working.transcribing").into(),
+            ),
             Phase::Working { role, .. } => (IndicatorKind::Busy, role.working_label().into()),
             Phase::Idle if self.error_since.is_none() && self.reading.is_some() => {
                 let reading = lock(&self.shared.status).reading;
                 let text = match reading {
                     Some(r) if r.paused && r.parts > 1 => {
-                        format!("Paused (part {} of {})", r.part.max(1), r.parts)
+                        let part = r.part.max(1).to_string();
+                        let parts = r.parts.to_string();
+                        i18n::tf(
+                            "engine.tooltip.paused_part",
+                            &[("part", &part), ("parts", &parts)],
+                        )
                     }
-                    Some(r) if r.paused => "Paused".to_string(),
+                    Some(r) if r.paused => i18n::t("engine.tooltip.paused").to_string(),
                     Some(r) if r.parts > 1 => {
-                        format!("Reading aloud (part {} of {})", r.part.max(1), r.parts)
+                        let part = r.part.max(1).to_string();
+                        let parts = r.parts.to_string();
+                        i18n::tf(
+                            "engine.tooltip.reading_part",
+                            &[("part", &part), ("parts", &parts)],
+                        )
                     }
-                    _ => "Reading aloud".to_string(),
+                    _ => i18n::t("engine.tooltip.reading").to_string(),
                 };
                 (IndicatorKind::Busy, text)
             }
-            Phase::Idle if self.error_since.is_some() => (
-                IndicatorKind::Error,
-                "Something went wrong; open Settings for details".into(),
-            ),
+            Phase::Idle if self.error_since.is_some() => {
+                (IndicatorKind::Error, i18n::t("engine.tooltip.error").into())
+            }
             Phase::Idle => {
                 let key = hotkeys::label(self.config.hotkeys.active(Role::Dictation));
                 let text = if key.is_empty() {
-                    "Idle".to_string()
+                    i18n::t("engine.tooltip.idle").to_string()
                 } else {
-                    format!("Idle ({key} to dictate)")
+                    i18n::tf("engine.tooltip.idle_hotkey", &[("key", &key)])
                 };
                 (IndicatorKind::Idle, text)
             }

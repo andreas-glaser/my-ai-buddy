@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 use super::theme::{self, CONTROL_HEIGHT, ERROR, OK};
+use crate::i18n;
 
 // Reuse(ui, logo, image): draw the app logo for the current theme
 /// The logo for the current theme, `side` points square, rasterized at the
@@ -1247,7 +1248,11 @@ pub fn mic_pill_button(
     } else {
         Sense::hover()
     };
-    let text = if recording { "Stop" } else { label };
+    let text = if recording {
+        i18n::t("common.actions.stop")
+    } else {
+        label
+    };
     let font = if height <= 26.0 {
         egui::FontId::proportional(12.0)
     } else {
@@ -1362,7 +1367,14 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> bool {
         visual_size.y / 2.0 - 2.5,
         Color32::WHITE,
     );
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *on, "switch"));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Switch,
+            true,
+            *on,
+            i18n::t("engine.widgets.switch"),
+        )
+    });
     if enabled {
         let _ = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
@@ -1887,14 +1899,26 @@ pub fn shortcut_pair_hint(ui: &mut Ui, area: &str, full: &str, fallback: &str) {
             ui,
             &[
                 HintPart::Hotkey(area),
-                HintPart::Text("area"),
+                HintPart::Text(i18n::t("engine.widgets.area")),
                 HintPart::Sep,
                 HintPart::Hotkey(full),
-                HintPart::Text("full screen"),
+                HintPart::Text(i18n::t("engine.widgets.full_screen")),
             ],
         ),
-        (true, false) => hint_wrapped(ui, &[HintPart::Hotkey(area), HintPart::Text("area")]),
-        (false, true) => hint_wrapped(ui, &[HintPart::Hotkey(full), HintPart::Text("full screen")]),
+        (true, false) => hint_wrapped(
+            ui,
+            &[
+                HintPart::Hotkey(area),
+                HintPart::Text(i18n::t("engine.widgets.area")),
+            ],
+        ),
+        (false, true) => hint_wrapped(
+            ui,
+            &[
+                HintPart::Hotkey(full),
+                HintPart::Text(i18n::t("engine.widgets.full_screen")),
+            ],
+        ),
         (false, false) => {
             ui.label(RichText::new(fallback).small().color(theme::muted(ui)));
         }
@@ -2082,9 +2106,9 @@ pub fn volume_slider(ui: &mut Ui, value: &mut f32) -> VolumeSlider {
     let label_resp = if pct != 100 {
         label_resp
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Click to reset to 100%")
+            .on_hover_text(i18n::t("engine.widgets.volume_reset_tooltip"))
     } else {
-        label_resp.on_hover_text("100% (unity)")
+        label_resp.on_hover_text(i18n::t("engine.widgets.volume_unity_tooltip"))
     };
     if label_resp.clicked() && pct != 100 {
         *value = 1.0;
@@ -2182,7 +2206,7 @@ pub fn volume_slider(ui: &mut Ui, value: &mut f32) -> VolumeSlider {
 
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Drag to adjust volume (up to 300% boost); double-click for 100%");
+        .on_hover_text(i18n::t("engine.widgets.volume_slider_tooltip"));
     out
 }
 

@@ -1,0 +1,133 @@
+{
+  "voice": "Sprache",
+  "search_hint": "Apps, Befehle, + Notiz oder ? KI fragen…",
+  "indexing": "Installierte Apps werden eingelesen…",
+  "empty": "Keine passenden Apps oder Befehle",
+  "ask_ai": "KI fragen",
+  "you_said": "Du hast gesagt: „{text}“",
+  "footer": {
+    "close_running": "Laufende schließen",
+    "choose": "Auswählen"
+  },
+  "confirm": {
+    "title": "Systemaktion bestätigen",
+    "warning": "Dies wirkt sich auf deine Desktop-Sitzung aus und kann offene Apps schließen.",
+    "cancel": "Abbrechen (Esc)",
+    "question": {
+      "sleep": "Diesen Computer in den Ruhezustand versetzen?",
+      "reboot": "Diesen Computer neu starten?",
+      "shutdown": "Diesen Computer herunterfahren?",
+      "logout": "Von deiner Desktop-Sitzung abmelden?"
+    },
+    "button": {
+      "sleep": "Ruhezustand",
+      "reboot": "Neu starten",
+      "shutdown": "Herunterfahren",
+      "logout": "Abmelden"
+    }
+  },
+  "ai": {
+    "back": "Zurück (Esc)",
+    "thinking": "Denkt nach…",
+    "open_in_ask": "In Fragen öffnen"
+  },
+  "category": {
+    "running": "Aktiv",
+    "app": "App",
+    "system": "System",
+    "volume": "Lautstärke",
+    "ai": "KI"
+  },
+  "tools": {
+    "dictation": "Spracheingabe",
+    "ask": "Fragen (Sprache)",
+    "translate": "Übersetzen (Sprache)",
+    "polish": "Markierten Text überarbeiten",
+    "voice_edit": "Markierten Text per Sprache bearbeiten",
+    "inbox_capture": "Sprachnotiz erfassen",
+    "inbox": "Sprach-Posteingang",
+    "read_screen_area": "Bildschirmbereich vorlesen",
+    "read_screen_full": "Ganzen Bildschirm vorlesen",
+    "screenshot_area": "Bildschirmfoto Bereich",
+    "screenshot_full": "Bildschirmfoto Vollbild",
+    "transcribe": "Audiodatei transkribieren",
+    "shortcuts": "Tastenkürzel"
+  },
+  "action": {
+    "focus_app": "Zu {name} wechseln",
+    "close_app": "{name} schließen",
+    "set_volume": "Lautstärke auf {percent} % setzen",
+    "raise_volume": "Lautstärke um {percent} % erhöhen",
+    "lower_volume": "Lautstärke um {percent} % verringern",
+    "mute": "Ton stummschalten",
+    "unmute": "Stummschaltung aufheben",
+    "toggle_mute": "Stummschaltung umschalten",
+    "lock_screen": "Bildschirm sperren",
+    "sleep": "Ruhezustand",
+    "reboot": "Computer neu starten",
+    "shutdown": "Computer herunterfahren",
+    "logout": "Abmelden",
+    "add_note": "Im Sprach-Posteingang speichern: {note}",
+    "ask_ai": "KI fragen: {question}",
+    "sub": {
+      "launch_app": "App starten",
+      "focus_app": "Laufendes Fenster in den Vordergrund holen",
+      "close_app": {
+        "one": "Laufendes Fenster regulär schließen",
+        "other": "{count} offene Fenster regulär schließen"
+      },
+      "volume": "Systemlautstärke",
+      "audio": "Systemaudio",
+      "lock_screen": "Aktuelle Desktop-Sitzung sperren",
+      "sleep": "Computer in den Ruhezustand versetzen (mit Rückfrage)",
+      "reboot": "Computer neu starten (mit Rückfrage)",
+      "shutdown": "Computer herunterfahren (mit Rückfrage)",
+      "logout": "Desktop-Sitzung beenden (mit Rückfrage)",
+      "tool": "MyAIBuddy-Werkzeug",
+      "add_note": "Als Markdown-Notiz im Sprach-Posteingang speichern",
+      "ask_ai": "Mit deinem konfigurierten Sprachmodell beantworten"
+    }
+  },
+  "running": {
+    "open_windows": {
+      "one": "Zum offenen Fenster wechseln",
+      "other": "{count} offene Fenster"
+    }
+  },
+  "search": {
+    "note_sub": "Als Markdown-Notiz speichern, ohne deine App zu verlassen",
+    "ai_inline_sub": "Direkt mit deinem Sprachmodell beantworten",
+    "ai_fallback_sub": "Dein konfiguriertes Sprachmodell fragen",
+    "generic_running": "{name} · Aktiv",
+    "app_running": "App · Aktiv",
+    "app": "App"
+  },
+  "disabled": {
+    "apps": "Starten und Wechseln von Apps",
+    "close_apps": "Schließen laufender Apps",
+    "volume": "Lautstärke- und Stummschaltungssteuerung",
+    "lock_screen": "Bildschirmsperre",
+    "power": "Energie- und Sitzungsaktionen",
+    "ai": "KI-Anfragen aus dem Schnellstarter"
+  },
+  "clarify": {
+    "launch": "Welche App soll ich für „{target}“ starten?",
+    "close": "Welche laufende App soll ich für „{target}“ schließen?",
+    "focus": "Zu welchem Fenster soll ich für „{target}“ wechseln?",
+    "fallback_question": "Welche Aktion hast du gemeint?"
+  },
+  "errors": {
+    "disabled": "{what} ist unter Einstellungen → Schnellstarter & OS deaktiviert",
+    "app_unavailable": "Die App {name} ist nicht mehr verfügbar",
+    "tool_internal": "Interner Fehler: Werkzeugaktionen werden von der Engine verarbeitet",
+    "not_running": "{name} läuft derzeit nicht",
+    "llm_parse": "Dieser Befehl konnte nicht sicher interpretiert werden",
+    "llm_no_command": "Kein passender Befehl gefunden",
+    "llm_no_match": "Konnte keinem verfügbaren Befehl zugeordnet werden",
+    "llm_unsupported": "Dieser Befehl wird nicht unterstützt",
+    "app_not_installed": "Diese App ist nicht installiert",
+    "app_not_running": "Diese App läuft derzeit nicht",
+    "volume_range": "Die Lautstärke muss zwischen 0 % und 100 % liegen",
+    "volume_delta_range": "Die Lautstärkeänderung muss zwischen -100 % und 100 % liegen"
+  }
+}

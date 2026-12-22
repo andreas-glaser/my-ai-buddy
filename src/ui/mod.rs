@@ -115,6 +115,8 @@ pub struct App {
     waveform: pill::Waveform,
     pill_hold_until: Option<Instant>,
     quitting: Option<Instant>,
+    active_locale: crate::i18n::Locale,
+    settings_title_dirty: bool,
 }
 
 impl App {
@@ -150,6 +152,8 @@ impl App {
             waveform: pill::Waveform::default(),
             pill_hold_until: None,
             quitting: None,
+            active_locale: crate::i18n::current(),
+            settings_title_dirty: false,
         };
         if show_settings {
             app.open_settings(ctx);
@@ -215,15 +219,36 @@ impl App {
 
 /// X11 WM_CLASS / Wayland app id, so every window groups under one icon.
 const APP_ID: &str = "my-ai-buddy";
-pub(super) const ASK_TITLE: &str = concat!(display_name!(), ": Ask");
-pub(super) const IMAGE_TITLE: &str = concat!(display_name!(), ": Image");
-pub(super) const TRANSCRIBE_TITLE: &str = concat!(display_name!(), ": Transcribe");
-pub(super) const POLISH_TITLE: &str = concat!(display_name!(), ": Polish");
-pub(super) const INBOX_TITLE: &str = concat!(display_name!(), ": Voice Inbox");
-pub(super) const READ_TITLE: &str = concat!(display_name!(), ": Read aloud");
-pub(super) const LAUNCHER_TITLE: &str = concat!(display_name!(), ": Launcher");
-pub(super) const SHORTCUTS_TITLE: &str = concat!(display_name!(), ": Shortcuts");
-const SETTINGS_TITLE: &str = concat!(display_name!(), " Settings");
+pub(super) fn ask_title() -> &'static str {
+    crate::i18n::t("common.titles.ask")
+}
+pub(super) fn image_title() -> &'static str {
+    crate::i18n::t("common.titles.image")
+}
+pub(super) fn transcribe_title() -> &'static str {
+    crate::i18n::t("common.titles.transcribe")
+}
+pub(super) fn polish_title() -> &'static str {
+    crate::i18n::t("common.titles.polish")
+}
+pub(super) fn inbox_title() -> &'static str {
+    crate::i18n::t("common.titles.inbox")
+}
+pub(super) fn read_title() -> &'static str {
+    crate::i18n::t("common.titles.read_aloud")
+}
+pub(super) fn launcher_title() -> &'static str {
+    crate::i18n::t("common.titles.launcher")
+}
+pub(super) fn shortcuts_title() -> &'static str {
+    crate::i18n::t("common.titles.shortcuts")
+}
+fn settings_title() -> &'static str {
+    crate::i18n::t("common.titles.settings")
+}
+fn status_title() -> &'static str {
+    crate::i18n::t("common.titles.status")
+}
 
 /// The options for the root window: invisible to the user and to the window manager.
 ///
@@ -253,7 +278,7 @@ fn pill_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_app_id(APP_ID)
         .with_icon(crate::icon::window_icon())
-        .with_title(concat!(display_name!(), " status"))
+        .with_title(status_title())
         .with_inner_size(pill::SIZE)
         .with_position([(monitor.x - width) / 2.0, monitor.y - height - 96.0])
         .with_decorations(false)
@@ -305,7 +330,7 @@ fn overlay_viewport(
 fn ask_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = ask::SIZE;
     overlay_viewport(
-        ASK_TITLE,
+        ask_title(),
         ask::SIZE,
         [380.0, 240.0],
         [
@@ -318,7 +343,7 @@ fn ask_viewport(monitor: egui::Vec2) -> ViewportBuilder {
 fn image_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = image::SIZE;
     overlay_viewport(
-        IMAGE_TITLE,
+        image_title(),
         image::SIZE,
         [480.0, 420.0],
         [
@@ -331,7 +356,7 @@ fn image_viewport(monitor: egui::Vec2) -> ViewportBuilder {
 fn transcribe_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = transcribe::SIZE;
     overlay_viewport(
-        TRANSCRIBE_TITLE,
+        transcribe_title(),
         transcribe::SIZE,
         transcribe::MIN_SIZE,
         [
@@ -344,7 +369,7 @@ fn transcribe_viewport(monitor: egui::Vec2) -> ViewportBuilder {
 fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = polish::SIZE;
     overlay_viewport(
-        POLISH_TITLE,
+        polish_title(),
         polish::SIZE,
         polish::MIN_SIZE,
         [
@@ -357,7 +382,7 @@ fn polish_viewport(monitor: egui::Vec2) -> ViewportBuilder {
 fn inbox_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = inbox::SIZE;
     overlay_viewport(
-        INBOX_TITLE,
+        inbox_title(),
         inbox::SIZE,
         inbox::MIN_SIZE,
         [
@@ -370,7 +395,7 @@ fn inbox_viewport(monitor: egui::Vec2) -> ViewportBuilder {
 fn read_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = read_aloud::SIZE;
     overlay_viewport(
-        READ_TITLE,
+        read_title(),
         read_aloud::SIZE,
         [440.0, 360.0],
         [
@@ -388,7 +413,7 @@ fn launcher_viewport(monitor: egui::Vec2, size: [f32; 2]) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_app_id(APP_ID)
         .with_icon(crate::icon::window_icon())
-        .with_title(LAUNCHER_TITLE)
+        .with_title(launcher_title())
         .with_inner_size(size)
         .with_position([
             ((monitor.x - width) / 2.0).max(0.0),
@@ -407,7 +432,7 @@ fn launcher_viewport(monitor: egui::Vec2, size: [f32; 2]) -> ViewportBuilder {
 fn shortcuts_viewport(monitor: egui::Vec2) -> ViewportBuilder {
     let [width, height] = shortcuts::SIZE;
     overlay_viewport(
-        SHORTCUTS_TITLE,
+        shortcuts_title(),
         shortcuts::SIZE,
         shortcuts::MIN_SIZE,
         [
@@ -418,7 +443,7 @@ fn shortcuts_viewport(monitor: egui::Vec2) -> ViewportBuilder {
 }
 
 fn settings_viewport() -> ViewportBuilder {
-    managed_viewport(SETTINGS_TITLE, [820.0, 620.0], [700.0, 480.0])
+    managed_viewport(settings_title(), [820.0, 620.0], [700.0, 480.0])
 }
 
 impl eframe::App for App {
@@ -428,6 +453,15 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.settings.poll(ctx, &self.shared, &mut self.hotkeys);
+        let current_locale = crate::i18n::current();
+        if current_locale != self.active_locale {
+            self.active_locale = current_locale;
+            self.settings_title_dirty = true;
+            if let Some(tray) = &self.tray {
+                tray.refresh_locale();
+            }
+            ctx.request_repaint();
+        }
         if let Some(tray) = &self.tray {
             tray.pump();
         }
@@ -780,6 +814,7 @@ impl eframe::App for App {
                 hotkeys,
                 settings_open,
                 focus_settings,
+                settings_title_dirty,
                 ..
             } = self;
             ctx.show_viewport_immediate(
@@ -795,9 +830,13 @@ impl eframe::App for App {
                         ui.ctx().request_repaint();
                         return;
                     }
+                    if std::mem::take(settings_title_dirty) {
+                        ui.ctx()
+                            .send_viewport_cmd(ViewportCommand::Title(settings_title().into()));
+                    }
                     settings.show(ui, shared, hotkeys);
                     if std::mem::take(focus_settings) {
-                        focus::activate(ui.ctx(), SETTINGS_TITLE);
+                        focus::activate(ui.ctx(), settings_title());
                     }
                 },
             );

@@ -157,8 +157,15 @@ app's default, and any OpenAI-compatible server works.
    `~/Documents/MyAIBuddy` with live folder sync, checkboxes, in-card voice edit
    and AI prompt, revision history & restore, and unified native vector icon
    buttons across every screen.
-8. **Later: Windows.** A Windows backend for hotkeys, typing, capture, tray,
-   credential storage, and autostart, plus an installer.
+8. **Done: Windows.** `v0.6.0`: native Windows 64-bit (`x86_64`) support
+   (Credential Manager, Registry autostart, loopback single-instance lock,
+   system tray, global hotkeys, Win32 paste/capture/focus, Start Menu `.lnk`
+   Launcher, portable `.zip` release packaging, and Windows CI/release builds).
+9. **Done: Localization (`en`, `de`) & live Launcher refresh.** `v0.7.0`:
+   embedded domain-split JSON catalogs (`locales/`), OS language auto-detection
+   and live switching (`Settings → General → Language`), German Launcher search
+   and voice commands, and instant live refresh for newly installed apps across
+   macOS, Linux, and Windows.
 
 ## Open questions
 

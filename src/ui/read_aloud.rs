@@ -14,7 +14,7 @@ use super::widgets;
 use crate::config::Config;
 use crate::engine::{Command, NoticeKind, Reading, Shared, Status};
 use crate::hotkeys::Hotkeys;
-use crate::{history, output, pick, reader, speech_text, stats};
+use crate::{history, i18n, output, pick, reader, speech_text, stats};
 
 pub const SIZE: [f32; 2] = [620.0, 560.0];
 /// Typical spoken reading rate at 1.0x speed, for the listening time estimate.
@@ -51,18 +51,36 @@ impl ReadWindow {
 fn reading_text(reading: &Reading) -> String {
     if reading.paused {
         if reading.parts > 1 && reading.part >= 1 {
-            format!("Paused \u{b7} part {} of {}", reading.part, reading.parts)
+            i18n::tf(
+                "overlays.read_aloud.paused_part",
+                &[
+                    ("part", &reading.part.to_string()),
+                    ("parts", &reading.parts.to_string()),
+                ],
+            )
         } else {
-            "Paused".into()
+            i18n::t("overlays.pill.paused").into()
         }
     } else if reading.waiting && reading.part <= 1 {
-        "Preparing speech…".into()
+        i18n::t("overlays.read_aloud.preparing_speech").into()
     } else if reading.waiting {
-        format!("Preparing part {} of {}…", reading.part, reading.parts)
+        i18n::tf(
+            "overlays.read_aloud.preparing_part",
+            &[
+                ("part", &reading.part.to_string()),
+                ("parts", &reading.parts.to_string()),
+            ],
+        )
     } else if reading.parts > 1 {
-        format!("Reading part {} of {}", reading.part, reading.parts)
+        i18n::tf(
+            "overlays.read_aloud.reading_part",
+            &[
+                ("part", &reading.part.to_string()),
+                ("parts", &reading.parts.to_string()),
+            ],
+        )
     } else {
-        "Reading".into()
+        i18n::t("overlays.read_aloud.reading").into()
     }
 }
 
@@ -79,8 +97,8 @@ fn text_summary(text: &str, speed: f32) -> Option<String> {
     } else {
         format!("~{}:{:02}", secs / 60, secs % 60)
     };
-    let noun = if words == 1 { "word" } else { "words" };
-    Some(format!("{words} {noun} \u{b7} {time}"))
+    let words_label = i18n::tp("overlays.common.word_count", words as u64, &[]);
+    Some(format!("{words_label} \u{b7} {time}"))
 }
 
 /// Renders the whole text with the applied voice and writes it where the user
@@ -91,8 +109,15 @@ fn save_audio(text: &str, config: &Config, cancel: &AtomicBool) -> Result<Option
         return Ok(None);
     };
     let clip = reader::render_all(text, &voice, cancel)?;
-    std::fs::write(&path, reader::to_wav(&clip))
-        .map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    std::fs::write(&path, reader::to_wav(&clip)).map_err(|e| {
+        i18n::tf(
+            "overlays.read_aloud.save_error",
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &e.to_string()),
+            ],
+        )
+    })?;
     let words: u64 = speech_text::split_pieces(text, config.tts.clean_text)
         .iter()
         .map(|piece| speech_text::word_count(&piece.text) as u64)
@@ -151,19 +176,25 @@ pub fn show(
 ) -> bool {
     let ctx = ui.ctx().clone();
     if std::mem::take(&mut window.focus) {
-        super::focus::activate(&ctx, super::READ_TITLE);
+        super::focus::activate(&ctx, super::read_title());
     }
     let typing = ctx.memory(|m| m.focused().is_some());
     let mut close = super::close_requested(ui)
         || ui.input(|i| (!typing || window.text.is_empty()) && i.key_pressed(egui::Key::Escape));
     if let Some(result) = window
         .save
-        .poll_or(|| Err("Saving stopped unexpectedly".into()))
+        .poll_or(|| Err(i18n::t("overlays.read_aloud.save_stopped").into()))
     {
         window.message = match result {
             Ok(Some(path)) => {
                 shared.bump_data_rev();
-                Some((format!("Saved {}", path.display()), false))
+                Some((
+                    i18n::tf(
+                        "overlays.read_aloud.saved",
+                        &[("path", &path.display().to_string())],
+                    ),
+                    false,
+                ))
             }
             Ok(None) => None,
             Err(e) if e == "Cancelled" => None,
@@ -200,7 +231,7 @@ pub fn show(
     }
 
     widgets::overlay_shell(ui, |ui| {
-        close |= widgets::overlay_header(ui, "Read aloud", |_| {});
+        close |= widgets::overlay_header(ui, i18n::t("common.actions.read_aloud"), |_| {});
         egui::Panel::bottom("read-actions")
             .show_separator_line(false)
             .frame(
@@ -218,74 +249,98 @@ pub fn show(
                 ui.horizontal(|ui| {
                     if let Some(active) = reading {
                         let (pause_icon, pause_label) = if active.paused {
-                            (widgets::Icon::Play, "Resume")
+                            (widgets::Icon::Play, i18n::t("overlays.read_aloud.resume"))
                         } else {
-                            (widgets::Icon::Pause, "Pause")
+                            (widgets::Icon::Pause, i18n::t("overlays.pill.pause"))
                         };
+                        let pause_keys = super::shortcut_text(&[super::CTRL_LABEL, "Space"]);
                         if widgets::icon_primary_button(ui, pause_icon, pause_label)
-                            .on_hover_text(format!(
-                                "Pause or resume reading ({})",
-                                super::shortcut_text(&[super::CTRL_LABEL, "Space"])
+                            .on_hover_text(i18n::tf(
+                                "overlays.read_aloud.pause_tip",
+                                &[("keys", &pause_keys)],
                             ))
                             .clicked()
                         {
                             shared.send(Command::TogglePauseReading);
                         }
                         if active.parts > 1 {
+                            let prev_keys =
+                                super::shortcut_text(&[super::ALT_LABEL, super::LEFT_LABEL]);
                             if ui
                                 .add(
                                     egui::Button::new("‹")
                                         .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
                                 )
-                                .on_hover_text(format!(
-                                    "Previous part ({})",
-                                    super::shortcut_text(&[super::ALT_LABEL, super::LEFT_LABEL])
+                                .on_hover_text(i18n::tf(
+                                    "overlays.read_aloud.prev_part_tip",
+                                    &[("keys", &prev_keys)],
                                 ))
                                 .clicked()
                             {
                                 shared.send(Command::SeekReading(reader::Seek::Prev));
                             }
+                            let next_keys =
+                                super::shortcut_text(&[super::ALT_LABEL, super::RIGHT_LABEL]);
                             if ui
                                 .add_enabled(
                                     active.part < active.parts,
                                     egui::Button::new("›")
                                         .min_size(egui::vec2(28.0, theme::CONTROL_HEIGHT)),
                                 )
-                                .on_hover_text(format!(
-                                    "Next part ({})",
-                                    super::shortcut_text(&[super::ALT_LABEL, super::RIGHT_LABEL])
+                                .on_hover_text(i18n::tf(
+                                    "overlays.read_aloud.next_part_tip",
+                                    &[("keys", &next_keys)],
                                 ))
                                 .clicked()
                             {
                                 shared.send(Command::SeekReading(reader::Seek::Next));
                             }
                         }
-                        if widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop").clicked() {
+                        if widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Stop,
+                            i18n::t("common.actions.stop"),
+                        )
+                        .clicked()
+                        {
                             shared.send(Command::StopReading);
                         }
                     } else if ui
                         .add_enabled_ui(has_text, |ui| {
-                            widgets::icon_primary_button(ui, widgets::Icon::Speaker, "Read aloud")
+                            widgets::icon_primary_button(
+                                ui,
+                                widgets::Icon::Speaker,
+                                i18n::t("common.actions.read_aloud"),
+                            )
                         })
                         .inner
-                        .on_hover_text(format!(
-                            "Read this text aloud ({})",
-                            super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL])
-                        ))
+                        .on_hover_text({
+                            let keys =
+                                super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL]);
+                            i18n::tf("overlays.read_aloud.read_tip", &[("keys", &keys)])
+                        })
                         .clicked()
                     {
                         window.message = None;
                         shared.send(Command::Read(window.text.clone()));
                     }
                     if saving {
-                        if widgets::icon_button_labeled(ui, widgets::Icon::Close, "Cancel saving")
-                            .clicked()
+                        if widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Close,
+                            i18n::t("overlays.read_aloud.cancel_saving"),
+                        )
+                        .clicked()
                         {
                             window.save_cancel.store(true, Ordering::Relaxed);
                         }
                     } else if ui
                         .add_enabled_ui(has_text, |ui| {
-                            widgets::icon_button_labeled(ui, widgets::Icon::Download, "Save audio…")
+                            widgets::icon_button_labeled(
+                                ui,
+                                widgets::Icon::Download,
+                                i18n::t("common.actions.save_audio"),
+                            )
                         })
                         .inner
                         .clicked()
@@ -302,13 +357,23 @@ pub fn show(
                             .spawn(&ctx, move || save_audio(&text, &config, &cancel));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0)
-                            .clicked()
+                        if widgets::icon_button_sized(
+                            ui,
+                            widgets::Icon::Close,
+                            i18n::t("common.actions.close"),
+                            76.0,
+                        )
+                        .clicked()
                         {
                             close = true;
                         }
                         let line = if saving {
-                            Some(("Rendering the audio…".to_string(), false, false, true))
+                            Some((
+                                i18n::t("overlays.read_aloud.rendering").to_string(),
+                                false,
+                                false,
+                                true,
+                            ))
                         } else if let Some(reading) = &reading {
                             Some((
                                 reading_text(reading),
@@ -364,7 +429,7 @@ pub fn show(
                 let summary = text_summary(&window.text, settings.applied().tts.speed);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Text")
+                        RichText::new(i18n::t("overlays.read_aloud.text_label"))
                             .small()
                             .strong()
                             .color(theme::muted(ui)),
@@ -373,15 +438,17 @@ pub fn show(
                         ui.label(RichText::new(summary).small().color(theme::muted(ui)));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if has_text && widgets::quiet_button(ui, "Clear") {
+                        if has_text && widgets::quiet_button(ui, i18n::t("common.actions.clear")) {
                             window.text.clear();
                         }
-                        if widgets::quiet_button(ui, "Paste") {
+                        if widgets::quiet_button(ui, i18n::t("overlays.common.paste")) {
                             match output::clipboard_text() {
                                 Some(text) => window.text = text,
                                 None => {
-                                    window.message =
-                                        Some(("The clipboard holds no text".into(), true));
+                                    window.message = Some((
+                                        i18n::t("overlays.read_aloud.clipboard_no_text").into(),
+                                        true,
+                                    ));
                                 }
                             }
                         }
@@ -396,7 +463,7 @@ pub fn show(
                                 egui::TextEdit::multiline(&mut window.text)
                                     .frame(egui::Frame::NONE)
                                     .font(egui::FontId::proportional(14.5))
-                                    .hint_text("Paste or type the text to read aloud.")
+                                    .hint_text(i18n::t("overlays.read_aloud.text_hint"))
                                     .desired_width(f32::INFINITY)
                                     .desired_rows(8),
                             );

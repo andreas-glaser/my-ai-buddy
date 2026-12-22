@@ -222,3 +222,33 @@ Use conventional commit subjects, `<type>(<scope>): <summary>` or
 - `docs/development.md`: engineering rules, testing, packaging and releases,
   security, git, and commit conventions.
 - `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, and `CHANGELOG.md` at the root.
+
+## Localization (i18n)
+
+UI copy is localized via embedded, domain-split JSON catalogs under
+`locales/<lang>/<domain>.json` (`common`, `settings`, `voice`, `launcher`,
+`overlays`, `inbox`, `history`, `engine`), managed by `src/i18n/mod.rs`:
+
+- `app.language` in `config.json` defaults to `"system"` (follows OS locale
+  via `LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`, macOS `AppleLanguages`, or
+  Windows `LocaleName`), or an explicit BCP 47 tag (`"en"`, `"de"`, …).
+  Unknown future codes are preserved in `config.json` and safely fall back to
+  the OS locale / English.
+- Switching languages in **Settings → General → Language** applies live across
+  all open windows, window titles, the status pill, the Launcher, and the tray
+  menu without restarting.
+- AI prompts, config keys, log messages, and stored canonical values (such as
+  `translate.target_language`) stay in English; only displayed labels are
+  localized.
+
+To add a new language (for example French, `fr`):
+
+1. Copy `locales/en/*.json` to `locales/fr/*.json` and translate the values
+   (keeping `{placeholders}` identical and providing required CLDR plural forms
+   such as `one`/`other`, or `few`/`many` where the language needs them).
+2. Add the variant to `Locale` in `src/i18n/mod.rs` (`ALL`, `code`,
+   `native_name`, `is_rtl`, `plural_category`, `catalog_sources`,
+   `required_plural_forms`) and add its `OnceLock<Catalog>` arm in `catalog()`.
+3. Run `cargo test i18n` — automated parity checks validate JSON, exact key
+   parity, placeholder parity, plural forms, and every literal `i18n::t*`
+   reference across `src/`.

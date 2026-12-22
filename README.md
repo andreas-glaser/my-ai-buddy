@@ -34,6 +34,7 @@
 - **Read aloud**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> reads the selection or the clipboard, with preset or cloned voices, and can save the speech as a WAV file. Needs an OpenAI-compatible text-to-speech model.
 - **Transcribe**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> transcribes an audio file you open, paste, or drop (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB; a file copied in your file manager starts at once). Long files are split for your server automatically. Then read the text aloud, polish, translate, or summarize it, or ask questions about it.
 - **History and stats**: optional local history (off by default), plus counts such as words written, time saved, and tokens.
+- **Languages**: localized into **English** (`en`) and **German** (`de`), automatically following the OS language or switchable live in **Settings → General → Language** (including German Launcher search and voice commands).
 
 Every hotkey can be changed or switched off in Settings (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd>). Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>/</kbd> anytime for a floating shortcuts cheat sheet.
 

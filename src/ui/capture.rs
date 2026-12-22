@@ -16,7 +16,7 @@ use super::task::Task;
 use super::theme;
 use crate::capture::ScreenShot;
 use crate::engine::{CaptureTarget, CapturedInput};
-use crate::picture;
+use crate::{i18n, picture};
 
 /// Smallest selection accepted (in physical pixels); smaller clicks reset
 /// instead of sending a stray 1×1 patch to the model.
@@ -156,7 +156,7 @@ impl CaptureOverlay {
             });
             #[cfg(not(any(target_os = "linux", target_os = "windows")))]
             task.spawn(ctx, || {
-                Err("Built-in screen capture is only used on Linux and Windows".into())
+                Err(i18n::t("overlays.capture.unsupported_platform").into())
             });
             self.state = State::Encoding {
                 task,
@@ -170,7 +170,7 @@ impl CaptureOverlay {
         task.spawn(ctx, crate::capture::grab_screen);
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         task.spawn(ctx, || {
-            Err("Built-in screen capture is only used on Linux and Windows".into())
+            Err(i18n::t("overlays.capture.unsupported_platform").into())
         });
         self.state = State::Grabbing {
             task,
@@ -203,7 +203,7 @@ impl CaptureOverlay {
                 restore_image,
             } => {
                 let Some(result) =
-                    task.poll_or(|| Err("Capturing the screen stopped unexpectedly".into()))
+                    task.poll_or(|| Err(i18n::t("overlays.capture.grab_stopped").into()))
                 else {
                     return Outcome::None;
                 };
@@ -239,7 +239,7 @@ impl CaptureOverlay {
                 restore_image,
             } => {
                 let Some(result) =
-                    task.poll_or(|| Err("Preparing the screenshot stopped unexpectedly".into()))
+                    task.poll_or(|| Err(i18n::t("overlays.capture.prepare_stopped").into()))
                 else {
                     return Outcome::None;
                 };
@@ -369,7 +369,7 @@ impl CaptureOverlay {
                                 let hint_pos = Pos2::new(full.center().x, full.top() + 36.0);
                                 paint_badge(
                                     painter,
-                                    "Drag to select an area \u{b7} Esc or right-click to cancel",
+                                    i18n::t("overlays.capture.select_hint"),
                                     hint_pos,
                                 );
                             }
@@ -391,7 +391,7 @@ impl CaptureOverlay {
             let result = (|| -> Result<CapturedInput, String> {
                 let (cw, ch, rgba) = shot
                     .crop(x, y, w, h)
-                    .ok_or("Could not crop the selected area")?;
+                    .ok_or_else(|| i18n::t("overlays.capture.crop_error"))?;
                 match target {
                     CaptureTarget::ReadImage | CaptureTarget::ReadImageFull => Ok(
                         CapturedInput::Picture(Arc::new(picture::from_rgba(cw, ch, rgba)?)),
@@ -421,7 +421,7 @@ impl CaptureOverlay {
 fn overlay_viewport(size: [f32; 2]) -> ViewportBuilder {
     ViewportBuilder::default()
         .with_app_id("my-ai-buddy")
-        .with_title("Select area")
+        .with_title(i18n::t("overlays.capture.window_title"))
         .with_inner_size(size)
         .with_position([0.0, 0.0])
         .with_decorations(false)

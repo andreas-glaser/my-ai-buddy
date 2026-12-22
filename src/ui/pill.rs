@@ -8,6 +8,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Ui};
 
 use super::theme::{self, ERROR, OK, Tint};
 use crate::engine::{NoticeKind, Phase, Reading, Role, Status, notice_is_fresh};
+use crate::i18n;
 
 pub const SIZE: [f32; 2] = [440.0, 44.0];
 const CHIP_HEIGHT: f32 = 28.0;
@@ -179,7 +180,7 @@ fn reading_detail(reading: &Reading) -> String {
             String::new()
         }
     } else if reading.waiting && reading.part <= 1 {
-        "Preparing…".into()
+        i18n::t("overlays.pill.preparing").into()
     } else if reading.parts > 1 && reading.part >= 1 {
         format!("{}/{}", reading.part, reading.parts)
     } else {
@@ -195,18 +196,41 @@ pub fn format_elapsed(elapsed: Duration) -> String {
 /// Short left-side pill badge label and semantic tint for each role.
 fn role_badge(role: Role) -> (&'static str, Tint) {
     match role {
-        Role::Dictation => ("Dictate", Tint::Blue),
-        Role::Translate => ("Translate", Tint::Purple),
-        Role::Ask => ("Ask", Tint::Green),
-        Role::VoiceCommand => ("Command", Tint::Amber),
-        Role::Polish => ("Polish", Tint::Rose),
-        Role::VoiceEdit => ("Edit", Tint::Rose),
-        Role::InboxCapture | Role::Inbox => ("Inbox", Tint::Amber),
-        Role::Image | Role::ImageFull => ("Screen", Tint::Amber),
-        Role::ScreenshotArea | Role::ScreenshotFull => ("Screenshot", Tint::Teal),
-        Role::ReadAloud => ("Read aloud", Tint::Blue),
-        Role::Transcribe => ("Transcribe", Tint::Purple),
-        Role::Launcher | Role::Settings | Role::Shortcuts => ("Launcher", Tint::Blue),
+        Role::Dictation => (i18n::t("overlays.pill.badge.dictate"), Tint::Blue),
+        Role::Translate => (i18n::t("common.tray.translate"), Tint::Purple),
+        Role::Ask => (i18n::t("common.tray.ask"), Tint::Green),
+        Role::VoiceCommand => (i18n::t("overlays.pill.badge.command"), Tint::Amber),
+        Role::Polish => (i18n::t("overlays.pill.badge.polish"), Tint::Rose),
+        Role::VoiceEdit => (i18n::t("common.actions.edit"), Tint::Rose),
+        Role::InboxCapture | Role::Inbox => (i18n::t("overlays.pill.badge.inbox"), Tint::Amber),
+        Role::Image | Role::ImageFull => (i18n::t("overlays.pill.badge.screen"), Tint::Amber),
+        Role::ScreenshotArea | Role::ScreenshotFull => {
+            (i18n::t("overlays.pill.badge.screenshot"), Tint::Teal)
+        }
+        Role::ReadAloud => (i18n::t("common.actions.read_aloud"), Tint::Blue),
+        Role::Transcribe => (i18n::t("overlays.pill.badge.transcribe"), Tint::Purple),
+        Role::Launcher | Role::Settings | Role::Shortcuts => {
+            (i18n::t("common.tray.launcher"), Tint::Blue)
+        }
+    }
+}
+
+fn role_working_label(role: Role) -> &'static str {
+    match role {
+        Role::Dictation | Role::Polish => i18n::t("overlays.pill.working.polishing"),
+        Role::VoiceEdit => i18n::t("overlays.pill.working.voice_edit"),
+        Role::InboxCapture => i18n::t("overlays.pill.working.inbox_capture"),
+        Role::Inbox => i18n::t("overlays.pill.working.inbox"),
+        Role::Translate => i18n::t("overlays.pill.working.translate"),
+        Role::Ask => i18n::t("overlays.pill.working.ask"),
+        Role::Image | Role::ImageFull => i18n::t("overlays.pill.working.image"),
+        Role::ScreenshotArea | Role::ScreenshotFull => i18n::t("overlays.pill.working.screenshot"),
+        Role::ReadAloud => i18n::t("overlays.pill.working.read_aloud"),
+        Role::Transcribe => i18n::t("overlays.pill.working.transcribe"),
+        Role::Launcher => i18n::t("overlays.pill.working.launcher"),
+        Role::VoiceCommand => i18n::t("overlays.pill.working.voice_command"),
+        Role::Settings => i18n::t("overlays.pill.working.settings"),
+        Role::Shortcuts => i18n::t("overlays.pill.working.shortcuts"),
     }
 }
 
@@ -225,9 +249,9 @@ fn describe(phase: &Phase, accent: Color32) -> Option<(String, Color32)> {
     match phase {
         Phase::Idle | Phase::Capturing { .. } => None,
         Phase::Recording { since, .. } => Some((format_elapsed(since.elapsed()), RED)),
-        Phase::Uploading { .. } => Some(("Uploading…".into(), accent)),
-        Phase::Transcribing { .. } => Some(("Transcribing…".into(), accent)),
-        Phase::Working { role, .. } => Some((format!("{}…", role.working_label()), accent)),
+        Phase::Uploading { .. } => Some((i18n::t("overlays.pill.uploading").into(), accent)),
+        Phase::Transcribing { .. } => Some((i18n::t("overlays.pill.transcribing").into(), accent)),
+        Phase::Working { role, .. } => Some((role_working_label(*role).into(), accent)),
     }
 }
 
@@ -419,10 +443,22 @@ fn busy_row(
     let (badge_label, tint) = role_badge(role);
     let badge_color = theme::tint(tint, p.is_dark);
 
+    let cancel_label = i18n::t("common.actions.cancel");
     if matches!(phase, Phase::Recording { .. }) {
         draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(dot), p);
-        // Room left after the elapsed time (36 px), Cancel button (66 px), and spacing (16 px).
-        let width = (ui.available_width() - 122.0).max(BAR_WIDTH);
+        let cancel_w = (ui
+            .painter()
+            .layout_no_wrap(
+                cancel_label.to_string(),
+                egui::FontId::proportional(12.5),
+                p.text,
+            )
+            .size()
+            .x
+            + 24.0)
+            .max(64.0);
+        // Room left after the elapsed time (36 px), Cancel button, and spacing.
+        let width = (ui.available_width() - 58.0 - cancel_w).max(BAR_WIDTH);
         let (area, _) =
             ui.allocate_exact_size(egui::vec2(width, BAR_MAX_HEIGHT), egui::Sense::hover());
         draw_waveform(ui, area, waveform, p.text);
@@ -440,7 +476,7 @@ fn busy_row(
         );
         ui.label(RichText::new(text).color(p.text).size(13.0));
     }
-    action_button(ui, "Cancel", p)
+    action_button(ui, cancel_label, p)
 }
 
 fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<PillAction> {
@@ -451,9 +487,9 @@ fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<Pil
         theme::tint(Tint::Blue, p.is_dark)
     };
     let badge_label = if reading.paused {
-        "Paused"
+        i18n::t("overlays.pill.paused")
     } else {
-        "Read aloud"
+        i18n::t("common.actions.read_aloud")
     };
     draw_status_badge(
         ui,
@@ -470,10 +506,14 @@ fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<Pil
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        if pill_button(ui, "Stop", 48.0, p) {
+        if pill_button(ui, i18n::t("common.actions.stop"), 48.0, p) {
             action = Some(PillAction::Cancel);
         }
-        let pause_label = if reading.paused { "Play" } else { "Pause" };
+        let pause_label = if reading.paused {
+            i18n::t("overlays.pill.play")
+        } else {
+            i18n::t("overlays.pill.pause")
+        };
         if pill_button(ui, pause_label, 52.0, p) {
             action = Some(PillAction::PauseResume);
         }
@@ -563,20 +603,28 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
     let notice = status.notice.as_ref()?;
     let mut action = None;
     let (badge_label, badge_color, text_color) = match &notice.kind {
-        NoticeKind::Error => ("Error", ERROR, p.error_text),
-        NoticeKind::Info => ("Done", OK, p.text),
-        NoticeKind::Screenshot { .. } => ("Screenshot", theme::tint(Tint::Teal, p.is_dark), p.text),
-        NoticeKind::Inbox { .. } => ("Inbox", theme::tint(Tint::Amber, p.is_dark), p.text),
+        NoticeKind::Error => (i18n::t("overlays.pill.badge.error"), ERROR, p.error_text),
+        NoticeKind::Info => (i18n::t("common.actions.done"), OK, p.text),
+        NoticeKind::Screenshot { .. } => (
+            i18n::t("overlays.pill.badge.screenshot"),
+            theme::tint(Tint::Teal, p.is_dark),
+            p.text,
+        ),
+        NoticeKind::Inbox { .. } => (
+            i18n::t("overlays.pill.badge.inbox"),
+            theme::tint(Tint::Amber, p.is_dark),
+            p.text,
+        ),
     };
     draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(badge_color), p);
     match &notice.kind {
         NoticeKind::Screenshot { saved: Some(path) } => {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
-                if pill_button(ui, "Folder", 54.0, p) {
+                if pill_button(ui, i18n::t("overlays.pill.folder"), 54.0, p) {
                     action = Some(PillAction::RevealPath(path.to_path_buf()));
                 }
-                if pill_button(ui, "Open", 50.0, p) {
+                if pill_button(ui, i18n::t("common.actions.open"), 50.0, p) {
                     action = Some(PillAction::OpenPath(path.to_path_buf()));
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -591,7 +639,7 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
         NoticeKind::Inbox { note_id } => {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
-                if pill_button(ui, "Open", 50.0, p) {
+                if pill_button(ui, i18n::t("common.actions.open"), 50.0, p) {
                     action = Some(PillAction::OpenInbox(note_id.clone()));
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

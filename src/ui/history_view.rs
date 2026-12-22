@@ -9,6 +9,7 @@ use eframe::egui::{
     self, Align, Color32, FontId, Layout, Margin, RichText, Sense, Stroke, Ui, text::LayoutJob,
 };
 
+use super::languages;
 use super::task::Task;
 use super::theme::{self, Tint};
 use super::widgets::{self, HintPart};
@@ -16,6 +17,7 @@ use crate::config::HistoryConfig;
 use crate::engine::Shared;
 use crate::folder;
 use crate::history::{Entry, Kind, Store, Timings, unix_now};
+use crate::i18n;
 use crate::output;
 use crate::picture::{self, Picture};
 
@@ -194,7 +196,7 @@ impl HistoryView {
         self.current_rev = shared.data_rev();
         if let Some(result) = self
             .load
-            .poll_or(|| Err("Loading the history stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("history.errors.load_stopped").into()))
         {
             match result {
                 Ok(entries) => {
@@ -215,7 +217,7 @@ impl HistoryView {
         }
         if let Some(result) = self
             .clear
-            .poll_or(|| Err("Clearing the history stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("history.errors.clear_stopped").into()))
         {
             if let Err(e) = result {
                 self.error = Some(e);
@@ -226,7 +228,7 @@ impl HistoryView {
         }
         if let Some(result) = self
             .preview_load
-            .poll_or(|| Err("Loading the image stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("history.errors.load_image_stopped").into()))
         {
             match result {
                 Ok(picture) => {
@@ -241,7 +243,7 @@ impl HistoryView {
         }
         if let Some(result) = self
             .copy_image
-            .poll_or(|| Err("Copying the screenshot stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("history.errors.copy_screenshot_stopped").into()))
             && let Err(e) = result
         {
             self.copied = None;
@@ -278,7 +280,7 @@ impl HistoryView {
                 let store = Store::open()?;
                 let path = store
                     .image_path(&name)
-                    .ok_or_else(|| "Invalid history image name".to_string())?;
+                    .ok_or_else(|| i18n::t("history.errors.invalid_image_name").to_string())?;
                 picture::from_path(&path).map(Arc::new)
             });
         }
@@ -318,12 +320,12 @@ impl HistoryView {
             let mut limit = config.max_entries;
             let limit_options: Vec<(u32, String)> = limit_values(limit)
                 .into_iter()
-                .map(|n| (n, format!("{n} entries")))
+                .map(|n| (n, i18n::tp("history.limit_entries", u64::from(n), &[])))
                 .collect();
             widgets::group(ui, None, |rows| {
                 rows.row(
-                    "Keep a history",
-                    Some("Stored only on this computer."),
+                    i18n::t("history.settings.keep"),
+                    Some(i18n::t("history.settings.local_only")),
                     |ui| {
                         if widgets::switch(ui, &mut enabled) {
                             changes.enabled = Some(enabled);
@@ -331,7 +333,7 @@ impl HistoryView {
                     },
                 );
                 if config.enabled {
-                    rows.row("Keep at most", None, |ui| {
+                    rows.row(i18n::t("history.settings.max_entries"), None, |ui| {
                         if widgets::choice(ui, "history-limit", &mut limit, &limit_options) {
                             changes.max_entries = Some(limit);
                         }
@@ -355,25 +357,55 @@ impl HistoryView {
             ui.allocate_ui_with_layout(toolbar, Layout::right_to_left(Align::Center), |ui| {
                 self.clear_controls(ui);
                 let kinds = [
-                    (KindFilter::All, "All kinds".to_string()),
-                    (KindFilter::Only(Kind::Launcher), "Launcher".to_string()),
+                    (
+                        KindFilter::All,
+                        i18n::t("history.filter.all_kinds").to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Launcher),
+                        kind_label(Kind::Launcher).to_string(),
+                    ),
                     (
                         KindFilter::Only(Kind::VoiceCommand),
-                        "Voice command".to_string(),
+                        kind_label(Kind::VoiceCommand).to_string(),
                     ),
-                    (KindFilter::Only(Kind::Dictation), "Dictation".to_string()),
-                    (KindFilter::Only(Kind::Translate), "Translate".to_string()),
-                    (KindFilter::Only(Kind::Ask), "Ask".to_string()),
-                    (KindFilter::Only(Kind::Polish), "Polish".to_string()),
-                    (KindFilter::Only(Kind::Inbox), "Voice Inbox".to_string()),
-                    (KindFilter::Only(Kind::Image), "Image".to_string()),
-                    (KindFilter::Only(Kind::Screenshot), "Screenshot".to_string()),
-                    (KindFilter::Only(Kind::Transcribe), "Transcribe".to_string()),
+                    (
+                        KindFilter::Only(Kind::Dictation),
+                        kind_label(Kind::Dictation).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Translate),
+                        kind_label(Kind::Translate).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Ask),
+                        kind_label(Kind::Ask).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Polish),
+                        kind_label(Kind::Polish).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Inbox),
+                        kind_label(Kind::Inbox).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Image),
+                        kind_label(Kind::Image).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Screenshot),
+                        kind_label(Kind::Screenshot).to_string(),
+                    ),
+                    (
+                        KindFilter::Only(Kind::Transcribe),
+                        kind_label(Kind::Transcribe).to_string(),
+                    ),
                 ];
-                widgets::choice_width(ui, "history-kind", &mut self.kind, &kinds, 134.0);
+                widgets::choice_width(ui, "history-kind", &mut self.kind, &kinds, 156.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("Search text or model")
+                        .hint_text(i18n::t("history.filter.search_hint"))
                         .desired_width(ui.available_width()),
                 );
             });
@@ -383,31 +415,26 @@ impl HistoryView {
             ui.add_space(8.0);
 
             if self.load.running() && self.entries.is_empty() {
-                widgets::busy_small(ui, "Loading…");
+                widgets::busy_small(ui, i18n::t("history.loading"));
                 return;
             }
             self.refresh_visible();
             if self.entries.is_empty() {
                 if dictation_hotkey.is_empty() {
-                    empty_state(
-                        ui,
-                        "Nothing yet. Launcher actions, voice commands, dictations, polishes, translations, answers, images, and screenshots show up here.",
-                    );
+                    empty_state(ui, i18n::t("history.empty.no_hotkey"));
                 } else {
                     ui.add_space(48.0);
                     widgets::hint_centered(
                         ui,
                         &[
-                            HintPart::Text("Nothing yet. Press"),
+                            HintPart::Text(i18n::t("history.empty.with_hotkey_prefix")),
                             HintPart::Hotkey(dictation_hotkey),
-                            HintPart::Text(
-                                "to dictate, or run a launcher or voice command, and it shows up here.",
-                            ),
+                            HintPart::Text(i18n::t("history.empty.with_hotkey_suffix")),
                         ],
                     );
                 }
             } else if self.visible.is_empty() {
-                empty_state(ui, "No entries match.");
+                empty_state(ui, i18n::t("history.empty.no_matches"));
             } else {
                 list_ready = true;
             }
@@ -449,16 +476,23 @@ impl HistoryView {
                 widgets::page_column(ui, Margin::symmetric(widgets::PAGE_PAD_X, 10), |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("Page {} of {total_pages}", current + 1))
-                                .small()
-                                .color(theme::muted(ui)),
+                            RichText::new(i18n::tf(
+                                "history.pagination.page_of",
+                                &[
+                                    ("current", &i18n::format_number((current + 1) as u64)),
+                                    ("total", &i18n::format_number(total_pages as u64)),
+                                ],
+                            ))
+                            .small()
+                            .color(theme::muted(ui)),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
                             if ui
                                 .add_enabled(
                                     current + 1 < total_pages,
-                                    egui::Button::new("Next").min_size(egui::vec2(0.0, 24.0)),
+                                    egui::Button::new(i18n::t("history.pagination.next"))
+                                        .min_size(egui::vec2(0.0, 24.0)),
                                 )
                                 .clicked()
                             {
@@ -518,7 +552,8 @@ impl HistoryView {
                             if ui
                                 .add_enabled(
                                     current > 0,
-                                    egui::Button::new("Prev").min_size(egui::vec2(0.0, 24.0)),
+                                    egui::Button::new(i18n::t("history.pagination.prev"))
+                                        .min_size(egui::vec2(0.0, 24.0)),
                                 )
                                 .clicked()
                             {
@@ -538,20 +573,24 @@ impl HistoryView {
 
     fn clear_controls(&mut self, ui: &mut Ui) {
         if self.confirm_clear {
-            if ui.button("No").clicked() {
+            if ui.button(i18n::t("history.confirm.no")).clicked() {
                 self.confirm_clear = false;
             }
-            if widgets::danger_button(ui, "Yes, clear").clicked() {
+            if widgets::danger_button(ui, i18n::t("history.confirm.yes_clear")).clicked() {
                 self.confirm_clear = false;
                 self.set_entries(Vec::new());
                 let ctx = ui.ctx().clone();
                 self.clear
                     .spawn(&ctx, || Store::open().and_then(|s| s.clear()));
             }
-            ui.label("Clear all?");
+            ui.label(i18n::t("history.confirm.clear_all"));
         } else if ui
             .add_enabled_ui(!self.clear.running() && !self.entries.is_empty(), |ui| {
-                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Clear history")
+                widgets::icon_danger_button(
+                    ui,
+                    widgets::Icon::Trash,
+                    i18n::t("history.actions.clear_history"),
+                )
             })
             .inner
             .clicked()
@@ -663,12 +702,28 @@ impl HistoryView {
     }
 }
 
+fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Dictation => i18n::t("history.kinds.dictation"),
+        Kind::Ask => i18n::t("history.kinds.ask"),
+        Kind::Translate => i18n::t("history.kinds.translate"),
+        Kind::Polish => i18n::t("history.kinds.polish"),
+        Kind::Inbox => i18n::t("history.kinds.inbox"),
+        Kind::Image => i18n::t("history.kinds.image"),
+        Kind::Screenshot => i18n::t("history.kinds.screenshot"),
+        Kind::Transcribe => i18n::t("history.kinds.transcribe"),
+        Kind::Launcher => i18n::t("history.kinds.launcher"),
+        Kind::VoiceCommand => i18n::t("history.kinds.voice_command"),
+    }
+}
+
 fn badge_text(entry: &Entry) -> String {
     match (entry.kind, &entry.target_language) {
         (Kind::Translate, Some(language)) if !language.is_empty() => {
-            format!("Translate to {language}")
+            let localized = languages::display_name_for_english_name(language);
+            i18n::tf("history.badge.translate_to", &[("language", &localized)])
         }
-        (kind, _) => kind.label().to_string(),
+        (kind, _) => kind_label(kind).to_string(),
     }
 }
 
@@ -700,7 +755,8 @@ pub fn format_duration(ms: u64, decimals: usize) -> String {
     if ms >= 60_000 {
         format_clock(ms)
     } else {
-        format!("{:.decimals$} s", ms as f64 / 1000.0)
+        let value = i18n::format_decimal(ms as f64 / 1000.0, decimals);
+        i18n::tf("history.units.seconds", &[("value", &value)])
     }
 }
 
@@ -725,40 +781,60 @@ pub fn meta_text(timings: &Timings) -> String {
 /// "Recording 7.0 s · Transcription 0.30 s (whisper) · Polish 0.62 s (qwen) ·
 /// Total 0.95 s", naming each step's model when the entry recorded it.
 pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
-    let step = |label: &str, ms: u64, model: &Option<String>| match model {
-        Some(model) => format!("{label} {} ({model})", format_duration(ms, 2)),
-        None => format!("{label} {}", format_duration(ms, 2)),
+    let step = |label: &str, ms: u64, model: &Option<String>| {
+        let duration = format_duration(ms, 2);
+        match model {
+            Some(model) => i18n::tf(
+                "history.timing.step_with_model",
+                &[("label", label), ("duration", &duration), ("model", model)],
+            ),
+            None => i18n::tf(
+                "history.timing.step",
+                &[("label", label), ("duration", &duration)],
+            ),
+        }
     };
     let mut parts = Vec::new();
     if had_speech(timings) {
         // A transcribed file has no recording: only the request's time.
         if timings.audio_ms > 0 {
-            parts.push(format!(
-                "Recording {}",
-                format_duration(timings.audio_ms, 1)
+            let duration = format_duration(timings.audio_ms, 1);
+            parts.push(i18n::tf(
+                "history.timing.step",
+                &[
+                    ("label", i18n::t("history.timing.recording")),
+                    ("duration", &duration),
+                ],
             ));
         }
         parts.push(step(
-            "Transcription",
+            i18n::t("history.timing.transcription"),
             timings.transcribe_ms,
             &entry.stt_model,
         ));
     }
     if let Some(llm) = timings.llm_ms {
         let label = match entry.kind {
-            Kind::Dictation | Kind::Polish => "Polish",
-            Kind::Inbox => "Organize",
-            Kind::Translate => "Translation",
-            Kind::Ask => "Answer",
-            Kind::Image => "Reading",
-            Kind::Screenshot => "Screenshot",
-            Kind::Transcribe => "Result",
-            Kind::Launcher => "Action",
-            Kind::VoiceCommand => "Intent",
+            Kind::Dictation | Kind::Polish => i18n::t("history.timing.polish"),
+            Kind::Inbox => i18n::t("history.timing.organize"),
+            Kind::Translate => i18n::t("history.timing.translation"),
+            Kind::Ask => i18n::t("history.timing.answer"),
+            Kind::Image => i18n::t("history.timing.reading"),
+            Kind::Screenshot => i18n::t("history.timing.screenshot"),
+            Kind::Transcribe => i18n::t("history.timing.result"),
+            Kind::Launcher => i18n::t("history.timing.action"),
+            Kind::VoiceCommand => i18n::t("history.timing.intent"),
         };
         parts.push(step(label, llm, &entry.llm_model));
     }
-    parts.push(format!("Total {}", format_duration(timings.total_ms, 2)));
+    let total_duration = format_duration(timings.total_ms, 2);
+    parts.push(i18n::tf(
+        "history.timing.step",
+        &[
+            ("label", i18n::t("history.timing.total")),
+            ("duration", &total_duration),
+        ],
+    ));
     parts.join(" \u{b7} ")
 }
 
@@ -826,23 +902,37 @@ fn page_items(current: usize, total_pages: usize) -> Vec<PageItem> {
 
 fn summary_text(shown_total: usize, total: usize, range: std::ops::Range<usize>) -> String {
     if shown_total == total {
-        let noun = if total == 1 { "entry" } else { "entries" };
         if range.is_empty() || range.len() == shown_total {
-            format!("{total} {noun}")
+            i18n::tp("history.summary.total", total as u64, &[])
         } else {
-            format!(
-                "Showing {}\u{2013}{} of {total} {noun}",
-                range.start + 1,
-                range.end
+            let start = i18n::format_number((range.start + 1) as u64);
+            let end = i18n::format_number(range.end as u64);
+            i18n::tp(
+                "history.summary.showing_range",
+                total as u64,
+                &[("start", &start), ("end", &end)],
             )
         }
     } else if range.is_empty() || range.len() == shown_total {
-        format!("{shown_total} of {total} entries")
+        let shown = i18n::format_number(shown_total as u64);
+        i18n::tp(
+            "history.summary.filtered_count",
+            total as u64,
+            &[("shown", &shown)],
+        )
     } else {
-        format!(
-            "Showing {}\u{2013}{} of {shown_total} matching ({total} total)",
-            range.start + 1,
-            range.end
+        let start = i18n::format_number((range.start + 1) as u64);
+        let end = i18n::format_number(range.end as u64);
+        let shown = i18n::format_number(shown_total as u64);
+        let total_s = i18n::format_number(total as u64);
+        i18n::tf(
+            "history.summary.showing_filtered_range",
+            &[
+                ("start", &start),
+                ("end", &end),
+                ("shown", &shown),
+                ("total", &total_s),
+            ],
         )
     }
 }
@@ -860,15 +950,15 @@ fn copy_entry_image(file: Option<PathBuf>, image: Option<String>) -> Result<(), 
     let path = match file.filter(|p| p.is_file()) {
         Some(path) => path,
         None => {
-            let name = image.ok_or("No saved screenshot image is available to copy")?;
+            let name = image.ok_or_else(|| i18n::t("history.errors.no_screenshot_to_copy"))?;
             let store = Store::open()?;
             store
                 .image_path(&name)
-                .ok_or("No saved screenshot image is available to copy")?
+                .ok_or_else(|| i18n::t("history.errors.no_screenshot_to_copy"))?
         }
     };
     let decoded = image::open(&path)
-        .map_err(|_| "Could not read the saved screenshot image".to_string())?
+        .map_err(|_| i18n::t("history.errors.read_screenshot_failed").to_string())?
         .to_rgba8();
     let (width, height) = decoded.dimensions();
     output::copy_image(width as usize, height as usize, &decoded.into_raw())
@@ -882,28 +972,59 @@ fn blocks(entry: &Entry) -> Vec<(String, &str)> {
     let said = entry.transcript.as_str();
     let result = entry.output.as_str();
     if !entry.has_distinct_output() {
-        return vec![("Text".into(), result)];
+        return vec![(i18n::t("history.blocks.text").into(), result)];
     }
     let (first, second) = match entry.kind {
-        Kind::Dictation => ("You said".to_string(), "Polished".to_string()),
+        Kind::Dictation => (
+            i18n::t("history.blocks.you_said").to_string(),
+            i18n::t("history.blocks.polished").to_string(),
+        ),
         Kind::Translate => (
-            "You said".to_string(),
+            i18n::t("history.blocks.you_said").to_string(),
             match &entry.target_language {
-                Some(language) if !language.is_empty() => format!("Translation ({language})"),
-                _ => "Translation".to_string(),
+                Some(language) if !language.is_empty() => {
+                    let localized = languages::display_name_for_english_name(language);
+                    i18n::tf(
+                        "history.blocks.translation_lang",
+                        &[("language", &localized)],
+                    )
+                }
+                _ => i18n::t("history.blocks.translation").to_string(),
             },
         ),
-        Kind::Ask => ("Question".to_string(), "Answer".to_string()),
-        Kind::Polish => ("Original".to_string(), "Polished".to_string()),
-        Kind::Inbox => ("You said".to_string(), "Saved note".to_string()),
-        Kind::Image => ("Request".to_string(), "Result".to_string()),
+        Kind::Ask => (
+            i18n::t("history.blocks.question").to_string(),
+            i18n::t("history.blocks.answer").to_string(),
+        ),
+        Kind::Polish => (
+            i18n::t("history.blocks.original").to_string(),
+            i18n::t("history.blocks.polished").to_string(),
+        ),
+        Kind::Inbox => (
+            i18n::t("history.blocks.you_said").to_string(),
+            i18n::t("history.blocks.saved_note").to_string(),
+        ),
+        Kind::Image => (
+            i18n::t("history.blocks.request").to_string(),
+            i18n::t("history.blocks.result").to_string(),
+        ),
         // A follow-up (Summary, a question, ...) ran the language model.
-        Kind::Transcribe if entry.timings.is_some_and(|t| t.llm_ms.is_some()) => {
-            ("Request".to_string(), "Result".to_string())
-        }
-        Kind::Transcribe => ("File".to_string(), "Transcript".to_string()),
-        Kind::Launcher => ("Command".to_string(), "Result".to_string()),
-        Kind::VoiceCommand => ("You said".to_string(), "Action".to_string()),
+        Kind::Transcribe if entry.timings.is_some_and(|t| t.llm_ms.is_some()) => (
+            i18n::t("history.blocks.request").to_string(),
+            i18n::t("history.blocks.result").to_string(),
+        ),
+        Kind::Transcribe => (
+            i18n::t("history.blocks.file").to_string(),
+            i18n::t("history.blocks.transcript").to_string(),
+        ),
+        Kind::Launcher => (
+            i18n::t("history.blocks.command").to_string(),
+            i18n::t("history.blocks.result").to_string(),
+        ),
+        Kind::VoiceCommand => (
+            i18n::t("history.blocks.you_said").to_string(),
+            i18n::t("history.blocks.action").to_string(),
+        ),
         Kind::Screenshot => return Vec::new(),
     };
     if said.trim().is_empty() {
@@ -931,10 +1052,14 @@ fn quiet_button(ui: &mut Ui, text: &str) -> bool {
 
 fn copy_button(ui: &mut Ui, copied: bool) -> bool {
     if copied {
-        ui.label(RichText::new("Copied").small().color(theme::OK));
+        ui.label(
+            RichText::new(i18n::t("common.actions.copied"))
+                .small()
+                .color(theme::OK),
+        );
         false
     } else {
-        widgets::icon_quiet_button(ui, widgets::Icon::Copy, "Copy")
+        widgets::icon_quiet_button(ui, widgets::Icon::Copy, i18n::t("common.actions.copy"))
     }
 }
 
@@ -1039,7 +1164,7 @@ fn expanded_row(
             ui.horizontal(|ui| {
                 header_left(ui, entry, now);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if quiet_button(ui, "Hide") {
+                    if quiet_button(ui, i18n::t("history.actions.hide")) {
                         action = Some(RowAction::Toggle);
                     }
                     if entry.kind == Kind::Screenshot {
@@ -1051,30 +1176,34 @@ fn expanded_row(
                         if let Some(file) = entry.file.as_deref()
                             && Path::new(file).is_file()
                         {
-                            if widgets::icon_quiet_button(ui, widgets::Icon::Folder, "Folder") {
+                            if widgets::icon_quiet_button(
+                                ui,
+                                widgets::Icon::Folder,
+                                i18n::t("history.actions.folder"),
+                            ) {
                                 action = Some(RowAction::RevealFile(PathBuf::from(file)));
                             }
-                            if quiet_button(ui, "Open") {
+                            if quiet_button(ui, i18n::t("common.actions.open")) {
                                 action = Some(RowAction::OpenFile(PathBuf::from(file)));
                             }
                         }
                         if entry.image.is_some()
                             && preview.texture.is_some()
-                            && quiet_button(ui, "Ask AI")
+                            && quiet_button(ui, i18n::t("history.actions.ask_ai"))
                         {
                             action = Some(RowAction::Reopen);
                         }
                     } else if entry.kind == Kind::Polish {
-                        if quiet_button(ui, "Reopen") {
+                        if quiet_button(ui, i18n::t("history.actions.reopen")) {
                             action = Some(RowAction::ReopenPolish);
                         }
                     } else if entry.kind == Kind::Inbox && entry.file.is_some() {
-                        if quiet_button(ui, "Open in Inbox") {
+                        if quiet_button(ui, i18n::t("history.actions.open_in_inbox")) {
                             action = Some(RowAction::ReopenInbox);
                         }
                     } else if entry.image.is_some()
                         && preview.texture.is_some()
-                        && quiet_button(ui, "Reopen")
+                        && quiet_button(ui, i18n::t("history.actions.reopen"))
                     {
                         action = Some(RowAction::Reopen);
                     }
@@ -1113,9 +1242,9 @@ fn expanded_row(
                     let fits = scale >= 1.0 && !preview.expanded;
                     if !fits {
                         let hint = if preview.expanded {
-                            "Click to shrink"
+                            i18n::t("history.preview.shrink_hint")
                         } else {
-                            "Click to show in full"
+                            i18n::t("history.preview.expand_hint")
                         };
                         if response
                             .on_hover_text(hint)
@@ -1127,7 +1256,7 @@ fn expanded_row(
                     }
                 } else if preview.loading {
                     ui.add_space(4.0);
-                    widgets::busy_small(ui, "Loading image…");
+                    widgets::busy_small(ui, i18n::t("history.preview.loading"));
                 }
             }
             if entry.kind == Kind::Screenshot {
@@ -1204,10 +1333,10 @@ fn limit_values(current: u32) -> Vec<u32> {
 pub fn relative_time(now: u64, at: u64) -> String {
     let secs = now.saturating_sub(at);
     match secs {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86399 => format!("{} h ago", secs / 3600),
-        _ => format!("{} d ago", secs / 86400),
+        0..=59 => i18n::t("history.time.just_now").into(),
+        60..=3599 => i18n::tp("history.time.minutes_ago", secs / 60, &[]),
+        3600..=86399 => i18n::tp("history.time.hours_ago", secs / 3600, &[]),
+        _ => i18n::tp("history.time.days_ago", secs / 86400, &[]),
     }
 }
 

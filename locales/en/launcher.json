@@ -1,0 +1,133 @@
+{
+  "voice": "Voice",
+  "search_hint": "Search apps, commands, + note, or ? ask AI…",
+  "indexing": "Indexing installed apps…",
+  "empty": "No matching apps or commands",
+  "ask_ai": "Ask AI",
+  "you_said": "You said: \"{text}\"",
+  "footer": {
+    "close_running": "Close running",
+    "choose": "Choose"
+  },
+  "confirm": {
+    "title": "Confirm system action",
+    "warning": "This affects your desktop session and may close open apps.",
+    "cancel": "Cancel (Esc)",
+    "question": {
+      "sleep": "Put this computer to sleep?",
+      "reboot": "Restart this computer?",
+      "shutdown": "Shut down this computer?",
+      "logout": "Log out of your desktop session?"
+    },
+    "button": {
+      "sleep": "Sleep",
+      "reboot": "Restart",
+      "shutdown": "Shut down",
+      "logout": "Log out"
+    }
+  },
+  "ai": {
+    "back": "Back (Esc)",
+    "thinking": "Thinking…",
+    "open_in_ask": "Open in Ask"
+  },
+  "category": {
+    "running": "Running",
+    "app": "App",
+    "system": "System",
+    "volume": "Volume",
+    "ai": "AI"
+  },
+  "tools": {
+    "dictation": "Voice typing",
+    "ask": "Ask (voice)",
+    "translate": "Translate (voice)",
+    "polish": "Polish selected text",
+    "voice_edit": "Voice edit selected text",
+    "inbox_capture": "Capture voice note",
+    "inbox": "Voice Inbox",
+    "read_screen_area": "Read screen area",
+    "read_screen_full": "Read full screen",
+    "screenshot_area": "Screenshot area",
+    "screenshot_full": "Full screen screenshot",
+    "transcribe": "Transcribe audio file",
+    "shortcuts": "Keyboard shortcuts"
+  },
+  "action": {
+    "focus_app": "Switch to {name}",
+    "close_app": "Close {name}",
+    "set_volume": "Set volume to {percent}%",
+    "raise_volume": "Raise volume by {percent}%",
+    "lower_volume": "Lower volume by {percent}%",
+    "mute": "Mute audio",
+    "unmute": "Unmute audio",
+    "toggle_mute": "Toggle mute",
+    "lock_screen": "Lock screen",
+    "sleep": "Sleep",
+    "reboot": "Restart computer",
+    "shutdown": "Shut down computer",
+    "logout": "Log out",
+    "add_note": "Save to Voice Inbox: {note}",
+    "ask_ai": "Ask AI: {question}",
+    "sub": {
+      "launch_app": "Launch application",
+      "focus_app": "Bring running window to front",
+      "close_app": {
+        "one": "Close running window gracefully",
+        "other": "Close {count} open windows gracefully"
+      },
+      "volume": "System output volume",
+      "audio": "System audio",
+      "lock_screen": "Lock the current desktop session",
+      "sleep": "Suspend computer (asks for confirmation)",
+      "reboot": "Restart computer (asks for confirmation)",
+      "shutdown": "Power off computer (asks for confirmation)",
+      "logout": "End desktop session (asks for confirmation)",
+      "tool": "MyAIBuddy tool",
+      "add_note": "Save as a Markdown note in your Voice Inbox",
+      "ask_ai": "Answer with your configured language model"
+    }
+  },
+  "running": {
+    "open_windows": {
+      "one": "Switch to open window",
+      "other": "{count} open windows"
+    }
+  },
+  "search": {
+    "note_sub": "Save as a Markdown note without leaving your app",
+    "ai_inline_sub": "Answer inline with your language model",
+    "ai_fallback_sub": "Ask your configured language model",
+    "generic_running": "{name} · Running",
+    "app_running": "Application · Running",
+    "app": "Application"
+  },
+  "disabled": {
+    "apps": "Launching and switching apps",
+    "close_apps": "Closing running apps",
+    "volume": "Volume and mute controls",
+    "lock_screen": "Screen lock",
+    "power": "Power and session actions",
+    "ai": "Ask AI from launcher"
+  },
+  "clarify": {
+    "launch": "Which app should I start for \"{target}\"?",
+    "close": "Which running app should I close for \"{target}\"?",
+    "focus": "Which window should I switch to for \"{target}\"?",
+    "fallback_question": "Which action did you mean?"
+  },
+  "errors": {
+    "disabled": "{what} is turned off in Settings → Launcher & OS",
+    "app_unavailable": "Application {name} is no longer available",
+    "tool_internal": "Internal error: tool actions are handled by the engine",
+    "not_running": "{name} is not currently running",
+    "llm_parse": "Could not understand that command safely",
+    "llm_no_command": "No matching command found",
+    "llm_no_match": "Could not match that to an available command",
+    "llm_unsupported": "That command is not supported",
+    "app_not_installed": "That application is not installed",
+    "app_not_running": "That application is not currently running",
+    "volume_range": "Volume must be between 0% and 100%",
+    "volume_delta_range": "Volume change must be between -100% and 100%"
+  }
+}

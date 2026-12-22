@@ -1,0 +1,158 @@
+{
+  "header": {
+    "title": "Sprach-Posteingang",
+    "folder": "Ordner",
+    "open_folder_tooltip": "Notizenordner öffnen",
+    "open_folder_tooltip_path": "Notizenordner öffnen ({path})",
+    "note": "Notiz",
+    "speak": "Sprechen",
+    "speak_start_tooltip": "Neue Notiz in den Sprach-Posteingang sprechen",
+    "speak_stop_tooltip": "Aufnahme stoppen und im Sprach-Posteingang speichern"
+  },
+  "tabs": {
+    "inbox": "Posteingang ({count})",
+    "tasks": "Aufgaben ({count})",
+    "pinned": "Angeheftet ({count})",
+    "archived": "Archiviert ({count})"
+  },
+  "search": {
+    "placeholder": "Notizen oder #Tags suchen… (/)"
+  },
+  "footer": {
+    "open_count": {
+      "one": "{count} offen",
+      "other": "{count} offen"
+    },
+    "capture": "Erfassen",
+    "prompt": "Prompt",
+    "pin": "Anheften",
+    "new": "Neu"
+  },
+  "feed": {
+    "loading": "Notizen werden geladen…"
+  },
+  "actions": {
+    "dismiss": "Ausblenden"
+  },
+  "hints": {
+    "to_save": "zum Speichern",
+    "to_cancel": "zum Abbrechen"
+  },
+  "undo": {
+    "updated": "„{title}“ aktualisiert",
+    "archived": "„{title}“ archiviert",
+    "restored": "„{title}“ wiederhergestellt"
+  },
+  "composer": {
+    "placeholder": "Kurzen Gedanken, Aufgabe (`- [ ] …`) oder #Tag erfassen…",
+    "save": "Notiz speichern"
+  },
+  "digest": {
+    "working": "Wird zusammengefasst…",
+    "button": "Zusammenfassen",
+    "tooltip": "Offene Notizen gruppieren und eine gemeinsame Aufgabenliste erstellen",
+    "tooltip_no_llm": "Richte in den Einstellungen ein Sprachmodell ein, um offene Notizen zusammenzufassen",
+    "badge": "Übersicht",
+    "title": "Zusammenfassung & Aufgaben",
+    "save_as_note": "Als Notiz speichern",
+    "note_title": "Posteingang-Zusammenfassung"
+  },
+  "card": {
+    "pinned": "Angeheftet",
+    "source_voice": "Sprache",
+    "source_typed": "Notiz",
+    "pin": "Anheften",
+    "unpin": "Lösen",
+    "voice": "Sprache",
+    "voice_edit": "Sprachbearbeitung",
+    "voice_edit_stop_tooltip": "Aufnahme stoppen und diese Notiz aktualisieren",
+    "voice_edit_tooltip": "Änderungen direkt in diese Notiz sprechen (z. B. „Milch & Eier hinzufügen“)",
+    "prompt": "Prompt",
+    "prompt_tooltip": "Prompt eintippen oder sprechen, um diese Notiz direkt zu aktualisieren (a)",
+    "polish": "Feinschliff",
+    "polish_tooltip": "Diese Notiz in Feinschliff öffnen, um sie als Nachricht oder E-Mail zu verfeinern",
+    "read": "Vorlesen",
+    "confirm_delete": "Löschen?",
+    "confirm_no": "Nein"
+  },
+  "history": {
+    "raw_transcript": "Rohtranskript",
+    "history_and_transcript": {
+      "one": "Verlauf & Transkript ({count})",
+      "other": "Verlauf & Transkript ({count})"
+    },
+    "edit_history": {
+      "one": "Änderungsverlauf ({count})",
+      "other": "Änderungsverlauf ({count})"
+    },
+    "quoted_instruction": "„{instruction}“",
+    "before": "Vorher: {preview}",
+    "original_transcript": "Ursprüngliches Sprachtranskript"
+  },
+  "revision": {
+    "voice_edit": "Sprachbearbeitung",
+    "prompt": "KI-Prompt",
+    "manual": "Manuell bearbeitet",
+    "restore": "Wiederhergestellt"
+  },
+  "prompt": {
+    "updating": "Notiz wird mit KI aktualisiert…",
+    "placeholder": "KI bitten, diese Notiz zu aktualisieren… (z. B. Milch & Eier hinzufügen)",
+    "mic_start_tooltip": "Sprich, wie du diese Notiz aktualisieren möchtest",
+    "mic_stop_tooltip": "Aufnahme stoppen und gesprochene Änderung anwenden",
+    "update": "Aktualisieren",
+    "update_tooltip": "Diesen Prompt auf die Notiz anwenden ({key})",
+    "update_tooltip_no_llm": "Richte in den Einstellungen ein Sprachmodell ein, um Notizen per Prompt zu bearbeiten"
+  },
+  "editor": {
+    "title_placeholder": "Titel",
+    "body_placeholder": "Notiztext (Markdown, `- [ ]`-Aufgaben)",
+    "tags_placeholder": "Tags (durch Komma oder Leerzeichen getrennt, z. B. arbeit, idee)"
+  },
+  "empty": {
+    "inbox_zero_title": "Posteingang leer",
+    "inbox_empty_title": "Dein Sprach-Posteingang ist leer",
+    "inbox_zero_no_hotkey": "Alles erledigt. Klicke oben auf Sprechen oder tippe + <notiz> im Schnellstarter, um Gedanken ohne Unterbrechung zu erfassen.",
+    "inbox_empty_no_hotkey": "Klicke oben auf Sprechen oder tippe + <notiz> im Schnellstarter, um Gedanken ohne Unterbrechung zu erfassen.",
+    "inbox_zero_hotkey_prefix": "Alles erledigt. Drücke",
+    "inbox_empty_hotkey_prefix": "Drücke",
+    "inbox_hotkey_suffix": "überall, um eine Sprachnotiz zu erfassen, ohne deine App zu verlassen, oder tippe + <notiz> im Schnellstarter.",
+    "no_matches_title": "Keine passenden Notizen",
+    "no_matches_body": "Versuche einen anderen Suchbegriff oder entferne den aktiven #Tag-Filter.",
+    "tasks_title": "Keine offenen Aufgaben",
+    "tasks_body": "Sprachnotizen mit Aufgaben oder manuelle `- [ ]`-Checklisten erscheinen hier automatisch.",
+    "pinned_title": "Keine angehefteten Notizen",
+    "pinned_body": "Hefte wichtige Gedanken oder aktive Checklisten an, um sie oben zu halten.",
+    "archived_title": "Noch nichts archiviert",
+    "archived_body": "Markiere erledigte Notizen im Posteingang als Fertig, sobald du sie bearbeitet hast.",
+    "speak_note": "Notiz sprechen",
+    "type_note": "Notiz tippen"
+  },
+  "groups": {
+    "pinned": "Angeheftet",
+    "today": "Heute",
+    "yesterday": "Gestern",
+    "this_week": "Diese Woche",
+    "older": "Älter"
+  },
+  "time": {
+    "just_now": "Gerade eben",
+    "minutes_ago": {
+      "one": "vor {count} Min.",
+      "other": "vor {count} Min."
+    },
+    "hours_ago": {
+      "one": "vor {count} Std.",
+      "other": "vor {count} Std."
+    },
+    "days_ago": {
+      "one": "vor {count} Tag",
+      "other": "vor {count} Tagen"
+    }
+  },
+  "errors": {
+    "load_stopped": "Das Laden des Sprach-Posteingangs wurde unerwartet beendet",
+    "digest_stopped": "Das Zusammenfassen des Posteingangs wurde unerwartet beendet",
+    "update_stopped": "Das Aktualisieren der Notiz wurde unerwartet beendet"
+  }
+}

@@ -1,0 +1,120 @@
+{
+  "sample_text": "Hallo! So klinge ich. Ich kann markierten Text, Antworten und alles, was du einfügst, vorlesen.",
+  "option_cloned": "{name} (geklont)",
+  "speed": {
+    "normal": "Normal"
+  },
+  "pause": {
+    "none": "Keine",
+    "short": "Kurz ({seconds} s)",
+    "natural": "Natürlich ({seconds} s)",
+    "medium": "Mittel ({seconds} s)",
+    "long": "Lang ({seconds} s)",
+    "very_long": "Sehr lang ({seconds} s)",
+    "custom_ms": "{ms} ms"
+  },
+  "errors": {
+    "test_stopped": "Der Test wurde unerwartet beendet",
+    "list_stopped": "Das Abrufen der Stimmen wurde unerwartet beendet",
+    "delete_stopped": "Das Löschen wurde unerwartet beendet"
+  },
+  "server": {
+    "group": "Sprachausgabe-Server",
+    "same_server": "Gleicher Server wie Spracherkennung",
+    "same_server_hint": "Nutzt die URL und den API-Schlüssel des Spracherkennungs-Servers.",
+    "url": "Server-URL",
+    "endpoint_note": "Jeder Server mit einem OpenAI-kompatiblen /audio/speech-Endpunkt.",
+    "authentication": "Authentifizierung",
+    "connection": "Verbindung"
+  },
+  "playback": {
+    "group": "Wiedergabe",
+    "edit_hotkeys": "Tastenkürzel bearbeiten",
+    "reader_window": "Vorlesefenster",
+    "reader_hint_no_hotkey": "Text zum Vorlesen einfügen oder als Audio speichern.",
+    "reader_hint_prefix": "Drücke",
+    "reader_hint_suffix": "zum Vorlesen von markiertem Text (erneut zum Stoppen), oder öffnen zum Einfügen.",
+    "normalize": "Lautstärke automatisch angleichen",
+    "normalize_hint": "Gleicht leise Stimmen an die normale Systemlautstärke an.",
+    "try_it": "Ausprobieren",
+    "try_it_hint": "Liest ein kurzes Beispiel mit dieser Stimme, Geschwindigkeit und Lautstärke vor.",
+    "resume": "Fortsetzen",
+    "pause": "Pause",
+    "play": "Abspielen",
+    "voice_model": "Stimmmodell",
+    "configure": "Einrichten"
+  },
+  "behavior": {
+    "group": "Vorleseverhalten",
+    "paragraph_pause": "Absatzpause",
+    "paragraph_pause_hint": "Kurze Stille zwischen Absätzen.",
+    "clean_text": "Markdown & Links bereinigen",
+    "clean_text_hint": "Überspringt Formatierungszeichen und liest reine URLs als „Link“ vor.",
+    "read_answers": "Antworten aus „Fragen“ vorlesen",
+    "read_answers_hint": "Antworten werden vorgelesen, sobald sie eintreffen.",
+    "read_image_results": "Bildschirm- & Bildergebnisse vorlesen",
+    "read_image_results_hint": "Werden automatisch nach einer Bildschirmabfrage vorgelesen.",
+    "read_polish_results": "Überarbeiteten Text vorlesen",
+    "read_polish_results_hint": "Wird automatisch nach dem Feinschliff vorgelesen."
+  },
+  "controls": {
+    "voice": "Stimme",
+    "voice_hint": "Gib eine dem Server bekannte Stimme ein oder klone unten eine.",
+    "speed": "Geschwindigkeit",
+    "volume": "Lautstärke",
+    "volume_hint": "Verstärkt bis zu 300 % ohne Übersteuerung."
+  },
+  "library": {
+    "group": "Geklonte Stimmen",
+    "url": "Stimmbibliothek-URL",
+    "url_hint": "Optional. Dort werden geklonte Stimmen auf deinem Server gespeichert.",
+    "found": "Auf deinem Server gefunden",
+    "use": "Verwenden",
+    "searching": "Suche auf deinem Server…",
+    "url_example": "Zum Beispiel {url}.",
+    "keep": "Behalten",
+    "confirm_delete": "Endgültig löschen?",
+    "in_use": "Aktiv",
+    "preview_hint": "Ein Beispiel mit dieser Stimme anhören",
+    "loading": "Stimmen werden geladen…",
+    "empty": "Noch keine geklonten Stimmen.",
+    "count": {
+      "one": "{count} geklonte Stimme",
+      "other": "{count} geklonte Stimmen"
+    },
+    "hide": "Ausblenden",
+    "clone_button": "Stimme klonen…"
+  },
+  "clone": {
+    "group": "Stimme klonen",
+    "default_name": "Meine Stimme",
+    "name": "Name",
+    "consent": "Das ist meine eigene Stimme, oder die sprechende Person hat dem Klonen zugestimmt.",
+    "privacy_note": "Die Aufnahme geht an dein Sprachmodell für das Transkript und anschließend an die Stimmbibliothek.",
+    "recording": "Aufnahme",
+    "recording_progress": "Aufnahme… {duration} (stoppt automatisch bei {max})",
+    "recording_hint": "5 bis 30 Sekunden klare Sprache ohne Musik oder Nebengeräusche.",
+    "recorded_label": "Aufgenommen, {duration}",
+    "open_file": "Datei öffnen…",
+    "record": "Aufnehmen",
+    "record_again": "Neu aufnehmen",
+    "listen": "Anhören",
+    "listen_hint": "Referenzaufnahme vor dem Erstellen abspielen",
+    "transcript": "Transkript",
+    "transcript_hint_busy": "Aufnahme wird transkribiert…",
+    "transcript_hint": "Der genaue Wortlaut der Aufnahme.",
+    "transcribing": "Transkribiere…",
+    "creating": "Stimme wird erstellt…",
+    "create_button": "Stimme erstellen",
+    "created": "„{name}“ wurde erstellt und ausgewählt.",
+    "error_too_short": "Nimm mindestens {seconds} Sekunden Sprache auf",
+    "error_too_large": "Die Datei ist größer als 25 MB; verwende eine Aufnahme unter einer Minute",
+    "error_start_recording": "Aufnahme konnte nicht gestartet werden: {error}",
+    "error_recording_stopped": "Aufnahme wurde unerwartet beendet",
+    "error_preview_stopped": "Die Wiedergabe der Aufnahme wurde unerwartet beendet",
+    "error_open_stopped": "Das Öffnen der Datei wurde unerwartet beendet",
+    "error_transcribe_stopped": "Die Transkription wurde unerwartet beendet",
+    "error_transcribe_failed": "Die Aufnahme konnte nicht transkribiert werden ({error}); gib den gesprochenen Text unten ein",
+    "error_create_stopped": "Das Erstellen der Stimme wurde unerwartet beendet"
+  }
+}

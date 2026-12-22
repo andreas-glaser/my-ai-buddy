@@ -1,0 +1,120 @@
+{
+  "sample_text": "Hello! This is how I sound. I can read your selected text, answers, and anything you paste.",
+  "option_cloned": "{name} (cloned)",
+  "speed": {
+    "normal": "Normal"
+  },
+  "pause": {
+    "none": "None",
+    "short": "Short ({seconds} s)",
+    "natural": "Natural ({seconds} s)",
+    "medium": "Medium ({seconds} s)",
+    "long": "Long ({seconds} s)",
+    "very_long": "Very long ({seconds} s)",
+    "custom_ms": "{ms} ms"
+  },
+  "errors": {
+    "test_stopped": "The test stopped unexpectedly",
+    "list_stopped": "Listing the voices stopped unexpectedly",
+    "delete_stopped": "Deleting stopped unexpectedly"
+  },
+  "server": {
+    "group": "Text-to-speech server",
+    "same_server": "Same server as speech",
+    "same_server_hint": "Uses the speech server's URL and API key.",
+    "url": "Server URL",
+    "endpoint_note": "Any server with an OpenAI-style /audio/speech endpoint.",
+    "authentication": "Authentication",
+    "connection": "Connection"
+  },
+  "playback": {
+    "group": "Playback",
+    "edit_hotkeys": "Edit hotkeys",
+    "reader_window": "Read aloud window",
+    "reader_hint_no_hotkey": "Paste text to read aloud, or save it as audio.",
+    "reader_hint_prefix": "Press",
+    "reader_hint_suffix": "to read selected text (again to stop), or open to paste text.",
+    "normalize": "Auto-normalize loudness",
+    "normalize_hint": "Evens out quiet voices so speech matches normal desktop volume.",
+    "try_it": "Try it",
+    "try_it_hint": "Reads a short sample with this voice, speed, and volume.",
+    "resume": "Resume",
+    "pause": "Pause",
+    "play": "Play",
+    "voice_model": "Voice model",
+    "configure": "Configure"
+  },
+  "behavior": {
+    "group": "Reading behavior",
+    "paragraph_pause": "Paragraph pause",
+    "paragraph_pause_hint": "Brief silence between paragraphs.",
+    "clean_text": "Clean Markdown & links",
+    "clean_text_hint": "Skips formatting marks and reads bare URLs as “link”.",
+    "read_answers": "Read Ask answers aloud",
+    "read_answers_hint": "Answers are spoken as they arrive.",
+    "read_image_results": "Read screen & image results",
+    "read_image_results_hint": "Spoken automatically when a screen read finishes.",
+    "read_polish_results": "Read polished text",
+    "read_polish_results_hint": "Spoken automatically when a polish finishes."
+  },
+  "controls": {
+    "voice": "Voice",
+    "voice_hint": "Type a voice the server knows, or clone one below.",
+    "speed": "Speed",
+    "volume": "Volume",
+    "volume_hint": "Boosts up to 300% without clipping."
+  },
+  "library": {
+    "group": "Cloned voices",
+    "url": "Voice library URL",
+    "url_hint": "Optional. Where cloned voices are kept on your server.",
+    "found": "Found one on your server",
+    "use": "Use",
+    "searching": "Looking for one on your server…",
+    "url_example": "Such as {url}.",
+    "keep": "Keep",
+    "confirm_delete": "Delete for good?",
+    "in_use": "In use",
+    "preview_hint": "Hear a sample in this voice",
+    "loading": "Loading your voices…",
+    "empty": "No cloned voices yet.",
+    "count": {
+      "one": "{count} cloned voice",
+      "other": "{count} cloned voices"
+    },
+    "hide": "Hide",
+    "clone_button": "Clone a voice…"
+  },
+  "clone": {
+    "group": "Clone a voice",
+    "default_name": "My voice",
+    "name": "Name",
+    "consent": "This is my own voice, or the speaker agreed to have it cloned.",
+    "privacy_note": "The recording goes to your speech model to fill in the transcript, then to the voice library.",
+    "recording": "Recording",
+    "recording_progress": "Recording… {duration} (stops by itself at {max})",
+    "recording_hint": "5 to 30 seconds of clear speech, without music or noise.",
+    "recorded_label": "Recorded, {duration}",
+    "open_file": "Open file…",
+    "record": "Record",
+    "record_again": "Record again",
+    "listen": "Listen",
+    "listen_hint": "Play back your reference recording before creating",
+    "transcript": "Transcript",
+    "transcript_hint_busy": "Transcribing the recording…",
+    "transcript_hint": "The exact words spoken in the recording.",
+    "transcribing": "Transcribing…",
+    "creating": "Creating the voice…",
+    "create_button": "Create voice",
+    "created": "Created “{name}” and chose it.",
+    "error_too_short": "Record at least {seconds} seconds of speech",
+    "error_too_large": "The file is over 25 MB; use a recording of under a minute",
+    "error_start_recording": "Could not start recording: {error}",
+    "error_recording_stopped": "Recording stopped unexpectedly",
+    "error_preview_stopped": "Playing the sample stopped unexpectedly",
+    "error_open_stopped": "Opening the file stopped unexpectedly",
+    "error_transcribe_stopped": "Transcribing stopped unexpectedly",
+    "error_transcribe_failed": "Could not transcribe the recording ({error}); type its words below",
+    "error_create_stopped": "Creating the voice stopped unexpectedly"
+  }
+}

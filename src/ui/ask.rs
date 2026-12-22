@@ -7,7 +7,7 @@ use eframe::egui::{self, RichText, Ui};
 use super::theme::{self, ERROR, OK};
 use super::widgets;
 use crate::engine::{AskContent, Command, Shared};
-use crate::output;
+use crate::{i18n, output};
 
 pub const SIZE: [f32; 2] = [540.0, 380.0];
 const COPIED_SHOWN: Duration = Duration::from_millis(1500);
@@ -41,14 +41,14 @@ pub fn show(
     shared: &Shared,
 ) -> bool {
     if std::mem::take(&mut state.focus) {
-        super::focus::activate(ui.ctx(), super::ASK_TITLE);
+        super::focus::activate(ui.ctx(), super::ask_title());
     }
     let mut close = super::close_requested(ui) || ui.input(|i| i.key_pressed(egui::Key::Escape));
     let fill = egui::Color32::TRANSPARENT;
     let dark = theme::is_dark(ui);
 
     widgets::overlay_shell(ui, |ui| {
-        close |= widgets::overlay_header(ui, "Ask", |_| {});
+        close |= widgets::overlay_header(ui, i18n::t("common.tray.ask"), |_| {});
         egui::Panel::bottom("ask-actions")
             .show_separator_line(false)
             .frame(
@@ -59,7 +59,12 @@ pub fn show(
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Ok(answer) = &content.answer
-                        && widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked()
+                        && widgets::icon_primary_button(
+                            ui,
+                            widgets::Icon::Copy,
+                            i18n::t("common.actions.copy"),
+                        )
+                        .clicked()
                     {
                         match output::copy_text(answer) {
                             Ok(()) => {
@@ -71,9 +76,9 @@ pub fn show(
                     }
                     if let Ok(answer) = &content.answer {
                         let (icon, label) = if reading {
-                            (widgets::Icon::Stop, "Stop")
+                            (widgets::Icon::Stop, i18n::t("common.actions.stop"))
                         } else {
-                            (widgets::Icon::Speaker, "Read aloud")
+                            (widgets::Icon::Speaker, i18n::t("common.actions.read_aloud"))
                         };
                         if widgets::icon_button_labeled(ui, icon, label).clicked() {
                             shared.send(if reading {
@@ -85,7 +90,7 @@ pub fn show(
                     }
                     if let Some(at) = state.copied_at {
                         if at.elapsed() < COPIED_SHOWN {
-                            ui.colored_label(OK, "Copied");
+                            ui.colored_label(OK, i18n::t("common.actions.copied"));
                             ui.ctx().request_repaint_after(COPIED_SHOWN);
                         } else {
                             state.copied_at = None;
@@ -95,8 +100,13 @@ pub fn show(
                         ui.colored_label(ERROR, e);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0)
-                            .clicked()
+                        if widgets::icon_button_sized(
+                            ui,
+                            widgets::Icon::Close,
+                            i18n::t("common.actions.close"),
+                            76.0,
+                        )
+                        .clicked()
                         {
                             close = true;
                         }
@@ -112,7 +122,11 @@ pub fn show(
             )
             .show(ui, |ui| {
                 if let Some(question) = &content.question {
-                    ui.label(RichText::new("You asked").small().color(theme::muted(ui)));
+                    ui.label(
+                        RichText::new(i18n::t("overlays.ask.you_asked"))
+                            .small()
+                            .color(theme::muted(ui)),
+                    );
                     ui.add(egui::Label::new(RichText::new(question).strong()).wrap());
                     ui.add_space(10.0);
                 }

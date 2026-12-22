@@ -8,6 +8,11 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
+
+/// Sorted snapshot of watched application directory paths and their modification
+/// times (`None` when a candidate directory does not exist yet).
+pub type DirFingerprint = Vec<(PathBuf, Option<SystemTime>)>;
 
 /// Maximum bytes read when loading an application icon file.
 const MAX_ICON_BYTES: u64 = 2 * 1024 * 1024;
@@ -120,6 +125,47 @@ pub fn scan_installed_apps() -> Vec<AppEntry> {
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         Vec::new()
+    }
+}
+
+/// Returns a lightweight, deterministic snapshot of directory existence and
+/// modification times across the platform's watched application directories.
+pub fn app_dirs_fingerprint() -> DirFingerprint {
+    #[cfg(target_os = "linux")]
+    let mut fp = linux_app_dirs_fingerprint();
+    #[cfg(target_os = "macos")]
+    let mut fp = macos_app_dirs_fingerprint();
+    #[cfg(target_os = "windows")]
+    let mut fp = windows_app_dirs_fingerprint();
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let mut fp = DirFingerprint::new();
+    fp.sort_by(|a, b| a.0.cmp(&b.0));
+    fp.dedup_by(|a, b| a.0 == b.0);
+    fp
+}
+
+fn dir_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_dir())
+        .and_then(|m| m.modified().ok())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn collect_shallow_dir_fingerprint(
+    root: &Path,
+    recurse: impl Fn(&Path) -> bool,
+    out: &mut DirFingerprint,
+) {
+    out.push((root.to_path_buf(), dir_mtime(root)));
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && recurse(&path) {
+            out.push((path.clone(), dir_mtime(&path)));
+        }
     }
 }
 
@@ -288,11 +334,11 @@ fn command_exists_in_path(program: &str) -> bool {
 // ------------------------------------------------------------ Linux desktop entries
 
 #[cfg(target_os = "linux")]
-fn linux_desktop_dirs() -> Vec<PathBuf> {
+fn linux_candidate_desktop_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let mut seen = HashSet::new();
     let mut push = |p: PathBuf| {
-        if seen.insert(p.clone()) && p.is_dir() {
+        if seen.insert(p.clone()) {
             dirs.push(p);
         }
     };
@@ -319,6 +365,23 @@ fn linux_desktop_dirs() -> Vec<PathBuf> {
         push(PathBuf::from(standard));
     }
     dirs
+}
+
+#[cfg(target_os = "linux")]
+fn linux_desktop_dirs() -> Vec<PathBuf> {
+    linux_candidate_desktop_dirs()
+        .into_iter()
+        .filter(|p| p.is_dir())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn linux_app_dirs_fingerprint() -> DirFingerprint {
+    let mut fp = DirFingerprint::new();
+    for root in linux_candidate_desktop_dirs() {
+        collect_shallow_dir_fingerprint(&root, |_| true, &mut fp);
+    }
+    fp
 }
 
 #[cfg(target_os = "linux")]
@@ -1073,22 +1136,43 @@ fn linux_close_window(win: u32) -> Result<(), String> {
 
 // ------------------------------------------------------------ macOS apps
 
+#[cfg(any(target_os = "macos", test))]
+fn is_macos_app_bundle(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+        && path.is_dir()
+}
+
 #[cfg(target_os = "macos")]
-fn macos_scan_bundles() -> Vec<AppEntry> {
-    let mut dirs = vec![
-        (PathBuf::from("/Applications"), None),
-        (PathBuf::from("/System/Applications"), None),
-        (
-            PathBuf::from("/System/Applications/Utilities"),
-            Some("Utility"),
-        ),
-    ];
-    if let Some(home) = std::env::var_os("HOME") {
+fn macos_app_dirs() -> Vec<(PathBuf, Option<&'static str>)> {
+    let mut dirs = vec![(PathBuf::from("/Applications"), None)];
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
         dirs.push((PathBuf::from(home).join("Applications"), None));
     }
+    // List Utilities before /System/Applications so Utilities apps keep their category.
+    dirs.push((
+        PathBuf::from("/System/Applications/Utilities"),
+        Some("Utility"),
+    ));
+    dirs.push((PathBuf::from("/System/Applications"), None));
+    dirs
+}
+
+#[cfg(target_os = "macos")]
+fn macos_app_dirs_fingerprint() -> DirFingerprint {
+    let mut fp = DirFingerprint::new();
+    for (root, _) in macos_app_dirs() {
+        collect_shallow_dir_fingerprint(&root, |p| !is_macos_app_bundle(p), &mut fp);
+    }
+    fp
+}
+
+#[cfg(target_os = "macos")]
+fn macos_scan_bundles() -> Vec<AppEntry> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
-    for (dir, category) in dirs {
+    for (dir, category) in macos_app_dirs() {
         macos_collect_dir(&dir, 0, category, &mut seen, &mut apps);
     }
     let finder = PathBuf::from("/System/Library/CoreServices/Finder.app");
@@ -1110,7 +1194,7 @@ fn macos_scan_bundles() -> Vec<AppEntry> {
     apps
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn macos_collect_dir(
     dir: &Path,
     depth: u8,
@@ -1123,7 +1207,7 @@ fn macos_collect_dir(
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) == Some("app") {
+        if is_macos_app_bundle(&path) {
             let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
@@ -1264,7 +1348,10 @@ pub(crate) fn short_windows_app_name(title: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_scan_start_menu() -> Vec<AppEntry> {
+const WINDOWS_MAX_DEPTH: u8 = 5;
+
+#[cfg(target_os = "windows")]
+fn windows_start_menu_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(program_data) = std::env::var_os("ProgramData").filter(|v| !v.is_empty()) {
         roots.push(PathBuf::from(program_data).join(r"Microsoft\Windows\Start Menu\Programs"));
@@ -1272,9 +1359,43 @@ fn windows_scan_start_menu() -> Vec<AppEntry> {
     if let Some(app_data) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
         roots.push(PathBuf::from(app_data).join(r"Microsoft\Windows\Start Menu\Programs"));
     }
+    roots
+}
+
+#[cfg(target_os = "windows")]
+fn windows_app_dirs_fingerprint() -> DirFingerprint {
+    let mut fp = DirFingerprint::new();
+    for root in windows_start_menu_roots() {
+        windows_collect_dir_fingerprint(&root, 0, &mut fp);
+    }
+    fp
+}
+
+#[cfg(target_os = "windows")]
+fn windows_collect_dir_fingerprint(dir: &Path, depth: u8, out: &mut DirFingerprint) {
+    out.push((dir.to_path_buf(), dir_mtime(dir)));
+    if depth >= WINDOWS_MAX_DEPTH {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() || !file_type.is_dir() {
+            continue;
+        }
+        windows_collect_dir_fingerprint(&entry.path(), depth + 1, out);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_scan_start_menu() -> Vec<AppEntry> {
     let mut seen_names = HashSet::new();
     let mut apps = Vec::new();
-    for root in roots {
+    for root in windows_start_menu_roots() {
         windows_collect_shortcuts(&root, 0, &mut seen_names, &mut apps);
     }
     apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower));
@@ -1288,7 +1409,6 @@ fn windows_collect_shortcuts(
     seen_names: &mut HashSet<String>,
     out: &mut Vec<AppEntry>,
 ) {
-    const MAX_DEPTH: u8 = 5;
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1301,7 +1421,7 @@ fn windows_collect_shortcuts(
         }
         let path = entry.path();
         if file_type.is_dir() {
-            if depth < MAX_DEPTH {
+            if depth < WINDOWS_MAX_DEPTH {
                 windows_collect_shortcuts(&path, depth + 1, seen_names, out);
             }
             continue;
@@ -1622,6 +1742,72 @@ Exec=firefox --new-window
         assert!(!is_ignored_windows_shortcut("Helper Utility"));
         assert!(!is_ignored_windows_shortcut("Phelps Notes"));
         assert!(!is_ignored_windows_shortcut("Manuale"));
+    }
+
+    #[test]
+    fn macos_collect_dir_filters_invalid_bundles_and_handles_case_insensitivity() {
+        let tmp = std::env::temp_dir().join(format!(
+            "my-ai-buddy-macos-scan-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("Brave Browser.app")).expect("create brave dir");
+        std::fs::create_dir_all(tmp.join("Uppercase.APP")).expect("create uppercase dir");
+        std::fs::create_dir_all(tmp.join("MyAIBuddy.app")).expect("create self dir");
+        std::fs::create_dir_all(tmp.join("Utilities/Disk Tool.app")).expect("create nested dir");
+        std::fs::write(tmp.join("NotABundle.app"), b"file").expect("create regular file");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.join("Missing.app"), tmp.join("Broken.app"))
+            .expect("create broken symlink");
+
+        let mut seen = HashSet::new();
+        let mut apps = Vec::new();
+        macos_collect_dir(&tmp, 0, Some("Utility"), &mut seen, &mut apps);
+        apps.sort_by(|a, b| a.name_lower.cmp(&b.name_lower));
+
+        let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["Brave Browser", "Disk Tool", "Uppercase"]);
+        assert!(
+            apps.iter()
+                .all(|a| a.generic_name.as_deref() == Some("Utility"))
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn dir_fingerprint_detects_missing_dir_creation_and_skips_macos_bundles() {
+        let tmp = std::env::temp_dir().join(format!(
+            "my-ai-buddy-fingerprint-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let apps_dir = tmp.join("Applications");
+
+        let mut before = DirFingerprint::new();
+        collect_shallow_dir_fingerprint(&apps_dir, |p| !is_macos_app_bundle(p), &mut before);
+        assert_eq!(before, vec![(apps_dir.clone(), None)]);
+
+        std::fs::create_dir_all(apps_dir.join("Brave Browser.app")).expect("create bundle");
+        std::fs::create_dir_all(apps_dir.join("Utilities")).expect("create utilities");
+
+        let mut after = DirFingerprint::new();
+        collect_shallow_dir_fingerprint(&apps_dir, |p| !is_macos_app_bundle(p), &mut after);
+        assert_ne!(before, after);
+        assert!(after.iter().any(|(p, m)| p == &apps_dir && m.is_some()));
+        assert!(
+            after
+                .iter()
+                .any(|(p, m)| p == &apps_dir.join("Utilities") && m.is_some())
+        );
+        assert!(
+            !after
+                .iter()
+                .any(|(p, _)| p == &apps_dir.join("Brave Browser.app")),
+            "app bundles should not be tracked as subdirectories"
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

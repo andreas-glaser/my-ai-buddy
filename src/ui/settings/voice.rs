@@ -20,11 +20,12 @@ use crate::secrets::Account;
 use crate::ui::task::Task;
 use crate::ui::theme::{self, ERROR};
 use crate::ui::widgets::{self, HintPart, Rows};
-use crate::{audio_file, pick, reader, stt, tts};
+use crate::{audio_file, i18n, pick, reader, stt, tts};
 
-/// What "Try it" reads.
-pub(super) const SAMPLE_TEXT: &str =
-    "Hello! This is how I sound. I can read your selected text, answers, and anything you paste.";
+/// Localized sample text for "Try it".
+pub(super) fn sample_text() -> &'static str {
+    i18n::t("voice.sample_text")
+}
 const MIN_SAMPLE_SECONDS: f32 = 3.0;
 /// Voice servers clone from 3 to 30 seconds of speech.
 const MAX_SAMPLE_SECONDS: u64 = 30;
@@ -45,27 +46,60 @@ fn speed_options(current: f32) -> Vec<(f32, String)> {
 
 fn speed_label(speed: f32) -> String {
     if (speed - 1.0).abs() < 0.001 {
-        "Normal".into()
+        i18n::t("voice.speed.normal").into()
     } else {
-        format!("{}×", (speed * 100.0).round() / 100.0)
+        let rounded = f64::from((speed * 100.0).round() / 100.0);
+        let formatted = i18n::format_decimal(rounded, 2);
+        let trimmed = formatted.trim_end_matches('0').trim_end_matches(['.', ',']);
+        format!("{trimmed}×")
     }
 }
 
 /// Paragraph pause presets in milliseconds; a hand-set value joins the list.
 fn pause_options(current: u32) -> Vec<(u32, String)> {
-    let mut options: Vec<(u32, String)> = [
-        (0, "None"),
-        (200, "Short (0.2 s)"),
-        (300, "Natural (0.3 s)"),
-        (500, "Medium (0.5 s)"),
-        (800, "Long (0.8 s)"),
-        (1200, "Very long (1.2 s)"),
-    ]
-    .iter()
-    .map(|(ms, label)| (*ms, (*label).to_string()))
-    .collect();
+    let mut options: Vec<(u32, String)> = vec![
+        (0, i18n::t("voice.pause.none").into()),
+        (
+            200,
+            i18n::tf(
+                "voice.pause.short",
+                &[("seconds", &i18n::format_decimal(0.2, 1))],
+            ),
+        ),
+        (
+            300,
+            i18n::tf(
+                "voice.pause.natural",
+                &[("seconds", &i18n::format_decimal(0.3, 1))],
+            ),
+        ),
+        (
+            500,
+            i18n::tf(
+                "voice.pause.medium",
+                &[("seconds", &i18n::format_decimal(0.5, 1))],
+            ),
+        ),
+        (
+            800,
+            i18n::tf(
+                "voice.pause.long",
+                &[("seconds", &i18n::format_decimal(0.8, 1))],
+            ),
+        ),
+        (
+            1200,
+            i18n::tf(
+                "voice.pause.very_long",
+                &[("seconds", &i18n::format_decimal(1.2, 1))],
+            ),
+        ),
+    ];
     if !options.iter().any(|(ms, _)| *ms == current) {
-        options.push((current, format!("{current} ms")));
+        options.push((
+            current,
+            i18n::tf("voice.pause.custom_ms", &[("ms", &current.to_string())]),
+        ));
         options.sort_by_key(|(ms, _)| *ms);
     }
     options
@@ -114,7 +148,10 @@ pub(super) fn voice_options(
         presets.iter().map(|v| (v.clone(), v.clone())).collect();
     for voice in cloned {
         if !options.iter().any(|(id, _)| *id == voice.id) {
-            options.push((voice.id.clone(), format!("{} (cloned)", voice.name)));
+            options.push((
+                voice.id.clone(),
+                i18n::tf("voice.option_cloned", &[("name", &voice.name)]),
+            ));
         }
     }
     if !current.is_empty() && !options.iter().any(|(id, _)| id == current) {
@@ -153,21 +190,25 @@ impl Sample {
     fn recorded(samples: &[i16]) -> Result<Self, String> {
         let seconds = samples.len() as f32 / audio::TARGET_RATE as f32;
         if seconds < MIN_SAMPLE_SECONDS {
-            return Err(format!(
-                "Record at least {MIN_SAMPLE_SECONDS:.0} seconds of speech"
+            return Err(i18n::tf(
+                "voice.clone.error_too_short",
+                &[("seconds", &format!("{MIN_SAMPLE_SECONDS:.0}"))],
             ));
         }
         Ok(Self {
             bytes: audio::encode_wav(samples, audio::TARGET_RATE),
             filename: "voice.wav".into(),
             content_type: "audio/wav".into(),
-            label: format!("Recorded, {}", clock(seconds)),
+            label: i18n::tf(
+                "voice.clone.recorded_label",
+                &[("duration", &clock(seconds))],
+            ),
         })
     }
 
     fn from_file(path: &std::path::Path) -> Result<Self, String> {
         let Some(bytes) = audio_file::read_capped(path, MAX_SAMPLE_BYTES)? else {
-            return Err("The file is over 25 MB; use a recording of under a minute".into());
+            return Err(i18n::t("voice.clone.error_too_large").into());
         };
         let shown = path
             .file_name()
@@ -217,7 +258,10 @@ impl SampleRecording {
             });
         if let Err(e) = spawned {
             let (finish, failed) = mpsc::channel();
-            let _ = finish.send(Err(format!("Could not start recording: {e}")));
+            let _ = finish.send(Err(i18n::tf(
+                "voice.clone.error_start_recording",
+                &[("error", &e.to_string())],
+            )));
             return Self {
                 stop,
                 done: failed,
@@ -235,7 +279,9 @@ impl SampleRecording {
         match self.done.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("Recording stopped unexpectedly".into())),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err(i18n::t("voice.clone.error_recording_stopped").into()))
+            }
         }
     }
 }
@@ -314,7 +360,7 @@ impl CloneForm {
     pub(super) fn new() -> Self {
         Self {
             open: false,
-            name: "My voice".into(),
+            name: i18n::t("voice.clone.default_name").into(),
             transcript: String::new(),
             consent: false,
             sample: None,
@@ -484,14 +530,14 @@ impl Settings {
         }
         if let Some(result) = self
             .tts_test
-            .poll_or(|| Err("The test stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.errors.test_stopped").into()))
         {
             self.tts_result = Some(result);
         }
         if let Some(result) = self
             .library
             .list
-            .poll_or(|| Err("Listing the voices stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.errors.list_stopped").into()))
         {
             match result {
                 Ok(list) => {
@@ -509,7 +555,7 @@ impl Settings {
         if let Some(result) = self
             .library
             .delete
-            .poll_or(|| Err("Deleting stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.errors.delete_stopped").into()))
         {
             match result {
                 Ok(id) => {
@@ -544,14 +590,14 @@ impl Settings {
         let form = &mut self.clone_form;
         if let Some(result) = form
             .preview
-            .poll_or(|| Err("Playing the sample stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.clone.error_preview_stopped").into()))
             && let Err(e) = result
         {
             form.error = Some(e);
         }
         if let Some(result) = form
             .pick
-            .poll_or(|| Err("Opening the file stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.clone.error_open_stopped").into()))
         {
             match result {
                 Ok(Some(sample)) => {
@@ -566,14 +612,15 @@ impl Settings {
         let form = &mut self.clone_form;
         if let Some(result) = form
             .transcribe
-            .poll_or(|| Err("Transcribing stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.clone.error_transcribe_stopped").into()))
         {
             match result {
                 Ok(text) if form.transcript.trim().is_empty() => form.transcript = text,
                 Ok(_) => {}
                 Err(e) => {
-                    form.error = Some(format!(
-                        "Could not transcribe the recording ({e}); type its words below"
+                    form.error = Some(i18n::tf(
+                        "voice.clone.error_transcribe_failed",
+                        &[("error", &e)],
                     ));
                 }
             }
@@ -581,7 +628,7 @@ impl Settings {
         if let Some(result) = self
             .clone_form
             .create
-            .poll_or(|| Err("Creating the voice stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("voice.clone.error_create_stopped").into()))
         {
             match result {
                 Ok(voice) => {
@@ -593,7 +640,7 @@ impl Settings {
                     }
                     self.clone_form.clear();
                     self.clone_form.done =
-                        Some(format!("Created \u{201c}{name}\u{201d} and chose it."));
+                        Some(i18n::tf("voice.clone.created", &[("name", &name)]));
                 }
                 Err(e) => self.clone_form.error = Some(e),
             }
@@ -642,10 +689,10 @@ impl Settings {
     pub(super) fn tts_server(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         self.refresh_voices(ctx, false);
         let mut fetch = false;
-        widgets::group(ui, Some("Text-to-speech server"), |rows| {
+        widgets::group(ui, Some(i18n::t("voice.server.group")), |rows| {
             rows.row(
-                "Same server as speech",
-                Some("Uses the speech server's URL and API key."),
+                i18n::t("voice.server.same_server"),
+                Some(i18n::t("voice.server.same_server_hint")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.tts.same_server) {
                         self.commit = true;
@@ -654,14 +701,14 @@ impl Settings {
                 },
             );
             if self.draft.tts.same_server {
-                rows.row("Server URL", None, |ui| {
+                rows.row(i18n::t("voice.server.url"), None, |ui| {
                     let url = self.draft.stt.base_url.trim();
                     ui.add(egui::Label::new(RichText::new(url).color(theme::muted(ui))).truncate())
                         .on_hover_text(url);
                 });
             } else {
                 let problem = problem_for(&self.problems, Field::TtsUrl);
-                rows.row("Server URL", None, |ui| {
+                rows.row(i18n::t("voice.server.url"), None, |ui| {
                     self.commit |=
                         widgets::text(ui, &mut self.draft.tts.base_url, problem.is_some());
                 });
@@ -677,10 +724,7 @@ impl Settings {
                 &mut fetch,
             );
             self.tts_models.note(rows, &self.draft.tts.model);
-            rows.note(
-                "Any server with an OpenAI-style /audio/speech endpoint.",
-                false,
-            );
+            rows.note(i18n::t("voice.server.endpoint_note"), false);
         });
         if fetch {
             self.refresh_voices(ctx, true);
@@ -688,14 +732,14 @@ impl Settings {
         self.fill_voice_defaults();
         if !self.draft.tts.same_server {
             self.tts_key.ensure_loaded(ctx);
-            let action = widgets::group(ui, Some("Authentication"), |rows| {
+            let action = widgets::group(ui, Some(i18n::t("voice.server.authentication")), |rows| {
                 key_row(rows, &mut self.tts_key)
             });
             self.key_action(ctx, Account::Tts, action);
         }
         let busy = self.tts_test.running();
         let mut test = false;
-        widgets::group(ui, Some("Connection"), |rows| {
+        widgets::group(ui, Some(i18n::t("voice.server.connection")), |rows| {
             test = connection_row(rows, busy, self.tts_result.as_ref());
         });
         if test {
@@ -716,17 +760,17 @@ impl Settings {
         let mut jump_model = false;
         widgets::group_with_header(
             ui,
-            "Playback",
+            i18n::t("voice.playback.group"),
             |ui| {
-                jump_hotkeys |= widgets::quiet_button(ui, "Edit hotkeys");
+                jump_hotkeys |= widgets::quiet_button(ui, i18n::t("voice.playback.edit_hotkeys"));
             },
             |rows| {
                 rows.row_sub(
-                    "Read aloud window",
+                    i18n::t("voice.playback.reader_window"),
                     |ui| {
                         if read_key.is_empty() {
                             ui.label(
-                                RichText::new("Paste text to read aloud, or save it as audio.")
+                                RichText::new(i18n::t("voice.playback.reader_hint_no_hotkey"))
                                     .small()
                                     .color(theme::muted(ui)),
                             );
@@ -734,25 +778,23 @@ impl Settings {
                             widgets::hint_wrapped(
                                 ui,
                                 &[
-                                    HintPart::Text("Press"),
+                                    HintPart::Text(i18n::t("voice.playback.reader_hint_prefix")),
                                     HintPart::Hotkey(&read_key),
-                                    HintPart::Text(
-                                        "to read selected text (again to stop), or open to paste text.",
-                                    ),
+                                    HintPart::Text(i18n::t("voice.playback.reader_hint_suffix")),
                                 ],
                             );
                         }
                     },
                     |ui| {
-                        if ui.button("Open").clicked() {
+                        if ui.button(i18n::t("common.actions.open")).clicked() {
                             shared.request_ui(UiRequest::ShowReader);
                         }
                     },
                 );
                 self.commit |= self.voice_rows(rows, shared);
                 rows.row(
-                    "Auto-normalize loudness",
-                    Some("Evens out quiet voices so speech matches normal desktop volume."),
+                    i18n::t("voice.playback.normalize"),
+                    Some(i18n::t("voice.playback.normalize_hint")),
                     |ui| {
                         if widgets::switch(ui, &mut self.draft.tts.normalize) {
                             self.commit = true;
@@ -760,37 +802,49 @@ impl Settings {
                     },
                 );
                 rows.row(
-                    "Try it",
-                    Some("Reads a short sample with this voice, speed, and volume."),
+                    i18n::t("voice.playback.try_it"),
+                    Some(i18n::t("voice.playback.try_it_hint")),
                     |ui| {
                         if let Some(active) = reading {
-                            if widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop")
-                                .clicked()
+                            if widgets::icon_button_labeled(
+                                ui,
+                                widgets::Icon::Stop,
+                                i18n::t("common.actions.stop"),
+                            )
+                            .clicked()
                             {
                                 self.previewing_voice = None;
                                 shared.send(Command::StopReading);
                             }
                             let (pause_icon, pause_label) = if active.paused {
-                                (widgets::Icon::Play, "Resume")
+                                (widgets::Icon::Play, i18n::t("voice.playback.resume"))
                             } else {
-                                (widgets::Icon::Pause, "Pause")
+                                (widgets::Icon::Pause, i18n::t("voice.playback.pause"))
                             };
                             if widgets::icon_button_labeled(ui, pause_icon, pause_label).clicked() {
                                 shared.send(Command::TogglePauseReading);
                             }
-                        } else if widgets::icon_button_labeled(ui, widgets::Icon::Play, "Play")
-                            .clicked()
+                        } else if widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Play,
+                            i18n::t("voice.playback.play"),
+                        )
+                        .clicked()
                         {
                             self.try_voice = Some(None);
                             self.commit = true;
                         }
                     },
                 );
-                rows.row("Voice model", Some(&model_label), |ui| {
-                    if ui.button("Configure").clicked() {
-                        jump_model = true;
-                    }
-                });
+                rows.row(
+                    i18n::t("voice.playback.voice_model"),
+                    Some(&model_label),
+                    |ui| {
+                        if ui.button(i18n::t("voice.playback.configure")).clicked() {
+                            jump_model = true;
+                        }
+                    },
+                );
             },
         );
         if jump_hotkeys {
@@ -800,11 +854,11 @@ impl Settings {
             self.jump_model = Some(ModelKind::Voice);
         }
 
-        widgets::group(ui, Some("Reading behavior"), |rows| {
+        widgets::group(ui, Some(i18n::t("voice.behavior.group")), |rows| {
             let problem = problem_for(&self.problems, Field::TtsPauseMs);
             rows.row(
-                "Paragraph pause",
-                Some("Brief silence between paragraphs."),
+                i18n::t("voice.behavior.paragraph_pause"),
+                Some(i18n::t("voice.behavior.paragraph_pause_hint")),
                 |ui| {
                     let options = pause_options(self.draft.tts.pause_ms);
                     self.commit |=
@@ -815,8 +869,8 @@ impl Settings {
                 rows.note(problem, true);
             }
             rows.row(
-                "Clean Markdown & links",
-                Some("Skips formatting marks and reads bare URLs as \u{201c}link\u{201d}."),
+                i18n::t("voice.behavior.clean_text"),
+                Some(i18n::t("voice.behavior.clean_text_hint")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.tts.clean_text) {
                         self.commit = true;
@@ -824,8 +878,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Read Ask answers aloud",
-                Some("Answers are spoken as they arrive."),
+                i18n::t("voice.behavior.read_answers"),
+                Some(i18n::t("voice.behavior.read_answers_hint")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.tts.read_answers) {
                         self.commit = true;
@@ -833,8 +887,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Read screen & image results",
-                Some("Spoken automatically when a screen read finishes."),
+                i18n::t("voice.behavior.read_image_results"),
+                Some(i18n::t("voice.behavior.read_image_results_hint")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.tts.read_image_results) {
                         self.commit = true;
@@ -842,8 +896,8 @@ impl Settings {
                 },
             );
             rows.row(
-                "Read polished text",
-                Some("Spoken automatically when a polish finishes."),
+                i18n::t("voice.behavior.read_polish_results"),
+                Some(i18n::t("voice.behavior.read_polish_results_hint")),
                 |ui| {
                     if widgets::switch(ui, &mut self.draft.tts.read_polish_results) {
                         self.commit = true;
@@ -867,7 +921,7 @@ impl Settings {
         // Decided by the voices the server offers, never by what is typed, so
         // the field does not turn into a dropdown at the first keystroke.
         let known = !self.presets().is_empty() || !self.library.voices.is_empty();
-        rows.row("Voice", None, |ui| {
+        rows.row(i18n::t("voice.controls.voice"), None, |ui| {
             if known {
                 changed |= widgets::choice(ui, "tts-voice", &mut self.draft.tts.voice, &options);
             } else {
@@ -875,10 +929,10 @@ impl Settings {
             }
         });
         if !known {
-            rows.note("Type a voice the server knows, or clone one below.", false);
+            rows.note(i18n::t("voice.controls.voice_hint"), false);
         }
         let problem = problem_for(&self.problems, Field::TtsSpeed);
-        rows.row("Speed", None, |ui| {
+        rows.row(i18n::t("voice.controls.speed"), None, |ui| {
             let options = speed_options(self.draft.tts.speed);
             changed |= widgets::choice(ui, "tts-speed", &mut self.draft.tts.speed, &options);
         });
@@ -888,8 +942,8 @@ impl Settings {
         let vol_problem = problem_for(&self.problems, Field::TtsVolume);
         let mut vol_res = widgets::VolumeSlider::default();
         rows.row(
-            "Volume",
-            Some("Boosts up to 300% without clipping."),
+            i18n::t("voice.controls.volume"),
+            Some(i18n::t("voice.controls.volume_hint")),
             |ui| {
                 vol_res = widgets::volume_slider(ui, &mut self.draft.tts.volume);
             },
@@ -936,11 +990,11 @@ impl Settings {
         let mut use_voice = None;
         let mut preview_voice = None;
         let mut stop_preview = false;
-        widgets::group(ui, Some("Cloned voices"), |rows| {
+        widgets::group(ui, Some(i18n::t("voice.library.group")), |rows| {
             let problem = problem_for(&self.problems, Field::VoicesUrl);
             rows.row(
-                "Voice library URL",
-                Some("Optional. Where cloned voices are kept on your server."),
+                i18n::t("voice.library.url"),
+                Some(i18n::t("voice.library.url_hint")),
                 |ui| {
                     self.commit |=
                         widgets::text(ui, &mut self.draft.tts.voices_url, problem.is_some());
@@ -952,8 +1006,8 @@ impl Settings {
                 match &self.library.found {
                     Some(found) => {
                         let mut use_found = false;
-                        rows.row("Found one on your server", Some(found), |ui| {
-                            use_found = ui.button("Use").clicked();
+                        rows.row(i18n::t("voice.library.found"), Some(found), |ui| {
+                            use_found = ui.button(i18n::t("voice.library.use")).clicked();
                         });
                         if use_found {
                             self.draft.tts.voices_url = found.clone();
@@ -961,9 +1015,15 @@ impl Settings {
                         }
                     }
                     None if self.library.probe.running() => {
-                        rows.busy_note("Looking for one on your server…");
+                        rows.busy_note(i18n::t("voice.library.searching"));
                     }
-                    None => rows.note("Such as https://host/v1/audio/voices.", false),
+                    None => rows.note(
+                        &i18n::tf(
+                            "voice.library.url_example",
+                            &[("url", "https://host/v1/audio/voices")],
+                        ),
+                        false,
+                    ),
                 }
             }
             if self.config.tts.voices_url.is_empty() {
@@ -977,25 +1037,35 @@ impl Settings {
                     reading && self.previewing_voice.as_deref() == Some(voice.id.as_str());
                 rows.row(&voice.name, Some(&voice.id), |ui| {
                     if confirming {
-                        if ui.button("Keep").clicked() {
+                        if ui.button(i18n::t("voice.library.keep")).clicked() {
                             library.confirm = None;
                         }
                         let busy = library.delete.running();
                         if ui
                             .add_enabled_ui(!busy, |ui| {
-                                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Delete")
+                                widgets::icon_danger_button(
+                                    ui,
+                                    widgets::Icon::Trash,
+                                    i18n::t("common.actions.delete"),
+                                )
                             })
                             .inner
                             .clicked()
                         {
                             delete = Some(voice.id.clone());
                         }
-                        ui.label(RichText::new("Delete for good?").color(ERROR));
+                        ui.label(
+                            RichText::new(i18n::t("voice.library.confirm_delete")).color(ERROR),
+                        );
                     } else {
                         let busy = library.delete.running();
                         if ui
                             .add_enabled_ui(!busy, |ui| {
-                                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Delete")
+                                widgets::icon_danger_button(
+                                    ui,
+                                    widgets::Icon::Trash,
+                                    i18n::t("common.actions.delete"),
+                                )
                             })
                             .inner
                             .clicked()
@@ -1003,14 +1073,21 @@ impl Settings {
                             library.confirm = Some(voice.id.clone());
                         }
                         if chosen {
-                            ui.label(RichText::new("In use").color(theme::muted(ui)));
-                        } else if ui.button("Use").clicked() {
+                            ui.label(
+                                RichText::new(i18n::t("voice.library.in_use"))
+                                    .color(theme::muted(ui)),
+                            );
+                        } else if ui.button(i18n::t("voice.library.use")).clicked() {
                             use_voice = Some(voice.id.clone());
                         }
-                        let play_label = if playing_this { "Stop" } else { "Play" };
+                        let play_label = if playing_this {
+                            i18n::t("common.actions.stop")
+                        } else {
+                            i18n::t("voice.playback.play")
+                        };
                         if ui
                             .button(play_label)
-                            .on_hover_text("Hear a sample in this voice")
+                            .on_hover_text(i18n::t("voice.library.preview_hint"))
                             .clicked()
                         {
                             if playing_this {
@@ -1023,15 +1100,14 @@ impl Settings {
                 });
             }
             let note = if library.list.running() {
-                Some(("Loading your voices…".to_string(), false, true))
+                Some((i18n::t("voice.library.loading").to_string(), false, true))
             } else if let Some(error) = &library.error {
                 Some((error.clone(), true, false))
             } else if library.voices.is_empty() {
-                Some(("No cloned voices yet.".to_string(), false, false))
+                Some((i18n::t("voice.library.empty").to_string(), false, false))
             } else {
-                let n = library.voices.len();
                 Some((
-                    format!("{n} cloned voice{}", if n == 1 { "" } else { "s" }),
+                    i18n::tp("voice.library.count", library.voices.len() as u64, &[]),
                     false,
                     false,
                 ))
@@ -1053,9 +1129,9 @@ impl Settings {
                 |ui| {
                     refresh = widgets::refresh_button(ui, !library.list.running());
                     let label = if clone_open {
-                        "Hide"
+                        i18n::t("voice.library.hide")
                     } else {
-                        "Clone a voice…"
+                        i18n::t("voice.library.clone_button")
                     };
                     if ui
                         .add_enabled(!clone_busy, egui::Button::new(label))
@@ -1119,23 +1195,18 @@ impl Settings {
         let normalize = self.draft.tts.normalize;
         let target = self.tts_target();
         let form = &mut self.clone_form;
-        widgets::group(ui, Some("Clone a voice"), |rows| {
-            rows.row("Name", None, |ui| {
+        widgets::group(ui, Some(i18n::t("voice.clone.group")), |rows| {
+            rows.row(i18n::t("voice.clone.name"), None, |ui| {
                 widgets::text(ui, &mut form.name, false);
             });
             rows.block(|ui| {
                 ui.add_enabled_ui(form.sample.is_none() && !busy, |ui| {
-                    ui.checkbox(
-                        &mut form.consent,
-                        "This is my own voice, or the speaker agreed to have it cloned.",
-                    );
+                    ui.checkbox(&mut form.consent, i18n::t("voice.clone.consent"));
                 });
                 ui.label(
-                    RichText::new(
-                        "The recording goes to your speech model to fill in the transcript, then to the voice library.",
-                    )
-                    .small()
-                    .color(theme::muted(ui)),
+                    RichText::new(i18n::t("voice.clone.privacy_note"))
+                        .small()
+                        .color(theme::muted(ui)),
                 );
             });
             let may_record = form.consent && !busy;
@@ -1143,29 +1214,38 @@ impl Settings {
             let playing_sample = form.preview.running();
             let can_listen = form.sample.as_ref().is_some_and(Sample::is_wav) && !busy;
             let sub = match (&recording_for, &form.sample) {
-                (Some(elapsed), _) => format!(
-                    "Recording… {} (stops by itself at 0:30)",
-                    clock(elapsed.as_secs_f32())
+                (Some(elapsed), _) => i18n::tf(
+                    "voice.clone.recording_progress",
+                    &[("duration", &clock(elapsed.as_secs_f32())), ("max", "0:30")],
                 ),
                 (None, Some(sample)) => sample.label.clone(),
-                (None, None) => "5 to 30 seconds of clear speech, without music or noise.".into(),
+                (None, None) => i18n::t("voice.clone.recording_hint").into(),
             };
-            rows.row("Recording", Some(&sub), |ui| {
+            rows.row(i18n::t("voice.clone.recording"), Some(&sub), |ui| {
                 if recording_for.is_some() {
-                    stop =
-                        widgets::mic_pill_button(ui, "Record", true, true, theme::CONTROL_HEIGHT)
-                            .clicked();
+                    stop = widgets::mic_pill_button(
+                        ui,
+                        i18n::t("voice.clone.record"),
+                        true,
+                        true,
+                        theme::CONTROL_HEIGHT,
+                    )
+                    .clicked();
                 } else {
                     open = ui
                         .add_enabled_ui(may_record, |ui| {
-                            widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open file…")
+                            widgets::icon_button_labeled(
+                                ui,
+                                widgets::Icon::Folder,
+                                i18n::t("voice.clone.open_file"),
+                            )
                         })
                         .inner
                         .clicked();
                     let label = if form.sample.is_some() {
-                        "Record again"
+                        i18n::t("voice.clone.record_again")
                     } else {
-                        "Record"
+                        i18n::t("voice.clone.record")
                     };
                     record = widgets::mic_pill_button(
                         ui,
@@ -1176,29 +1256,39 @@ impl Settings {
                     )
                     .clicked();
                     if playing_sample {
-                        stop_sample =
-                            widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop").clicked();
+                        stop_sample = widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Stop,
+                            i18n::t("common.actions.stop"),
+                        )
+                        .clicked();
                     } else if can_listen {
-                        play_sample =
-                            widgets::icon_button_labeled(ui, widgets::Icon::Speaker, "Listen")
-                                .on_hover_text("Play back your reference recording before creating")
-                                .clicked();
+                        play_sample = widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Speaker,
+                            i18n::t("voice.clone.listen"),
+                        )
+                        .on_hover_text(i18n::t("voice.clone.listen_hint"))
+                        .clicked();
                     }
                 }
             });
             rows.block(|ui| {
                 let transcribing = form.transcribe.running();
                 let hint = if transcribing {
-                    "Transcribing the recording…"
+                    i18n::t("voice.clone.transcript_hint_busy")
                 } else {
-                    "The exact words spoken in the recording."
+                    i18n::t("voice.clone.transcript_hint")
                 };
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Transcript").color(ui.visuals().text_color()));
+                    ui.label(
+                        RichText::new(i18n::t("voice.clone.transcript"))
+                            .color(ui.visuals().text_color()),
+                    );
                     if transcribing {
                         ui.add(egui::Spinner::new().size(12.0));
                         ui.label(
-                            RichText::new("Transcribing…")
+                            RichText::new(i18n::t("voice.clone.transcribing"))
                                 .small()
                                 .color(theme::muted(ui)),
                         );
@@ -1221,17 +1311,24 @@ impl Settings {
                 |ui| {
                     if form.create.running() {
                         ui.add(egui::Spinner::new().size(12.0));
-                        ui.label(RichText::new("Creating the voice…").color(theme::muted(ui)));
+                        ui.label(
+                            RichText::new(i18n::t("voice.clone.creating")).color(theme::muted(ui)),
+                        );
                     } else if let Some(done) = &form.done {
                         ui.label(RichText::new(done).color(theme::OK));
                     }
                 },
                 |ui| {
                     create = ui
-                        .add_enabled(ready, egui::Button::new("Create voice"))
+                        .add_enabled(
+                            ready,
+                            egui::Button::new(i18n::t("voice.clone.create_button")),
+                        )
                         .clicked();
                     if (form.sample.is_some() || !form.transcript.is_empty())
-                        && ui.add_enabled(!busy, egui::Button::new("Clear")).clicked()
+                        && ui
+                            .add_enabled(!busy, egui::Button::new(i18n::t("common.actions.clear")))
+                            .clicked()
                     {
                         clear = true;
                     }

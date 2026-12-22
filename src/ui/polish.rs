@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 
+use super::languages;
 use super::theme::{self, ERROR, OK, Tint};
 use super::widgets::{self, HintPart};
 use crate::engine::{Command, Phase, PolishSession, Role, Status};
-use crate::output;
+use crate::{i18n, output};
 
 pub const SIZE: [f32; 2] = [780.0, 560.0];
 pub const MIN_SIZE: [f32; 2] = [560.0, 420.0];
@@ -144,7 +145,7 @@ pub fn show(
     let fill = Color32::TRANSPARENT;
 
     if std::mem::take(&mut state.focus) {
-        super::focus::activate(&ctx, super::POLISH_TITLE);
+        super::focus::activate(&ctx, super::polish_title());
     }
 
     let session = status.polish.as_ref();
@@ -192,17 +193,27 @@ pub fn show(
     // Unified floating overlay shell: draggable header carries Compare/Changes
     // and revision pills beside the close button.
     widgets::overlay_shell(ui, |ui| {
-        close |= widgets::overlay_header(ui, "Polish", |ui| {
+        close |= widgets::overlay_header(ui, i18n::t("overlays.polish.title"), |ui| {
             if has_draft {
-                if mode_pill(ui, "Changes", state.mode == ViewMode::Changes, dark)
-                    .on_hover_text("Highlight words removed and added")
-                    .clicked()
+                if mode_pill(
+                    ui,
+                    i18n::t("overlays.polish.changes"),
+                    state.mode == ViewMode::Changes,
+                    dark,
+                )
+                .on_hover_text(i18n::t("overlays.polish.changes_tip"))
+                .clicked()
                 {
                     state.mode = ViewMode::Changes;
                 }
-                if mode_pill(ui, "Compare", state.mode == ViewMode::Compare, dark)
-                    .on_hover_text("Show before and after side by side")
-                    .clicked()
+                if mode_pill(
+                    ui,
+                    i18n::t("overlays.polish.compare"),
+                    state.mode == ViewMode::Compare,
+                    dark,
+                )
+                .on_hover_text(i18n::t("overlays.polish.compare_tip"))
+                .clicked()
                 {
                     state.mode = ViewMode::Compare;
                 }
@@ -216,7 +227,7 @@ pub fn show(
                     let tip = rev
                         .instruction
                         .as_deref()
-                        .unwrap_or("Initial polish")
+                        .unwrap_or(i18n::t("overlays.polish.initial_polish"))
                         .to_string();
                     if mode_pill(ui, &label, active, dark)
                         .on_hover_text(tip)
@@ -257,16 +268,16 @@ pub fn show(
                 ui.horizontal(|ui| {
                     if let Some(session) = session {
                         let primary_label = if session.from_selection {
-                            "Replace"
+                            i18n::t("overlays.polish.replace")
                         } else {
-                            "Insert"
+                            i18n::t("overlays.polish.insert")
                         };
                         let apply_keys =
                             super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL]);
                         let primary_tip = if session.from_selection {
-                            format!("Replace the selected text ({apply_keys})")
+                            i18n::tf("overlays.polish.replace_tip", &[("keys", &apply_keys)])
                         } else {
-                            format!("Paste into the previous app ({apply_keys})")
+                            i18n::tf("overlays.polish.insert_tip", &[("keys", &apply_keys)])
                         };
                         if ui
                             .add_enabled_ui(!busy && has_draft, |ui| {
@@ -288,7 +299,11 @@ pub fn show(
                         }
                         if ui
                             .add_enabled_ui(!busy && has_draft, |ui| {
-                                widgets::icon_button_labeled(ui, widgets::Icon::Copy, "Copy")
+                                widgets::icon_button_labeled(
+                                    ui,
+                                    widgets::Icon::Copy,
+                                    i18n::t("common.actions.copy"),
+                                )
                             })
                             .inner
                             .clicked()
@@ -307,9 +322,9 @@ pub fn show(
                         }
                         if has_draft {
                             let (icon, read_label) = if reading {
-                                (widgets::Icon::Stop, "Stop")
+                                (widgets::Icon::Stop, i18n::t("common.actions.stop"))
                             } else {
-                                (widgets::Icon::Speaker, "Read aloud")
+                                (widgets::Icon::Speaker, i18n::t("common.actions.read_aloud"))
                             };
                             if widgets::icon_button_labeled(ui, icon, read_label).clicked() {
                                 commands.push(if reading {
@@ -321,14 +336,20 @@ pub fn show(
                         }
                     } else {
                         let can_start = !state.manual_input.trim().is_empty();
+                        let polish_keys =
+                            super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL]);
                         if ui
                             .add_enabled_ui(can_start, |ui| {
-                                widgets::icon_primary_button(ui, widgets::Icon::Sparkle, "Polish")
+                                widgets::icon_primary_button(
+                                    ui,
+                                    widgets::Icon::Sparkle,
+                                    i18n::t("overlays.polish.title"),
+                                )
                             })
                             .inner
-                            .on_hover_text(format!(
-                                "Polish this text ({})",
-                                super::shortcut_text(&[super::CMD_LABEL, super::ENTER_LABEL])
+                            .on_hover_text(i18n::tf(
+                                "overlays.polish.polish_tip",
+                                &[("keys", &polish_keys)],
                             ))
                             .clicked()
                         {
@@ -340,7 +361,7 @@ pub fn show(
                     }
                     if let Some(at) = state.copied_at {
                         if at.elapsed() < COPIED_SHOWN {
-                            ui.colored_label(OK, "Copied");
+                            ui.colored_label(OK, i18n::t("common.actions.copied"));
                             ui.ctx().request_repaint_after(COPIED_SHOWN);
                         } else {
                             state.copied_at = None;
@@ -350,8 +371,13 @@ pub fn show(
                         ui.colored_label(ERROR, err);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Cancel", 80.0)
-                            .clicked()
+                        if widgets::icon_button_sized(
+                            ui,
+                            widgets::Icon::Close,
+                            i18n::t("common.actions.cancel"),
+                            80.0,
+                        )
+                        .clicked()
                         {
                             close = true;
                         }
@@ -371,8 +397,12 @@ pub fn show(
                     ui.horizontal(|ui| {
                         if !busy
                             && let Some(session) = session
-                            && widgets::icon_button_labeled(ui, widgets::Icon::Refresh, "Retry")
-                                .clicked()
+                            && widgets::icon_button_labeled(
+                                ui,
+                                widgets::Icon::Refresh,
+                                i18n::t("common.actions.retry"),
+                            )
+                            .clicked()
                         {
                             if session.revisions.is_empty() {
                                 commands.push(Command::PolishStart {
@@ -473,12 +503,21 @@ fn refinement_bar(
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         let presets: [(&str, &str); 4] = [
             (
-                "Shorter",
+                i18n::t("overlays.polish.chips.shorter"),
                 "Make it more concise while keeping all key points.",
             ),
-            ("Friendlier", "Make the tone warmer and friendlier."),
-            ("More formal", "Make the tone more professional and formal."),
-            ("Simpler", "Use simpler, clearer wording."),
+            (
+                i18n::t("overlays.polish.chips.friendlier"),
+                "Make the tone warmer and friendlier.",
+            ),
+            (
+                i18n::t("overlays.polish.chips.more_formal"),
+                "Make the tone more professional and formal.",
+            ),
+            (
+                i18n::t("overlays.polish.chips.simpler"),
+                "Use simpler, clearer wording.",
+            ),
         ];
         for (label, prompt) in presets {
             if ui
@@ -494,42 +533,64 @@ fn refinement_bar(
             }
         }
         let target = hints.translate_to.trim();
-        if !target.is_empty()
-            && ui
+        if !target.is_empty() {
+            let target_display = languages::display_name_for_english_name(target);
+            if ui
                 .add_enabled_ui(can_refine, |ui| {
-                    widgets::chip_button(ui, &format!("Translate ({target})"))
+                    widgets::chip_button(
+                        ui,
+                        &i18n::tf(
+                            "overlays.polish.chips.translate",
+                            &[("target", &target_display)],
+                        ),
+                    )
                 })
                 .inner
                 .clicked()
-        {
-            let instruction = format!(
-                "Translate into {target} while keeping the same tone, meaning, and formatting."
-            );
-            state.last_request = Some(instruction.clone());
-            commands.push(Command::PolishRefine {
-                instruction,
-                current_text: edited.clone(),
-            });
+            {
+                let instruction = format!(
+                    "Translate into {target} while keeping the same tone, meaning, and formatting."
+                );
+                state.last_request = Some(instruction.clone());
+                commands.push(Command::PolishRefine {
+                    instruction,
+                    current_text: edited.clone(),
+                });
+            }
         }
     });
 
     ui.add_space(8.0);
     let mut submit = false;
     ui.horizontal(|ui| {
-        let btn_w = 72.0;
+        let update_label = i18n::t("overlays.polish.update");
+        let btn_w = if busy {
+            72.0
+        } else {
+            (ui.painter()
+                .layout_no_wrap(
+                    update_label.to_string(),
+                    egui::FontId::proportional(13.0),
+                    ui.visuals().text_color(),
+                )
+                .size()
+                .x
+                + 24.0)
+                .max(72.0)
+        };
         let mic_w = theme::CONTROL_HEIGHT;
         let field_w = (ui.available_width() - btn_w - mic_w - 16.0).max(120.0);
         let response = ui.add_enabled(
             can_refine,
             egui::TextEdit::singleline(&mut state.instruction)
-                .hint_text("Ask for changes… or click the mic to speak")
+                .hint_text(i18n::t("overlays.polish.instruction_hint"))
                 .margin(Margin::symmetric(8, 5))
                 .desired_width(field_w),
         );
         let mic_tip = if recording_voice {
-            "Stop recording and apply your spoken edit"
+            i18n::t("overlays.polish.mic_stop_tip")
         } else {
-            "Speak an editing instruction for this draft"
+            i18n::t("overlays.polish.mic_start_tip")
         };
         if widgets::mic_icon_button(ui, can_refine, recording_voice)
             .on_hover_text(mic_tip)
@@ -540,7 +601,14 @@ fn refinement_bar(
             });
         }
         if busy {
-            if widgets::icon_button_sized(ui, widgets::Icon::Stop, "Stop", btn_w).clicked() {
+            if widgets::icon_button_sized(
+                ui,
+                widgets::Icon::Stop,
+                i18n::t("common.actions.stop"),
+                btn_w,
+            )
+            .clicked()
+            {
                 commands.push(Command::Cancel);
             }
         } else {
@@ -548,7 +616,8 @@ fn refinement_bar(
             if ui
                 .add_enabled(
                     can_send,
-                    egui::Button::new("Update").min_size(egui::vec2(btn_w, theme::CONTROL_HEIGHT)),
+                    egui::Button::new(update_label)
+                        .min_size(egui::vec2(btn_w, theme::CONTROL_HEIGHT)),
                 )
                 .clicked()
             {
@@ -577,7 +646,7 @@ fn refinement_bar(
 fn empty_input(ui: &mut Ui, state: &mut PolishState, hints: &Hints, dark: bool) {
     if hints.hotkey.is_empty() {
         ui.label(
-            RichText::new("Paste or type text below to polish it.")
+            RichText::new(i18n::t("overlays.polish.empty_no_hotkey"))
                 .small()
                 .color(theme::muted(ui)),
         );
@@ -585,9 +654,9 @@ fn empty_input(ui: &mut Ui, state: &mut PolishState, hints: &Hints, dark: bool) 
         widgets::hint_wrapped(
             ui,
             &[
-                HintPart::Text("Select text in any app and press"),
+                HintPart::Text(i18n::t("overlays.polish.empty_hint_before")),
                 HintPart::Hotkey(&hints.hotkey),
-                HintPart::Text(", or paste text below."),
+                HintPart::Text(i18n::t("overlays.polish.empty_hint_after")),
             ],
         );
     }
@@ -601,7 +670,7 @@ fn empty_input(ui: &mut Ui, state: &mut PolishState, hints: &Hints, dark: bool) 
                         .frame(egui::Frame::NONE)
                         .desired_width(f32::INFINITY)
                         .desired_rows(8)
-                        .hint_text("Paste or type text here…"),
+                        .hint_text(i18n::t("overlays.polish.manual_input_hint")),
                 );
             });
         });
@@ -631,7 +700,7 @@ fn compare_view(
                 |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("Before")
+                            RichText::new(i18n::t("overlays.polish.before"))
                                 .small()
                                 .strong()
                                 .color(theme::muted(ui)),
@@ -668,13 +737,17 @@ fn compare_view(
                     let edited = state.is_edited(session);
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("After")
+                            RichText::new(i18n::t("overlays.polish.after"))
                                 .small()
                                 .strong()
                                 .color(theme::accent(dark)),
                         );
                         if !busy && edited {
-                            ui.label(RichText::new("· edited").small().color(theme::muted(ui)));
+                            ui.label(
+                                RichText::new(i18n::t("overlays.polish.edited"))
+                                    .small()
+                                    .color(theme::muted(ui)),
+                            );
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !state.draft.trim().is_empty() {
@@ -684,7 +757,8 @@ fn compare_view(
                                         .color(theme::muted(ui)),
                                 );
                             }
-                            if edited && widgets::quiet_button(ui, "Reset") {
+                            if edited && widgets::quiet_button(ui, i18n::t("common.actions.reset"))
+                            {
                                 state.select_revision(session, state.active_revision);
                             }
                         });
@@ -697,7 +771,7 @@ fn compare_view(
                                 ui.horizontal(|ui| {
                                     ui.add(egui::Spinner::new().size(15.0));
                                     ui.label(
-                                        RichText::new("Polishing…")
+                                        RichText::new(i18n::t("overlays.pill.working.polishing"))
                                             .size(14.5)
                                             .color(theme::muted(ui)),
                                     );
@@ -725,16 +799,20 @@ fn diff_view(ui: &mut Ui, before: &str, after: &str, dark: bool) {
     let added_color = theme::tint(Tint::Green, dark);
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Changes")
+            RichText::new(i18n::t("overlays.polish.changes"))
                 .small()
                 .strong()
                 .color(theme::muted(ui)),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new("added").small().color(added_color));
+            ui.label(
+                RichText::new(i18n::t("overlays.polish.added"))
+                    .small()
+                    .color(added_color),
+            );
             ui.label(RichText::new("·").small().color(theme::muted(ui)));
             ui.label(
-                RichText::new("removed")
+                RichText::new(i18n::t("overlays.polish.removed"))
                     .small()
                     .strikethrough()
                     .color(removed_color),
@@ -754,12 +832,8 @@ fn diff_view(ui: &mut Ui, before: &str, after: &str, dark: bool) {
 }
 
 fn word_count_label(text: &str) -> String {
-    let count = text.split_whitespace().count();
-    if count == 1 {
-        "1 word".into()
-    } else {
-        format!("{count} words")
-    }
+    let count = text.split_whitespace().count() as u64;
+    i18n::tp("overlays.common.word_count", count, &[])
 }
 
 // ---------------------------------------------------------------- word diff

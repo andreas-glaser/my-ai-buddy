@@ -17,6 +17,7 @@ use super::widgets::{self, HintPart, KeycapSize};
 use crate::config::{LauncherConfig, LlmApi};
 use crate::engine::{Command, Role, Shared};
 use crate::http::Timeouts;
+use crate::i18n;
 use crate::launcher::apps::{AppEntry, RunningApp};
 use crate::launcher::{self, Action, Category, SearchItem};
 use crate::llm;
@@ -81,6 +82,7 @@ pub struct LauncherState {
     last_query: String,
     last_config: LauncherConfig,
     apps: Arc<Vec<AppEntry>>,
+    index_generation: u64,
     running: Vec<RunningApp>,
     results: Vec<SearchItem>,
     selected: usize,
@@ -105,6 +107,7 @@ impl Default for LauncherState {
             last_query: String::new(),
             last_config: LauncherConfig::default(),
             apps: Arc::new(Vec::new()),
+            index_generation: 0,
             running: Vec::new(),
             results: Vec::new(),
             selected: 0,
@@ -141,11 +144,17 @@ impl LauncherState {
         self.selected = 0;
         self.scroll_to_selected = false;
         self.ai_task = Task::idle();
-        self.apps = launcher::installed_apps();
+        let (apps, generation) = launcher::cached_apps();
+        self.apps = apps;
+        self.index_generation = generation;
+        // Retry icons that failed earlier (for example a bundle that was still copying).
+        self.icon_cache.retain(|_, tex| tex.is_some());
         self.recompute_results(cfg);
         self.last_height = self.target_height();
         self.running_task
             .spawn(ctx, launcher::apps::list_running_apps);
+        let wake = ctx.clone();
+        launcher::rescan_index_async(move || wake.request_repaint());
     }
 
     pub fn open_confirm(&mut self, action: Action, spoken: Option<String>) {
@@ -301,7 +310,19 @@ pub fn show(
 ) -> bool {
     let ctx = ui.ctx().clone();
     if std::mem::take(&mut state.focus_window) {
-        super::focus::activate(&ctx, super::LAUNCHER_TITLE);
+        super::focus::activate(&ctx, super::launcher_title());
+    }
+
+    // Pick up background app-index updates live, even while the user is typing.
+    let latest_gen = launcher::index_generation();
+    if latest_gen != state.index_generation {
+        let (apps, generation) = launcher::cached_apps();
+        state.apps = apps;
+        state.index_generation = generation;
+        state.icon_cache.retain(|_, tex| tex.is_some());
+        if matches!(state.mode, Mode::Search) {
+            state.recompute_results(&hints.config);
+        }
     }
 
     // Poll async running-window refresh.
@@ -315,7 +336,7 @@ pub fn show(
     // Poll async inline Ask AI reply.
     if let Some(result) = state
         .ai_task
-        .poll_or(|| Err("The language model request stopped unexpectedly".into()))
+        .poll_or(|| Err(i18n::t("common.errors.llm_stopped").into()))
         && let Mode::Ai { answer, .. } = &mut state.mode
     {
         if result.is_ok() {
@@ -490,7 +511,7 @@ fn show_search(
     let voice_resp = widgets::overlay_hotkey_button(
         &mut right_ui,
         widgets::Icon::Mic,
-        "Voice",
+        i18n::t("launcher.voice"),
         &hints.voice_command_hotkey,
         26.0,
     );
@@ -518,7 +539,7 @@ fn show_search(
             .align(egui::Align2::LEFT_CENTER)
             .frame(egui::Frame::NONE)
             .text_color(p.text)
-            .hint_text(RichText::new("Search apps, commands, + note, or ? ask AI…").color(p.muted)),
+            .hint_text(RichText::new(i18n::t("launcher.search_hint")).color(p.muted)),
     );
     if std::mem::take(&mut state.focus_input) || !resp.has_focus() {
         resp.request_focus();
@@ -568,7 +589,12 @@ fn show_search(
                     if state.results.is_empty() {
                         ui.add_space(14.0);
                         ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("No matching apps or commands").color(p.muted));
+                            let msg = if launcher::is_indexing() {
+                                i18n::t("launcher.indexing")
+                            } else {
+                                i18n::t("launcher.empty")
+                            };
+                            ui.label(RichText::new(msg).color(p.muted));
                         });
                         return;
                     }
@@ -602,19 +628,19 @@ fn show_search(
                 ui,
                 &[
                     HintPart::Keys(&["↑", "↓"]),
-                    HintPart::Text("Select"),
+                    HintPart::Text(i18n::t("common.actions.select")),
                     HintPart::Sep,
                     HintPart::Keys(&[super::ENTER_LABEL]),
-                    HintPart::Text("Run"),
+                    HintPart::Text(i18n::t("common.actions.run")),
                     HintPart::Sep,
                     HintPart::Keys(&["Tab"]),
-                    HintPart::Text("Close running"),
+                    HintPart::Text(i18n::t("launcher.footer.close_running")),
                     HintPart::Sep,
                     HintPart::Keys(&["?"]),
-                    HintPart::Text("Ask AI"),
+                    HintPart::Text(i18n::t("launcher.ask_ai")),
                     HintPart::Sep,
                     HintPart::Keys(&["Esc"]),
-                    HintPart::Text("Close"),
+                    HintPart::Text(i18n::t("common.actions.close")),
                 ],
             );
         },
@@ -663,7 +689,7 @@ fn show_confirm(ui: &mut Ui, state: &mut LauncherState, shared: &Shared, p: &Pal
                 widgets::overlay_logo(ui, 20.0, p.is_dark);
                 ui.add_space(6.0);
                 ui.label(
-                    RichText::new("Confirm system action")
+                    RichText::new(i18n::t("launcher.confirm.title"))
                         .color(p.muted)
                         .size(13.0),
                 );
@@ -671,7 +697,7 @@ fn show_confirm(ui: &mut Ui, state: &mut LauncherState, shared: &Shared, p: &Pal
 
             if let Some(said) = &spoken_clone {
                 ui.label(
-                    RichText::new(format!("You said: \"{said}\""))
+                    RichText::new(i18n::tf("launcher.you_said", &[("text", said)]))
                         .small()
                         .color(p.muted),
                 );
@@ -692,7 +718,7 @@ fn show_confirm(ui: &mut Ui, state: &mut LauncherState, shared: &Shared, p: &Pal
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("This affects your desktop session and may close open apps.")
+                        RichText::new(i18n::t("launcher.confirm.warning"))
                             .small()
                             .color(p.muted),
                     );
@@ -722,7 +748,7 @@ fn show_confirm(ui: &mut Ui, state: &mut LauncherState, shared: &Shared, p: &Pal
                 if widgets::icon_overlay_button(
                     ui,
                     widgets::Icon::Close,
-                    "Cancel (Esc)",
+                    i18n::t("launcher.confirm.cancel"),
                     28.0,
                     false,
                 )
@@ -822,7 +848,7 @@ fn show_clarify(
                 ui.label(RichText::new(&question).color(p.text).strong().size(14.5));
             });
             ui.label(
-                RichText::new(format!("You said: \"{spoken}\""))
+                RichText::new(i18n::tf("launcher.you_said", &[("text", &spoken)]))
                     .small()
                     .color(p.muted),
             );
@@ -880,13 +906,13 @@ fn show_clarify(
                 ui,
                 &[
                     HintPart::Keys(&["↑", "↓"]),
-                    HintPart::Text("Choose"),
+                    HintPart::Text(i18n::t("launcher.footer.choose")),
                     HintPart::Sep,
                     HintPart::Keys(&[super::ENTER_LABEL]),
-                    HintPart::Text("Run"),
+                    HintPart::Text(i18n::t("common.actions.run")),
                     HintPart::Sep,
                     HintPart::Keys(&["Esc"]),
-                    HintPart::Text("Cancel"),
+                    HintPart::Text(i18n::t("common.actions.cancel")),
                 ],
             );
         },
@@ -933,9 +959,18 @@ fn show_ai(
                 ui.horizontal(|ui| {
                     widgets::overlay_logo(ui, 20.0, p.is_dark);
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Ask AI").small().color(p.muted));
+                    ui.label(
+                        RichText::new(i18n::t("launcher.ask_ai"))
+                            .small()
+                            .color(p.muted),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if widgets::overlay_button(ui, "Back (Esc)", Vec2::new(76.0, 26.0), true) {
+                        if widgets::overlay_button(
+                            ui,
+                            i18n::t("launcher.ai.back"),
+                            Vec2::new(76.0, 26.0),
+                            true,
+                        ) {
                             back = true;
                         }
                     });
@@ -964,7 +999,10 @@ fn show_ai(
                                 None => {
                                     ui.horizontal(|ui| {
                                         ui.add(egui::Spinner::new().size(13.0).color(p.accent));
-                                        ui.label(RichText::new("Thinking…").color(p.muted));
+                                        ui.label(
+                                            RichText::new(i18n::t("launcher.ai.thinking"))
+                                                .color(p.muted),
+                                        );
                                     });
                                 }
                                 Some(Ok(text)) => {
@@ -986,8 +1024,14 @@ fn show_ai(
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if let Some(Ok(text)) = answer {
-                        if widgets::icon_overlay_button(ui, widgets::Icon::Copy, "Copy", 26.0, true)
-                            .clicked()
+                        if widgets::icon_overlay_button(
+                            ui,
+                            widgets::Icon::Copy,
+                            i18n::t("common.actions.copy"),
+                            26.0,
+                            true,
+                        )
+                        .clicked()
                         {
                             match output::copy_text(text) {
                                 Ok(()) => {
@@ -998,9 +1042,9 @@ fn show_ai(
                             }
                         }
                         let (read_icon, read_label) = if reading {
-                            (widgets::Icon::Stop, "Stop")
+                            (widgets::Icon::Stop, i18n::t("common.actions.stop"))
                         } else {
-                            (widgets::Icon::Speaker, "Read aloud")
+                            (widgets::Icon::Speaker, i18n::t("common.actions.read_aloud"))
                         };
                         if widgets::icon_overlay_button(ui, read_icon, read_label, 26.0, true)
                             .clicked()
@@ -1011,14 +1055,19 @@ fn show_ai(
                                 Command::Read(text.clone())
                             });
                         }
-                        if widgets::overlay_button(ui, "Open in Ask", Vec2::new(86.0, 26.0), true) {
+                        if widgets::overlay_button(
+                            ui,
+                            i18n::t("launcher.ai.open_in_ask"),
+                            Vec2::new(86.0, 26.0),
+                            true,
+                        ) {
                             open_in_ask = Some((question.clone(), text.clone()));
                             close_window = true;
                         }
                     }
                     if let Some(at) = *copied_at {
                         if at.elapsed() < COPIED_SHOWN {
-                            ui.colored_label(OK, "Copied");
+                            ui.colored_label(OK, i18n::t("common.actions.copied"));
                             ui.ctx().request_repaint_after(COPIED_SHOWN);
                         } else {
                             *copied_at = None;
@@ -1163,14 +1212,19 @@ fn draw_result_row(
     let mut right_cursor = inner.right();
     if selected {
         if item.action.requires_confirmation() {
-            ui.painter().text(
-                egui::pos2(right_cursor, inner.center().y),
-                egui::Align2::RIGHT_CENTER,
-                "Confirm",
+            let confirm_label = i18n::t("common.actions.confirm");
+            let confirm_galley = ui.painter().layout_no_wrap(
+                confirm_label.to_string(),
                 egui::FontId::proportional(11.5),
                 p.muted,
             );
-            right_cursor -= 56.0;
+            let confirm_w = confirm_galley.size().x;
+            let confirm_pos = egui::pos2(
+                right_cursor - confirm_w,
+                inner.center().y - confirm_galley.size().y / 2.0,
+            );
+            ui.painter().galley(confirm_pos, confirm_galley, p.muted);
+            right_cursor -= confirm_w + 10.0;
         } else {
             let chip_h = 18.0;
             let chip_w = if cfg!(target_os = "macos") {
@@ -1187,13 +1241,19 @@ fn draw_result_row(
         }
     }
     if cat != Category::App {
-        let tag_w = match cat {
+        let min_tag_w = match cat {
             Category::Tool => 66.0,
             Category::Running => 56.0,
             Category::Volume | Category::System => 54.0,
             Category::Ai => 28.0,
             Category::App => 0.0,
         };
+        let tag_galley = ui.painter().layout_no_wrap(
+            cat.label().to_string(),
+            egui::FontId::proportional(11.0),
+            badge_color,
+        );
+        let tag_w = (tag_galley.size().x + 14.0).max(min_tag_w);
         let tag_h = 18.0;
         let tag_rect = egui::Rect::from_min_size(
             egui::pos2(right_cursor - tag_w, inner.center().y - tag_h / 2.0),
@@ -1204,13 +1264,11 @@ fn draw_result_row(
             CornerRadius::same(5),
             badge_color.gamma_multiply(if p.is_dark { 0.18 } else { 0.14 }),
         );
-        ui.painter().text(
-            tag_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            cat.label(),
-            egui::FontId::proportional(11.0),
-            badge_color,
+        let tag_pos = egui::pos2(
+            tag_rect.center().x - tag_galley.size().x / 2.0,
+            tag_rect.center().y - tag_galley.size().y / 2.0,
         );
+        ui.painter().galley(tag_pos, tag_galley, badge_color);
         right_cursor = tag_rect.left() - 10.0;
     }
 

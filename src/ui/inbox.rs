@@ -20,7 +20,7 @@ use crate::inbox::{
     checkbox_text, count_notes, parse_tags_csv, toggle_checkbox,
 };
 use crate::secrets::{self, Account};
-use crate::{folder, llm, output};
+use crate::{folder, i18n, llm, output};
 
 pub const SIZE: [f32; 2] = [780.0, 600.0];
 pub const MIN_SIZE: [f32; 2] = [560.0, 420.0];
@@ -181,7 +181,7 @@ impl InboxState {
     fn poll(&mut self, config: &Config, shared: &Shared, status: &Status) {
         if let Some(result) = self
             .load
-            .poll_or(|| Err("Loading Voice Inbox stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("inbox.errors.load_stopped").into()))
         {
             match result {
                 Ok(notes) => {
@@ -193,7 +193,7 @@ impl InboxState {
         }
         if let Some(result) = self
             .digest_task
-            .poll_or(|| Err("Digesting inbox stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("inbox.errors.digest_stopped").into()))
         {
             match result {
                 Ok(text) => {
@@ -205,7 +205,7 @@ impl InboxState {
         }
         if let Some(result) = self
             .ai_edit_task
-            .poll_or(|| Err("Updating the note stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("inbox.errors.update_stopped").into()))
         {
             let target = self.ai_edit_target.take();
             match result {
@@ -223,7 +223,7 @@ impl InboxState {
                                     self.undo = Some(UndoAction {
                                         note_id: updated.id,
                                         kind: UndoKind::Snapshot(Box::new(snapshot)),
-                                        label: format!("Updated \"{title}\""),
+                                        label: i18n::tf("inbox.undo.updated", &[("title", &title)]),
                                         at: Instant::now(),
                                     });
                                 }
@@ -249,7 +249,7 @@ impl InboxState {
             self.undo = Some(UndoAction {
                 note_id: snapshot.id.clone(),
                 kind: UndoKind::Snapshot(Box::new(snapshot)),
-                label: format!("Updated \"{}\"", current.title),
+                label: i18n::tf("inbox.undo.updated", &[("title", &current.title)]),
                 at: Instant::now(),
             });
             self.prompting = None;
@@ -282,7 +282,7 @@ pub fn show(
     let p = theme::palette(ui);
 
     if std::mem::take(&mut state.focus) {
-        super::focus::activate(&ctx, super::INBOX_TITLE);
+        super::focus::activate(&ctx, super::inbox_title());
     }
 
     state.poll(config, shared, status);
@@ -385,12 +385,21 @@ pub fn show(
         // Header bar.
         let folder_tip = config
             .inbox_dir()
-            .map(|d| format!("Open notes folder ({})", d.display()))
-            .unwrap_or_else(|| "Open notes folder".into());
-        if widgets::overlay_header(ui, "Voice Inbox", |ui| {
-            if widgets::icon_overlay_button(ui, widgets::Icon::Folder, "Folder", 26.0, true)
-                .on_hover_text(&folder_tip)
-                .clicked()
+            .map(|d| {
+                let path = d.display().to_string();
+                i18n::tf("inbox.header.open_folder_tooltip_path", &[("path", &path)])
+            })
+            .unwrap_or_else(|| i18n::t("inbox.header.open_folder_tooltip").into());
+        if widgets::overlay_header(ui, i18n::t("inbox.header.title"), |ui| {
+            if widgets::icon_overlay_button(
+                ui,
+                widgets::Icon::Folder,
+                i18n::t("inbox.header.folder"),
+                26.0,
+                true,
+            )
+            .on_hover_text(&folder_tip)
+            .clicked()
                 && let Some(dir) = config.inbox_dir()
             {
                 let _ = std::fs::create_dir_all(&dir);
@@ -398,7 +407,15 @@ pub fn show(
                     state.error = Some(e);
                 }
             }
-            if widgets::icon_overlay_button(ui, widgets::Icon::Plus, "Note", 26.0, true).clicked() {
+            if widgets::icon_overlay_button(
+                ui,
+                widgets::Icon::Plus,
+                i18n::t("inbox.header.note"),
+                26.0,
+                true,
+            )
+            .clicked()
+            {
                 state.composing = !state.composing;
                 if state.composing {
                     state.focus_composer = true;
@@ -408,13 +425,19 @@ pub fn show(
                 ui.add(egui::Spinner::new().size(14.0));
             } else {
                 let tip = if recording {
-                    "Stop recording and save to Voice Inbox"
+                    i18n::t("inbox.header.speak_stop_tooltip")
                 } else {
-                    "Speak a new note into Voice Inbox"
+                    i18n::t("inbox.header.speak_start_tooltip")
                 };
-                if widgets::mic_pill_button(ui, "Speak", true, recording, 26.0)
-                    .on_hover_text(tip)
-                    .clicked()
+                if widgets::mic_pill_button(
+                    ui,
+                    i18n::t("inbox.header.speak"),
+                    true,
+                    recording,
+                    26.0,
+                )
+                .on_hover_text(tip)
+                .clicked()
                 {
                     commands.push(Command::Toggle(Role::InboxCapture));
                 }
@@ -437,23 +460,24 @@ pub fn show(
                         ui.horizontal(|ui| {
                             let capture_key = config.hotkeys.active(Role::InboxCapture);
                             if capture_key.is_empty() {
-                                let open_label = format!("{} open", counts.open);
+                                let open_label =
+                                    i18n::tp("inbox.footer.open_count", counts.open as u64, &[]);
                                 widgets::hint_line(
                                     ui,
                                     &[
                                         HintPart::Text(&open_label),
                                         HintPart::Sep,
                                         HintPart::Keys(&["A"]),
-                                        HintPart::Text("Prompt"),
+                                        HintPart::Text(i18n::t("inbox.footer.prompt")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["E"]),
-                                        HintPart::Text("Done"),
+                                        HintPart::Text(i18n::t("common.actions.done")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["P"]),
-                                        HintPart::Text("Pin"),
+                                        HintPart::Text(i18n::t("inbox.footer.pin")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["N"]),
-                                        HintPart::Text("New"),
+                                        HintPart::Text(i18n::t("inbox.footer.new")),
                                     ],
                                 );
                             } else {
@@ -461,41 +485,41 @@ pub fn show(
                                     ui,
                                     &[
                                         HintPart::Hotkey(capture_key),
-                                        HintPart::Text("Capture"),
+                                        HintPart::Text(i18n::t("inbox.footer.capture")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["A"]),
-                                        HintPart::Text("Prompt"),
+                                        HintPart::Text(i18n::t("inbox.footer.prompt")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["E"]),
-                                        HintPart::Text("Done"),
+                                        HintPart::Text(i18n::t("common.actions.done")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["P"]),
-                                        HintPart::Text("Pin"),
+                                        HintPart::Text(i18n::t("inbox.footer.pin")),
                                         HintPart::Sep,
                                         HintPart::Keys(&["N"]),
-                                        HintPart::Text("New"),
+                                        HintPart::Text(i18n::t("inbox.footer.new")),
                                     ],
                                 );
                             }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if state.digest_task.running() {
-                                    widgets::busy_small(ui, "Digesting…");
+                                    widgets::busy_small(ui, i18n::t("inbox.digest.working"));
                                 } else if counts.open >= 2 {
                                     let resp = ui
                                         .add_enabled_ui(can_digest, |ui| {
                                             widgets::icon_overlay_button(
                                                 ui,
                                                 widgets::Icon::Sparkle,
-                                                "Digest inbox",
+                                                i18n::t("inbox.digest.button"),
                                                 24.0,
                                                 true,
                                             )
                                         })
                                         .inner
                                         .on_hover_text(if can_digest {
-                                            "Group open notes and extract a unified action list"
+                                            i18n::t("inbox.digest.tooltip")
                                         } else {
-                                            "Configure a language model in Settings to digest open notes"
+                                            i18n::t("inbox.digest.tooltip_no_llm")
                                         });
                                     if resp.clicked() {
                                         start_digest(&ctx, state, config);
@@ -576,7 +600,7 @@ pub fn show(
                     None,
                     |ui| {
                         if state.load.running() && state.notes.is_empty() {
-                            widgets::busy_label(ui, "Loading notes…");
+                            widgets::busy_label(ui, i18n::t("inbox.feed.loading"));
                             return;
                         }
                         if visible_indices.is_empty() {
@@ -702,13 +726,26 @@ fn collect_tags(notes: &[Note], tab: FilterTab) -> Vec<String> {
 fn filter_and_search_bar(ui: &mut Ui, state: &mut InboxState, counts: Counts, dark: bool) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
+        let open_count = i18n::format_number(counts.open as u64);
+        let tasks_count = i18n::format_number(counts.tasks as u64);
+        let pinned_count = i18n::format_number(counts.pinned as u64);
+        let archived_count = i18n::format_number(counts.archived as u64);
         let tabs = [
-            (FilterTab::Inbox, format!("Inbox ({})", counts.open)),
-            (FilterTab::Tasks, format!("Tasks ({})", counts.tasks)),
-            (FilterTab::Pinned, format!("Pinned ({})", counts.pinned)),
+            (
+                FilterTab::Inbox,
+                i18n::tf("inbox.tabs.inbox", &[("count", &open_count)]),
+            ),
+            (
+                FilterTab::Tasks,
+                i18n::tf("inbox.tabs.tasks", &[("count", &tasks_count)]),
+            ),
+            (
+                FilterTab::Pinned,
+                i18n::tf("inbox.tabs.pinned", &[("count", &pinned_count)]),
+            ),
             (
                 FilterTab::Archived,
-                format!("Archived ({})", counts.archived),
+                i18n::tf("inbox.tabs.archived", &[("count", &archived_count)]),
             ),
         ];
         for (tab, label) in tabs {
@@ -719,13 +756,15 @@ fn filter_and_search_bar(ui: &mut Ui, state: &mut InboxState, counts: Counts, da
             }
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if !state.search.is_empty() && widgets::quiet_button(ui, "Clear") {
+            if !state.search.is_empty()
+                && widgets::quiet_button(ui, i18n::t("common.actions.clear"))
+            {
                 state.search.clear();
             }
             let search_w = ui.available_width().clamp(140.0, 240.0);
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Search notes or #tags… (/)")
+                    .hint_text(i18n::t("inbox.search.placeholder"))
                     .margin(Margin::symmetric(8, 4))
                     .desired_width(search_w),
             );
@@ -815,11 +854,15 @@ fn undo_banner(
             ui.horizontal(|ui| {
                 ui.label(RichText::new(label).small());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::quiet_button(ui, "Dismiss") {
+                    if widgets::quiet_button(ui, i18n::t("inbox.actions.dismiss")) {
                         state.undo = None;
                     }
                     if ui
-                        .small_button(RichText::new("Undo").strong().color(accent))
+                        .small_button(
+                            RichText::new(i18n::t("common.actions.undo"))
+                                .strong()
+                                .color(accent),
+                        )
                         .clicked()
                         && let Some(undo) = state.undo.take()
                         && let Some(note) = state.notes.iter_mut().find(|n| n.id == undo.note_id)
@@ -858,7 +901,7 @@ fn quick_composer(
         .show(ui, |ui| {
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut state.compose_body)
-                    .hint_text("Capture a quick thought, task (`- [ ] …`), or #tag…")
+                    .hint_text(i18n::t("inbox.composer.placeholder"))
                     .desired_rows(3)
                     .desired_width(f32::INFINITY)
                     .frame(egui::Frame::NONE),
@@ -877,24 +920,32 @@ fn quick_composer(
                     ui,
                     &[
                         HintPart::Keys(&[super::CMD_LABEL, super::ENTER_LABEL]),
-                        HintPart::Text("to save"),
+                        HintPart::Text(i18n::t("inbox.hints.to_save")),
                         HintPart::Sep,
                         HintPart::Keys(&["Esc"]),
-                        HintPart::Text("to cancel"),
+                        HintPart::Text(i18n::t("inbox.hints.to_cancel")),
                     ],
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let can_save = !state.compose_body.trim().is_empty();
                     if ui
                         .add_enabled_ui(can_save, |ui| {
-                            widgets::icon_primary_button(ui, widgets::Icon::Check, "Save note")
+                            widgets::icon_primary_button(
+                                ui,
+                                widgets::Icon::Check,
+                                i18n::t("inbox.composer.save"),
+                            )
                         })
                         .inner
                         .clicked()
                     {
                         save_now = true;
                     }
-                    if widgets::icon_quiet_button(ui, widgets::Icon::Close, "Cancel") {
+                    if widgets::icon_quiet_button(
+                        ui,
+                        widgets::Icon::Close,
+                        i18n::t("common.actions.cancel"),
+                    ) {
                         state.composing = false;
                         state.compose_body.clear();
                     }
@@ -965,20 +1016,34 @@ fn digest_card(
         .inner_margin(Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                widgets::badge(ui, "Digest", amber);
-                ui.label(RichText::new("Inbox summary & action items").strong());
+                widgets::badge(ui, i18n::t("inbox.digest.badge"), amber);
+                ui.label(RichText::new(i18n::t("inbox.digest.title")).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_quiet_button(ui, widgets::Icon::Close, "Dismiss") {
+                    if widgets::icon_quiet_button(
+                        ui,
+                        widgets::Icon::Close,
+                        i18n::t("inbox.actions.dismiss"),
+                    ) {
                         dismiss = true;
                     }
-                    if widgets::icon_quiet_button(ui, widgets::Icon::Plus, "Save as note") {
+                    if widgets::icon_quiet_button(
+                        ui,
+                        widgets::Icon::Plus,
+                        i18n::t("inbox.digest.save_as_note"),
+                    ) {
                         save_as_note = true;
                     }
                     let copied = state.copied.as_ref().is_some_and(|(id, _)| id == "digest");
                     if copied {
-                        ui.colored_label(OK, RichText::new("Copied").small());
-                    } else if widgets::icon_quiet_button(ui, widgets::Icon::Copy, "Copy")
-                        && output::copy_text(&digest).is_ok()
+                        ui.colored_label(
+                            OK,
+                            RichText::new(i18n::t("common.actions.copied")).small(),
+                        );
+                    } else if widgets::icon_quiet_button(
+                        ui,
+                        widgets::Icon::Copy,
+                        i18n::t("common.actions.copy"),
+                    ) && output::copy_text(&digest).is_ok()
                     {
                         state.copied = Some(("digest".into(), Instant::now()));
                     }
@@ -994,7 +1059,7 @@ fn digest_card(
     if save_as_note {
         if let Ok(store) = Store::open(config)
             && let Ok(note) = store.create(NewNote {
-                title: "Inbox digest".into(),
+                title: i18n::t("inbox.digest.note_title").into(),
                 body: digest,
                 transcript: None,
                 tags: vec!["digest".into()],
@@ -1085,7 +1150,7 @@ fn note_card(
             // Card header row: title + pin + source + tasks + relative time.
             ui.horizontal(|ui| {
                 if note.pinned {
-                    widgets::badge(ui, "Pinned", amber);
+                    widgets::badge(ui, i18n::t("inbox.card.pinned"), amber);
                 }
                 ui.add(
                     egui::Label::new(RichText::new(&note.title).strong().size(14.5))
@@ -1099,8 +1164,8 @@ fn note_card(
                             .color(theme::muted(ui)),
                     );
                     let source_label = match note.source {
-                        NoteSource::Voice => "Voice",
-                        NoteSource::Typed => "Note",
+                        NoteSource::Voice => i18n::t("inbox.card.source_voice"),
+                        NoteSource::Typed => i18n::t("inbox.card.source_typed"),
                     };
                     ui.label(
                         RichText::new(source_label)
@@ -1141,12 +1206,24 @@ fn note_card(
                 let expanded = state.expanded_transcripts.contains(&note.id);
                 let rev_count = note.revisions.len();
                 let toggle_label = match (expanded, rev_count, note.transcript.is_some()) {
-                    (true, 0, true) => "▾ Raw transcript".to_string(),
-                    (false, 0, true) => "▸ Raw transcript".to_string(),
-                    (true, n, true) => format!("▾ History & transcript ({n})"),
-                    (false, n, true) => format!("▸ History & transcript ({n})"),
-                    (true, n, false) => format!("▾ Edit history ({n})"),
-                    (false, n, false) => format!("▸ Edit history ({n})"),
+                    (true, 0, true) => format!("▾ {}", i18n::t("inbox.history.raw_transcript")),
+                    (false, 0, true) => format!("▸ {}", i18n::t("inbox.history.raw_transcript")),
+                    (true, n, true) => format!(
+                        "▾ {}",
+                        i18n::tp("inbox.history.history_and_transcript", n as u64, &[])
+                    ),
+                    (false, n, true) => format!(
+                        "▸ {}",
+                        i18n::tp("inbox.history.history_and_transcript", n as u64, &[])
+                    ),
+                    (true, n, false) => format!(
+                        "▾ {}",
+                        i18n::tp("inbox.history.edit_history", n as u64, &[])
+                    ),
+                    (false, n, false) => format!(
+                        "▸ {}",
+                        i18n::tp("inbox.history.edit_history", n as u64, &[])
+                    ),
                 };
                 if widgets::quiet_button(ui, &toggle_label) {
                     if expanded {
@@ -1165,14 +1242,26 @@ fn note_card(
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             for (idx, rev) in note.revisions.iter().enumerate().rev() {
-                                let badge_color = match rev.kind {
-                                    RevisionKind::VoiceEdit => theme::tint(Tint::Rose, dark),
-                                    RevisionKind::Prompt => theme::tint(Tint::Purple, dark),
-                                    RevisionKind::Manual => theme::tint(Tint::Blue, dark),
-                                    RevisionKind::Restore => theme::tint(Tint::Teal, dark),
+                                let (badge_color, rev_label) = match rev.kind {
+                                    RevisionKind::VoiceEdit => (
+                                        theme::tint(Tint::Rose, dark),
+                                        i18n::t("inbox.revision.voice_edit"),
+                                    ),
+                                    RevisionKind::Prompt => (
+                                        theme::tint(Tint::Purple, dark),
+                                        i18n::t("inbox.revision.prompt"),
+                                    ),
+                                    RevisionKind::Manual => (
+                                        theme::tint(Tint::Blue, dark),
+                                        i18n::t("inbox.revision.manual"),
+                                    ),
+                                    RevisionKind::Restore => (
+                                        theme::tint(Tint::Teal, dark),
+                                        i18n::t("inbox.revision.restore"),
+                                    ),
                                 };
                                 ui.horizontal(|ui| {
-                                    widgets::badge(ui, rev.kind.label(), badge_color);
+                                    widgets::badge(ui, rev_label, badge_color);
                                     ui.label(
                                         RichText::new(format_relative(now, rev.at))
                                             .small()
@@ -1182,7 +1271,7 @@ fn note_card(
                                         if widgets::icon_quiet_button(
                                             ui,
                                             widgets::Icon::Refresh,
-                                            "Restore",
+                                            i18n::t("common.actions.restore"),
                                         ) {
                                             restore_idx = Some(idx);
                                         }
@@ -1191,7 +1280,12 @@ fn note_card(
                                 if let Some(inst) = &rev.instruction {
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(format!("\"{inst}\"")).small().italics(),
+                                            RichText::new(i18n::tf(
+                                                "inbox.history.quoted_instruction",
+                                                &[("instruction", inst)],
+                                            ))
+                                            .small()
+                                            .italics(),
                                         )
                                         .wrap()
                                         .selectable(true),
@@ -1206,9 +1300,12 @@ fn note_card(
                                 if !preview.trim().is_empty() {
                                     ui.add(
                                         egui::Label::new(
-                                            RichText::new(format!("Before: {preview}"))
-                                                .small()
-                                                .color(theme::muted(ui)),
+                                            RichText::new(i18n::tf(
+                                                "inbox.history.before",
+                                                &[("preview", &preview)],
+                                            ))
+                                            .small()
+                                            .color(theme::muted(ui)),
                                         )
                                         .truncate(),
                                     );
@@ -1218,7 +1315,7 @@ fn note_card(
                             if let Some(transcript) = &note.transcript {
                                 if !note.revisions.is_empty() {
                                     ui.label(
-                                        RichText::new("Original voice transcript")
+                                        RichText::new(i18n::t("inbox.history.original_transcript"))
                                             .size(11.0)
                                             .strong()
                                             .color(theme::muted(ui)),
@@ -1253,7 +1350,7 @@ fn note_card(
             // Inline AI prompt bar when open on this card (or while updating).
             if card_busy {
                 ui.add_space(8.0);
-                widgets::busy_small(ui, "Updating note with AI…");
+                widgets::busy_small(ui, i18n::t("inbox.prompt.updating"));
             } else if is_prompting {
                 ui.add_space(8.0);
                 let mut submit_prompt = None;
@@ -1274,9 +1371,7 @@ fn note_card(
                                 let resp = ui.add_enabled(
                                     !voice_recording_this && !state.ai_edit_task.running(),
                                     egui::TextEdit::singleline(&mut draft.instruction)
-                                        .hint_text(
-                                            "Ask AI to update this note… (e.g. add milk & eggs)",
-                                        )
+                                        .hint_text(i18n::t("inbox.prompt.placeholder"))
                                         .margin(Margin::symmetric(8, 5))
                                         .desired_width(field_w),
                                 );
@@ -1291,9 +1386,9 @@ fn note_card(
                                     submit_prompt = Some(draft.instruction.trim().to_string());
                                 }
                                 let mic_tip = if voice_recording_this {
-                                    "Stop recording and apply your spoken update"
+                                    i18n::t("inbox.prompt.mic_stop_tooltip")
                                 } else {
-                                    "Speak how you want to update this note"
+                                    i18n::t("inbox.prompt.mic_start_tooltip")
                                 };
                                 if widgets::mic_icon_button(
                                     ui,
@@ -1313,19 +1408,18 @@ fn note_card(
                                     .add_enabled_ui(can_send, |ui| {
                                         widgets::primary_button_sized(
                                             ui,
-                                            "Update",
+                                            i18n::t("inbox.prompt.update"),
                                             Vec2::new(btn_w, theme::CONTROL_HEIGHT),
                                         )
                                     })
                                     .inner
                                     .on_hover_text(if can_llm {
-                                        format!(
-                                            "Apply this prompt to the note ({})",
-                                            super::ENTER_LABEL
+                                        i18n::tf(
+                                            "inbox.prompt.update_tooltip",
+                                            &[("key", super::ENTER_LABEL)],
                                         )
                                     } else {
-                                        "Configure a language model in Settings to prompt notes"
-                                            .to_string()
+                                        i18n::t("inbox.prompt.update_tooltip_no_llm").to_string()
                                     })
                                     .clicked()
                                 {
@@ -1349,19 +1443,31 @@ fn note_card(
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
                 let (archive_icon, archive_label) = match note.status {
-                    NoteStatus::Inbox => (widgets::Icon::Check, "Done"),
-                    NoteStatus::Archived => (widgets::Icon::Refresh, "Restore"),
+                    NoteStatus::Inbox => (widgets::Icon::Check, i18n::t("common.actions.done")),
+                    NoteStatus::Archived => {
+                        (widgets::Icon::Refresh, i18n::t("common.actions.restore"))
+                    }
                 };
                 if widgets::icon_chip_button(ui, archive_icon, archive_label).clicked() {
                     toggle_archive_note(note, state, config, shared, commands);
                     mutated = true;
                 }
-                let pin_label = if note.pinned { "Unpin" } else { "Pin" };
+                let pin_label = if note.pinned {
+                    i18n::t("inbox.card.unpin")
+                } else {
+                    i18n::t("inbox.card.pin")
+                };
                 if widgets::icon_chip_button(ui, widgets::Icon::Pin, pin_label).clicked() {
                     toggle_pin_note(note, state, config, shared);
                     mutated = true;
                 }
-                if widgets::icon_chip_button(ui, widgets::Icon::Edit, "Edit").clicked() {
+                if widgets::icon_chip_button(
+                    ui,
+                    widgets::Icon::Edit,
+                    i18n::t("common.actions.edit"),
+                )
+                .clicked()
+                {
                     state.prompting = None;
                     state.editing = Some(EditDraft {
                         note_id: note.id.clone(),
@@ -1372,8 +1478,8 @@ fn note_card(
                 }
                 // 1-click voice edit right on the note card.
                 if voice_recording_this {
-                    if widgets::mic_pill_button(ui, "Voice", true, true, 24.0)
-                        .on_hover_text("Stop recording and update this note")
+                    if widgets::mic_pill_button(ui, i18n::t("inbox.card.voice"), true, true, 24.0)
+                        .on_hover_text(i18n::t("inbox.card.voice_edit_stop_tooltip"))
                         .clicked()
                     {
                         commands.push(Command::InboxVoiceEdit {
@@ -1382,10 +1488,14 @@ fn note_card(
                     }
                 } else if ui
                     .add_enabled_ui(!card_busy && !state.ai_edit_task.running(), |ui| {
-                        widgets::icon_chip_button(ui, widgets::Icon::Mic, "Voice edit")
+                        widgets::icon_chip_button(
+                            ui,
+                            widgets::Icon::Mic,
+                            i18n::t("inbox.card.voice_edit"),
+                        )
                     })
                     .inner
-                    .on_hover_text("Speak changes directly to this note (e.g. \"add milk & eggs\")")
+                    .on_hover_text(i18n::t("inbox.card.voice_edit_tooltip"))
                     .clicked()
                 {
                     state.voice_edit_snapshot = Some(note.clone());
@@ -1394,9 +1504,13 @@ fn note_card(
                     });
                 }
                 // Inline typed/spoken AI prompt toggle.
-                if widgets::icon_chip_button(ui, widgets::Icon::Sparkle, "Prompt")
-                    .on_hover_text("Type or speak a prompt to update this note in place (a)")
-                    .clicked()
+                if widgets::icon_chip_button(
+                    ui,
+                    widgets::Icon::Sparkle,
+                    i18n::t("inbox.card.prompt"),
+                )
+                .on_hover_text(i18n::t("inbox.card.prompt_tooltip"))
+                .clicked()
                 {
                     if is_prompting {
                         state.prompting = None;
@@ -1411,15 +1525,24 @@ fn note_card(
                 }
                 let copied = state.copied.as_ref().is_some_and(|(id, _)| id == &note.id);
                 if copied {
-                    ui.colored_label(OK, RichText::new("Copied").small());
-                } else if widgets::icon_chip_button(ui, widgets::Icon::Copy, "Copy").clicked()
+                    ui.colored_label(OK, RichText::new(i18n::t("common.actions.copied")).small());
+                } else if widgets::icon_chip_button(
+                    ui,
+                    widgets::Icon::Copy,
+                    i18n::t("common.actions.copy"),
+                )
+                .clicked()
                     && output::copy_text(&note.plain_markdown()).is_ok()
                 {
                     state.copied = Some((note.id.clone(), Instant::now()));
                 }
-                if widgets::icon_chip_button(ui, widgets::Icon::Sparkle, "Polish")
-                    .on_hover_text("Open this note in Polish to refine into a message or email")
-                    .clicked()
+                if widgets::icon_chip_button(
+                    ui,
+                    widgets::Icon::Sparkle,
+                    i18n::t("inbox.card.polish"),
+                )
+                .on_hover_text(i18n::t("inbox.card.polish_tooltip"))
+                .clicked()
                 {
                     commands.push(Command::PolishStart {
                         text: note.plain_markdown(),
@@ -1427,9 +1550,9 @@ fn note_card(
                     });
                 }
                 let (read_icon, read_label) = if reading {
-                    (widgets::Icon::Stop, "Stop")
+                    (widgets::Icon::Stop, i18n::t("common.actions.stop"))
                 } else {
-                    (widgets::Icon::Speaker, "Read")
+                    (widgets::Icon::Speaker, i18n::t("inbox.card.read"))
                 };
                 if widgets::icon_chip_button(ui, read_icon, read_label).clicked() {
                     commands.push(if reading {
@@ -1442,10 +1565,15 @@ fn note_card(
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let confirming = state.confirm_delete.as_deref() == Some(note.id.as_str());
                     if confirming {
-                        if widgets::quiet_button(ui, "No") {
+                        if widgets::quiet_button(ui, i18n::t("inbox.card.confirm_no")) {
                             state.confirm_delete = None;
                         }
-                        if widgets::icon_danger_button(ui, widgets::Icon::Trash, "Delete").clicked()
+                        if widgets::icon_danger_button(
+                            ui,
+                            widgets::Icon::Trash,
+                            i18n::t("common.actions.delete"),
+                        )
+                        .clicked()
                             && let Ok(store) = Store::open(config)
                         {
                             match store.delete(note) {
@@ -1458,8 +1586,16 @@ fn note_card(
                                 Err(e) => state.error = Some(e),
                             }
                         }
-                        ui.label(RichText::new("Delete?").small().color(theme::muted(ui)));
-                    } else if widgets::icon_quiet_button(ui, widgets::Icon::Trash, "Delete") {
+                        ui.label(
+                            RichText::new(i18n::t("inbox.card.confirm_delete"))
+                                .small()
+                                .color(theme::muted(ui)),
+                        );
+                    } else if widgets::icon_quiet_button(
+                        ui,
+                        widgets::Icon::Trash,
+                        i18n::t("common.actions.delete"),
+                    ) {
                         state.confirm_delete = Some(note.id.clone());
                     }
                 });
@@ -1530,20 +1666,20 @@ fn inline_editor(
     if let Some(draft) = &mut state.editing {
         ui.add(
             egui::TextEdit::singleline(&mut draft.title)
-                .hint_text("Title")
+                .hint_text(i18n::t("inbox.editor.title_placeholder"))
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(6.0);
         ui.add(
             egui::TextEdit::multiline(&mut draft.body)
-                .hint_text("Note body (Markdown, `- [ ]` tasks)")
+                .hint_text(i18n::t("inbox.editor.body_placeholder"))
                 .desired_rows(5)
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(6.0);
         ui.add(
             egui::TextEdit::singleline(&mut draft.tags)
-                .hint_text("Tags (comma or space separated, e.g. work, idea)")
+                .hint_text(i18n::t("inbox.editor.tags_placeholder"))
                 .desired_width(f32::INFINITY),
         );
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
@@ -1555,17 +1691,27 @@ fn inline_editor(
                 ui,
                 &[
                     HintPart::Keys(&[super::CMD_LABEL, super::ENTER_LABEL]),
-                    HintPart::Text("to save"),
+                    HintPart::Text(i18n::t("inbox.hints.to_save")),
                     HintPart::Sep,
                     HintPart::Keys(&["Esc"]),
-                    HintPart::Text("to cancel"),
+                    HintPart::Text(i18n::t("inbox.hints.to_cancel")),
                 ],
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_primary_button(ui, widgets::Icon::Check, "Save").clicked() {
+                if widgets::icon_primary_button(
+                    ui,
+                    widgets::Icon::Check,
+                    i18n::t("common.actions.save"),
+                )
+                .clicked()
+                {
                     save_now = true;
                 }
-                if widgets::icon_quiet_button(ui, widgets::Icon::Close, "Cancel") {
+                if widgets::icon_quiet_button(
+                    ui,
+                    widgets::Icon::Close,
+                    i18n::t("common.actions.cancel"),
+                ) {
                     cancel = true;
                 }
             });
@@ -1628,9 +1774,9 @@ fn toggle_archive_note(
                         note_id: note.id.clone(),
                         kind: UndoKind::Status(previous),
                         label: if next == NoteStatus::Archived {
-                            format!("Archived \"{}\"", note.title)
+                            i18n::tf("inbox.undo.archived", &[("title", &note.title)])
                         } else {
-                            format!("Restored \"{}\"", note.title)
+                            i18n::tf("inbox.undo.restored", &[("title", &note.title)])
                         },
                         at: Instant::now(),
                     });
@@ -1728,61 +1874,57 @@ fn empty_state(
         if !filtered && state.tab == FilterTab::Inbox {
             let key = config.hotkeys.active(Role::InboxCapture);
             let heading = if counts.archived > 0 {
-                "Inbox zero"
+                i18n::t("inbox.empty.inbox_zero_title")
             } else {
-                "Your Voice Inbox is empty"
+                i18n::t("inbox.empty.inbox_empty_title")
             };
             ui.label(RichText::new(heading).strong().size(15.0));
             ui.add_space(6.0);
             if key.is_empty() {
                 let body = if counts.archived > 0 {
-                    "All caught up. Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow."
+                    i18n::t("inbox.empty.inbox_zero_no_hotkey")
                 } else {
-                    "Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow."
+                    i18n::t("inbox.empty.inbox_empty_no_hotkey")
                 };
                 ui.add(egui::Label::new(RichText::new(body).color(p.muted)).wrap());
             } else if counts.archived > 0 {
                 widgets::hint_centered(
                     ui,
                     &[
-                        HintPart::Text("All caught up. Press"),
+                        HintPart::Text(i18n::t("inbox.empty.inbox_zero_hotkey_prefix")),
                         HintPart::Hotkey(key),
-                        HintPart::Text(
-                            "anywhere to capture a voice note without leaving your app, or type + <note> in the Launcher.",
-                        ),
+                        HintPart::Text(i18n::t("inbox.empty.inbox_hotkey_suffix")),
                     ],
                 );
             } else {
                 widgets::hint_centered(
                     ui,
                     &[
-                        HintPart::Text("Press"),
+                        HintPart::Text(i18n::t("inbox.empty.inbox_empty_hotkey_prefix")),
                         HintPart::Hotkey(key),
-                        HintPart::Text(
-                            "anywhere to capture a voice note without leaving your app, or type + <note> in the Launcher.",
-                        ),
+                        HintPart::Text(i18n::t("inbox.empty.inbox_hotkey_suffix")),
                     ],
                 );
             }
         } else {
             let (heading, body) = if filtered {
                 (
-                    "No matching notes",
-                    "Try a different search term or clear the active #tag filter.",
+                    i18n::t("inbox.empty.no_matches_title"),
+                    i18n::t("inbox.empty.no_matches_body"),
                 )
             } else {
                 match state.tab {
                     FilterTab::Tasks => (
-                        "No open tasks",
-                        "Voice notes with action items or manual `- [ ]` checklists appear here automatically.",
+                        i18n::t("inbox.empty.tasks_title"),
+                        i18n::t("inbox.empty.tasks_body"),
                     ),
                     FilterTab::Pinned => (
-                        "No pinned notes",
-                        "Pin important thoughts or active checklists to keep them at the top.",
+                        i18n::t("inbox.empty.pinned_title"),
+                        i18n::t("inbox.empty.pinned_body"),
                     ),
                     FilterTab::Archived => (
-                        "Nothing archived yet",
-                        "Mark notes Done from your Inbox once you've acted on them.",
+                        i18n::t("inbox.empty.archived_title"),
+                        i18n::t("inbox.empty.archived_body"),
                     ),
                     FilterTab::Inbox => unreachable!(),
                 }
@@ -1794,12 +1936,24 @@ fn empty_state(
         if state.tab == FilterTab::Inbox && state.search.trim().is_empty() {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if widgets::mic_pill_button(ui, "Speak a note", true, false, theme::CONTROL_HEIGHT)
-                    .clicked()
+                if widgets::mic_pill_button(
+                    ui,
+                    i18n::t("inbox.empty.speak_note"),
+                    true,
+                    false,
+                    theme::CONTROL_HEIGHT,
+                )
+                .clicked()
                 {
                     commands.push(Command::Toggle(Role::InboxCapture));
                 }
-                if widgets::icon_button_labeled(ui, widgets::Icon::Plus, "Type a note").clicked() {
+                if widgets::icon_button_labeled(
+                    ui,
+                    widgets::Icon::Plus,
+                    i18n::t("inbox.empty.type_note"),
+                )
+                .clicked()
+                {
                     state.composing = true;
                     state.focus_composer = true;
                 }
@@ -1921,14 +2075,14 @@ fn start_digest(ctx: &egui::Context, state: &mut InboxState, config: &Config) {
 /// Section header label for grouping notes cleanly by pin state and age.
 fn note_group_label(note: &Note, now: u64) -> &'static str {
     if note.pinned && note.status == NoteStatus::Inbox {
-        return "Pinned";
+        return i18n::t("inbox.groups.pinned");
     }
     let age = now.saturating_sub(note.created);
     match age {
-        0..86_400 => "Today",
-        86_400..172_800 => "Yesterday",
-        172_800..604_800 => "This week",
-        _ => "Older",
+        0..86_400 => i18n::t("inbox.groups.today"),
+        86_400..172_800 => i18n::t("inbox.groups.yesterday"),
+        172_800..604_800 => i18n::t("inbox.groups.this_week"),
+        _ => i18n::t("inbox.groups.older"),
     }
 }
 
@@ -1936,10 +2090,10 @@ fn note_group_label(note: &Note, now: u64) -> &'static str {
 pub fn format_relative(now: u64, at: u64) -> String {
     let diff = now.saturating_sub(at);
     match diff {
-        0..60 => "Just now".into(),
-        60..3_600 => format!("{}m ago", diff / 60),
-        3_600..86_400 => format!("{}h ago", diff / 3_600),
-        _ => format!("{}d ago", diff / 86_400),
+        0..60 => i18n::t("inbox.time.just_now").into(),
+        60..3_600 => i18n::tp("inbox.time.minutes_ago", diff / 60, &[]),
+        3_600..86_400 => i18n::tp("inbox.time.hours_ago", diff / 3_600, &[]),
+        _ => i18n::tp("inbox.time.days_ago", diff / 86_400, &[]),
     }
 }
 

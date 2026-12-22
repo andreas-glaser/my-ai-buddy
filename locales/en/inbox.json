@@ -1,0 +1,158 @@
+{
+  "header": {
+    "title": "Voice Inbox",
+    "folder": "Folder",
+    "open_folder_tooltip": "Open notes folder",
+    "open_folder_tooltip_path": "Open notes folder ({path})",
+    "note": "Note",
+    "speak": "Speak",
+    "speak_start_tooltip": "Speak a new note into Voice Inbox",
+    "speak_stop_tooltip": "Stop recording and save to Voice Inbox"
+  },
+  "tabs": {
+    "inbox": "Inbox ({count})",
+    "tasks": "Tasks ({count})",
+    "pinned": "Pinned ({count})",
+    "archived": "Archived ({count})"
+  },
+  "search": {
+    "placeholder": "Search notes or #tags… (/)"
+  },
+  "footer": {
+    "open_count": {
+      "one": "{count} open",
+      "other": "{count} open"
+    },
+    "capture": "Capture",
+    "prompt": "Prompt",
+    "pin": "Pin",
+    "new": "New"
+  },
+  "feed": {
+    "loading": "Loading notes…"
+  },
+  "actions": {
+    "dismiss": "Dismiss"
+  },
+  "hints": {
+    "to_save": "to save",
+    "to_cancel": "to cancel"
+  },
+  "undo": {
+    "updated": "Updated \"{title}\"",
+    "archived": "Archived \"{title}\"",
+    "restored": "Restored \"{title}\""
+  },
+  "composer": {
+    "placeholder": "Capture a quick thought, task (`- [ ] …`), or #tag…",
+    "save": "Save note"
+  },
+  "digest": {
+    "working": "Digesting…",
+    "button": "Digest inbox",
+    "tooltip": "Group open notes and extract a unified action list",
+    "tooltip_no_llm": "Configure a language model in Settings to digest open notes",
+    "badge": "Digest",
+    "title": "Inbox summary & action items",
+    "save_as_note": "Save as note",
+    "note_title": "Inbox digest"
+  },
+  "card": {
+    "pinned": "Pinned",
+    "source_voice": "Voice",
+    "source_typed": "Note",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "voice": "Voice",
+    "voice_edit": "Voice edit",
+    "voice_edit_stop_tooltip": "Stop recording and update this note",
+    "voice_edit_tooltip": "Speak changes directly to this note (e.g. \"add milk & eggs\")",
+    "prompt": "Prompt",
+    "prompt_tooltip": "Type or speak a prompt to update this note in place (a)",
+    "polish": "Polish",
+    "polish_tooltip": "Open this note in Polish to refine into a message or email",
+    "read": "Read",
+    "confirm_delete": "Delete?",
+    "confirm_no": "No"
+  },
+  "history": {
+    "raw_transcript": "Raw transcript",
+    "history_and_transcript": {
+      "one": "History & transcript ({count})",
+      "other": "History & transcript ({count})"
+    },
+    "edit_history": {
+      "one": "Edit history ({count})",
+      "other": "Edit history ({count})"
+    },
+    "quoted_instruction": "\"{instruction}\"",
+    "before": "Before: {preview}",
+    "original_transcript": "Original voice transcript"
+  },
+  "revision": {
+    "voice_edit": "Voice edit",
+    "prompt": "AI prompt",
+    "manual": "Manual edit",
+    "restore": "Restored"
+  },
+  "prompt": {
+    "updating": "Updating note with AI…",
+    "placeholder": "Ask AI to update this note… (e.g. add milk & eggs)",
+    "mic_start_tooltip": "Speak how you want to update this note",
+    "mic_stop_tooltip": "Stop recording and apply your spoken update",
+    "update": "Update",
+    "update_tooltip": "Apply this prompt to the note ({key})",
+    "update_tooltip_no_llm": "Configure a language model in Settings to prompt notes"
+  },
+  "editor": {
+    "title_placeholder": "Title",
+    "body_placeholder": "Note body (Markdown, `- [ ]` tasks)",
+    "tags_placeholder": "Tags (comma or space separated, e.g. work, idea)"
+  },
+  "empty": {
+    "inbox_zero_title": "Inbox zero",
+    "inbox_empty_title": "Your Voice Inbox is empty",
+    "inbox_zero_no_hotkey": "All caught up. Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow.",
+    "inbox_empty_no_hotkey": "Click Speak above or type + <note> in the Launcher to capture thoughts without breaking flow.",
+    "inbox_zero_hotkey_prefix": "All caught up. Press",
+    "inbox_empty_hotkey_prefix": "Press",
+    "inbox_hotkey_suffix": "anywhere to capture a voice note without leaving your app, or type + <note> in the Launcher.",
+    "no_matches_title": "No matching notes",
+    "no_matches_body": "Try a different search term or clear the active #tag filter.",
+    "tasks_title": "No open tasks",
+    "tasks_body": "Voice notes with action items or manual `- [ ]` checklists appear here automatically.",
+    "pinned_title": "No pinned notes",
+    "pinned_body": "Pin important thoughts or active checklists to keep them at the top.",
+    "archived_title": "Nothing archived yet",
+    "archived_body": "Mark notes Done from your Inbox once you've acted on them.",
+    "speak_note": "Speak a note",
+    "type_note": "Type a note"
+  },
+  "groups": {
+    "pinned": "Pinned",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "this_week": "This week",
+    "older": "Older"
+  },
+  "time": {
+    "just_now": "Just now",
+    "minutes_ago": {
+      "one": "{count}m ago",
+      "other": "{count}m ago"
+    },
+    "hours_ago": {
+      "one": "{count}h ago",
+      "other": "{count}h ago"
+    },
+    "days_ago": {
+      "one": "{count}d ago",
+      "other": "{count}d ago"
+    }
+  },
+  "errors": {
+    "load_stopped": "Loading Voice Inbox stopped unexpectedly",
+    "digest_stopped": "Digesting inbox stopped unexpectedly",
+    "update_stopped": "Updating the note stopped unexpectedly"
+  }
+}

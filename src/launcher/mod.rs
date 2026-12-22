@@ -13,12 +13,14 @@ pub mod system;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
 use crate::config::LauncherConfig;
+use crate::i18n;
 use apps::{AppEntry, RunningApp};
 use system::MuteMode;
 
@@ -48,41 +50,65 @@ pub enum ToolAction {
 impl ToolAction {
     pub fn title(self) -> &'static str {
         match self {
-            ToolAction::Dictation => "Voice typing",
-            ToolAction::Ask => "Ask (voice)",
-            ToolAction::Translate => "Translate (voice)",
-            ToolAction::Polish => "Polish selected text",
-            ToolAction::VoiceEdit => "Voice edit selected text",
-            ToolAction::InboxCapture => "Capture voice note",
-            ToolAction::Inbox => "Voice Inbox",
-            ToolAction::ReadScreenArea => "Read screen area",
-            ToolAction::ReadScreenFull => "Read full screen",
-            ToolAction::ScreenshotArea => "Screenshot area",
-            ToolAction::ScreenshotFull => "Full screen screenshot",
-            ToolAction::ReadAloud => "Read aloud",
-            ToolAction::Transcribe => "Transcribe audio file",
-            ToolAction::Settings => "MyAIBuddy Settings",
-            ToolAction::Shortcuts => "Keyboard shortcuts",
+            ToolAction::Dictation => i18n::t("launcher.tools.dictation"),
+            ToolAction::Ask => i18n::t("launcher.tools.ask"),
+            ToolAction::Translate => i18n::t("launcher.tools.translate"),
+            ToolAction::Polish => i18n::t("launcher.tools.polish"),
+            ToolAction::VoiceEdit => i18n::t("launcher.tools.voice_edit"),
+            ToolAction::InboxCapture => i18n::t("launcher.tools.inbox_capture"),
+            ToolAction::Inbox => i18n::t("launcher.tools.inbox"),
+            ToolAction::ReadScreenArea => i18n::t("launcher.tools.read_screen_area"),
+            ToolAction::ReadScreenFull => i18n::t("launcher.tools.read_screen_full"),
+            ToolAction::ScreenshotArea => i18n::t("launcher.tools.screenshot_area"),
+            ToolAction::ScreenshotFull => i18n::t("launcher.tools.screenshot_full"),
+            ToolAction::ReadAloud => i18n::t("common.actions.read_aloud"),
+            ToolAction::Transcribe => i18n::t("launcher.tools.transcribe"),
+            ToolAction::Settings => i18n::t("common.titles.settings"),
+            ToolAction::Shortcuts => i18n::t("launcher.tools.shortcuts"),
         }
     }
 
     pub fn keywords(self) -> &'static str {
         match self {
-            ToolAction::Dictation => "dictate voice typing speech",
-            ToolAction::Ask => "ask question ai voice",
-            ToolAction::Translate => "translate language voice",
-            ToolAction::Polish => "polish rewrite text edit",
-            ToolAction::VoiceEdit => "voice edit selection rewrite",
-            ToolAction::InboxCapture => "inbox note voice memo capture",
-            ToolAction::Inbox => "inbox notes scratchpad tasks triage",
-            ToolAction::ReadScreenArea => "ocr read screen area vision image",
-            ToolAction::ReadScreenFull => "ocr read full screen vision image",
-            ToolAction::ScreenshotArea => "screenshot capture area snip",
-            ToolAction::ScreenshotFull => "screenshot capture full screen",
-            ToolAction::ReadAloud => "read aloud speak tts voice",
-            ToolAction::Transcribe => "transcribe audio file whisper",
-            ToolAction::Settings => "settings preferences config hotkeys models",
-            ToolAction::Shortcuts => "shortcuts hotkeys keys cheat sheet help reference",
+            ToolAction::Dictation => {
+                "dictate voice typing speech diktat diktieren spracheingabe sprache"
+            }
+            ToolAction::Ask => "ask question ai voice fragen frage ki sprache",
+            ToolAction::Translate => "translate language voice übersetzen uebersetzen sprache",
+            ToolAction::Polish => {
+                "polish rewrite text edit feinschliff überarbeiten umschreiben text bearbeiten"
+            }
+            ToolAction::VoiceEdit => {
+                "voice edit selection rewrite sprachbearbeitung auswahl bearbeiten umschreiben"
+            }
+            ToolAction::InboxCapture => {
+                "inbox note voice memo capture posteingang notiz sprachnotiz erfassen"
+            }
+            ToolAction::Inbox => {
+                "inbox notes scratchpad tasks triage posteingang sprach-posteingang notizen aufgaben"
+            }
+            ToolAction::ReadScreenArea => {
+                "ocr read screen area vision image bildschirm bereich vorlesen lesen bild"
+            }
+            ToolAction::ReadScreenFull => {
+                "ocr read full screen vision image bildschirm vollbild vorlesen lesen bild"
+            }
+            ToolAction::ScreenshotArea => {
+                "screenshot capture area snip bildschirmfoto bereich schnappschuss"
+            }
+            ToolAction::ScreenshotFull => {
+                "screenshot capture full screen bildschirmfoto vollbild schnappschuss"
+            }
+            ToolAction::ReadAloud => {
+                "read aloud speak tts voice vorlesen lesen sprache sprachausgabe"
+            }
+            ToolAction::Transcribe => "transcribe audio file whisper transkribieren audio datei",
+            ToolAction::Settings => {
+                "settings preferences config hotkeys models einstellungen konfiguration tastenkürzel modelle"
+            }
+            ToolAction::Shortcuts => {
+                "shortcuts hotkeys keys cheat sheet help reference tastenkürzel tastenkurzel kürzel übersicht hilfe"
+            }
         }
     }
 }
@@ -101,12 +127,12 @@ pub enum Category {
 impl Category {
     pub fn label(self) -> &'static str {
         match self {
-            Category::Running => "Running",
-            Category::App => "App",
-            Category::System => "System",
-            Category::Volume => "Volume",
-            Category::Tool => "MyAIBuddy",
-            Category::Ai => "AI",
+            Category::Running => i18n::t("launcher.category.running"),
+            Category::App => i18n::t("launcher.category.app"),
+            Category::System => i18n::t("launcher.category.system"),
+            Category::Volume => i18n::t("launcher.category.volume"),
+            Category::Tool => i18n::t("common.app_name"),
+            Category::Ai => i18n::t("launcher.category.ai"),
         }
     }
 }
@@ -164,68 +190,81 @@ impl Action {
     pub fn title(&self) -> String {
         match self {
             Action::LaunchApp { name, .. } => name.clone(),
-            Action::FocusApp { name, .. } => format!("Switch to {name}"),
-            Action::CloseApp { name, .. } => format!("Close {name}"),
-            Action::SetVolume(pct) => format!("Set volume to {pct}%"),
-            Action::AdjustVolume(delta) if *delta >= 0 => {
-                format!("Raise volume by {}%", delta.unsigned_abs())
+            Action::FocusApp { name, .. } => {
+                i18n::tf("launcher.action.focus_app", &[("name", name)])
             }
-            Action::AdjustVolume(delta) => format!("Lower volume by {}%", delta.unsigned_abs()),
-            Action::Mute => "Mute audio".into(),
-            Action::Unmute => "Unmute audio".into(),
-            Action::ToggleMute => "Toggle mute".into(),
-            Action::LockScreen => "Lock screen".into(),
-            Action::Sleep => "Sleep".into(),
-            Action::Reboot => "Restart computer".into(),
-            Action::Shutdown => "Shut down computer".into(),
-            Action::LogOut => "Log out".into(),
+            Action::CloseApp { name, .. } => {
+                i18n::tf("launcher.action.close_app", &[("name", name)])
+            }
+            Action::SetVolume(pct) => {
+                let pct = pct.to_string();
+                i18n::tf("launcher.action.set_volume", &[("percent", &pct)])
+            }
+            Action::AdjustVolume(delta) if *delta >= 0 => {
+                let pct = delta.unsigned_abs().to_string();
+                i18n::tf("launcher.action.raise_volume", &[("percent", &pct)])
+            }
+            Action::AdjustVolume(delta) => {
+                let pct = delta.unsigned_abs().to_string();
+                i18n::tf("launcher.action.lower_volume", &[("percent", &pct)])
+            }
+            Action::Mute => i18n::t("launcher.action.mute").into(),
+            Action::Unmute => i18n::t("launcher.action.unmute").into(),
+            Action::ToggleMute => i18n::t("launcher.action.toggle_mute").into(),
+            Action::LockScreen => i18n::t("launcher.action.lock_screen").into(),
+            Action::Sleep => i18n::t("launcher.action.sleep").into(),
+            Action::Reboot => i18n::t("launcher.action.reboot").into(),
+            Action::Shutdown => i18n::t("launcher.action.shutdown").into(),
+            Action::LogOut => i18n::t("launcher.action.logout").into(),
             Action::RunTool(tool) => tool.title().into(),
-            Action::AddInboxNote(note) => format!("Save to Voice Inbox: {note}"),
-            Action::AskAi(q) => format!("Ask AI: {q}"),
+            Action::AddInboxNote(note) => i18n::tf("launcher.action.add_note", &[("note", note)]),
+            Action::AskAi(q) => i18n::tf("launcher.action.ask_ai", &[("question", q)]),
         }
     }
 
     pub fn subtitle(&self) -> String {
         match self {
-            Action::LaunchApp { .. } => "Launch application".into(),
-            Action::FocusApp { .. } => "Bring running window to front".into(),
-            Action::CloseApp { handles, .. } => {
-                if handles.len() > 1 {
-                    format!("Close {} open windows gracefully", handles.len())
-                } else {
-                    "Close running window gracefully".into()
-                }
+            Action::LaunchApp { .. } => i18n::t("launcher.action.sub.launch_app").into(),
+            Action::FocusApp { .. } => i18n::t("launcher.action.sub.focus_app").into(),
+            Action::CloseApp { handles, .. } => i18n::tp(
+                "launcher.action.sub.close_app",
+                handles.len().max(1) as u64,
+                &[],
+            ),
+            Action::SetVolume(_) | Action::AdjustVolume(_) => {
+                i18n::t("launcher.action.sub.volume").into()
             }
-            Action::SetVolume(_) | Action::AdjustVolume(_) => "System output volume".into(),
-            Action::Mute | Action::Unmute | Action::ToggleMute => "System audio".into(),
-            Action::LockScreen => "Lock the current desktop session".into(),
-            Action::Sleep => "Suspend computer (asks for confirmation)".into(),
-            Action::Reboot => "Restart computer (asks for confirmation)".into(),
-            Action::Shutdown => "Power off computer (asks for confirmation)".into(),
-            Action::LogOut => "End desktop session (asks for confirmation)".into(),
-            Action::RunTool(_) => "MyAIBuddy tool".into(),
-            Action::AddInboxNote(_) => "Save as a Markdown note in your Voice Inbox".into(),
-            Action::AskAi(_) => "Answer with your configured language model".into(),
+            Action::Mute | Action::Unmute | Action::ToggleMute => {
+                i18n::t("launcher.action.sub.audio").into()
+            }
+            Action::LockScreen => i18n::t("launcher.action.sub.lock_screen").into(),
+            Action::Sleep => i18n::t("launcher.action.sub.sleep").into(),
+            Action::Reboot => i18n::t("launcher.action.sub.reboot").into(),
+            Action::Shutdown => i18n::t("launcher.action.sub.shutdown").into(),
+            Action::LogOut => i18n::t("launcher.action.sub.logout").into(),
+            Action::RunTool(_) => i18n::t("launcher.action.sub.tool").into(),
+            Action::AddInboxNote(_) => i18n::t("launcher.action.sub.add_note").into(),
+            Action::AskAi(_) => i18n::t("launcher.action.sub.ask_ai").into(),
         }
     }
 
     pub fn confirm_question(&self) -> String {
         match self {
-            Action::Sleep => "Put this computer to sleep?".into(),
-            Action::Reboot => "Restart this computer?".into(),
-            Action::Shutdown => "Shut down this computer?".into(),
-            Action::LogOut => "Log out of your desktop session?".into(),
+            Action::Sleep => i18n::t("launcher.confirm.question.sleep").into(),
+            Action::Reboot => i18n::t("launcher.confirm.question.reboot").into(),
+            Action::Shutdown => i18n::t("launcher.confirm.question.shutdown").into(),
+            Action::LogOut => i18n::t("launcher.confirm.question.logout").into(),
             other => format!("{}?", other.title()),
         }
     }
 
     pub fn confirm_button_label(&self) -> &'static str {
         match self {
-            Action::Sleep => "Sleep",
-            Action::Reboot => "Restart",
-            Action::Shutdown => "Shut down",
-            Action::LogOut => "Log out",
-            _ => "Confirm",
+            Action::Sleep => i18n::t("launcher.confirm.button.sleep"),
+            Action::Reboot => i18n::t("launcher.confirm.button.reboot"),
+            Action::Shutdown => i18n::t("launcher.confirm.button.shutdown"),
+            Action::LogOut => i18n::t("launcher.confirm.button.logout"),
+            _ => i18n::t("common.actions.confirm"),
         }
     }
 }
@@ -288,58 +327,270 @@ pub enum VoiceResolution {
 
 // ------------------------------------------------------------ in-memory app index
 
+type Waiter = Box<dyn FnOnce() + Send>;
+
 struct CachedIndex {
     apps: Arc<Vec<AppEntry>>,
     scanned_at: Instant,
+    fingerprint: apps::DirFingerprint,
 }
 
-fn index_store() -> &'static RwLock<Option<CachedIndex>> {
-    static STORE: OnceLock<RwLock<Option<CachedIndex>>> = OnceLock::new();
-    STORE.get_or_init(|| RwLock::new(None))
+struct IndexState {
+    cached: Option<CachedIndex>,
+    generation: u64,
+    in_flight: bool,
+    rescan_again: bool,
+    waiters: Vec<Waiter>,
+}
+
+struct IndexStore {
+    state: Mutex<IndexState>,
+    generation: AtomicU64,
+    in_flight: AtomicBool,
+}
+
+impl IndexStore {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(IndexState {
+                cached: None,
+                generation: 0,
+                in_flight: false,
+                rescan_again: false,
+                waiters: Vec::new(),
+            }),
+            generation: AtomicU64::new(0),
+            in_flight: AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, IndexState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn is_indexing(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire)
+    }
+
+    fn indexed_app_count(&self) -> Option<usize> {
+        self.lock().cached.as_ref().map(|c| c.apps.len())
+    }
+
+    fn cached_apps(&self) -> (Arc<Vec<AppEntry>>, u64) {
+        let guard = self.lock();
+        let apps = guard
+            .cached
+            .as_ref()
+            .map(|c| Arc::clone(&c.apps))
+            .unwrap_or_else(|| Arc::new(Vec::new()));
+        (apps, guard.generation)
+    }
+
+    fn store_snapshot(
+        &self,
+        apps: Arc<Vec<AppEntry>>,
+        fingerprint: apps::DirFingerprint,
+        finish_if_idle: bool,
+    ) -> (bool, Vec<Waiter>) {
+        let mut guard = self.lock();
+        guard.cached = Some(CachedIndex {
+            apps,
+            scanned_at: Instant::now(),
+            fingerprint,
+        });
+        guard.generation += 1;
+        self.generation.store(guard.generation, Ordering::Release);
+        if finish_if_idle {
+            let rerun = std::mem::take(&mut guard.rescan_again);
+            if rerun {
+                (true, Vec::new())
+            } else {
+                guard.in_flight = false;
+                self.in_flight.store(false, Ordering::Release);
+                (false, std::mem::take(&mut guard.waiters))
+            }
+        } else {
+            (false, Vec::new())
+        }
+    }
+
+    fn refresh_if_needed<S, F>(&self, ttl: Duration, scan: S, fingerprint: F) -> Arc<Vec<AppEntry>>
+    where
+        S: FnOnce() -> Vec<AppEntry>,
+        F: FnOnce() -> apps::DirFingerprint,
+    {
+        // Capture directory mtimes before reading so changes during a scan are caught next time.
+        let current_fp = fingerprint();
+        {
+            let guard = self.lock();
+            if let Some(cached) = guard.cached.as_ref()
+                && cached.scanned_at.elapsed() < ttl
+                && cached.fingerprint == current_fp
+            {
+                return Arc::clone(&cached.apps);
+            }
+        }
+        let apps = Arc::new(scan());
+        let _ = self.store_snapshot(Arc::clone(&apps), current_fp, false);
+        apps
+    }
+
+    fn begin_rescan(&self, force_rerun: bool, on_done: Waiter) -> bool {
+        let mut guard = self.lock();
+        guard.waiters.push(on_done);
+        if guard.in_flight {
+            if force_rerun {
+                guard.rescan_again = true;
+            }
+            false
+        } else {
+            guard.in_flight = true;
+            self.in_flight.store(true, Ordering::Release);
+            guard.rescan_again = false;
+            true
+        }
+    }
+
+    fn rescan_async<S, F>(
+        &'static self,
+        force_rerun: bool,
+        on_done: impl FnOnce() + Send + 'static,
+        scan: S,
+        fingerprint: F,
+    ) where
+        S: Fn() -> Vec<AppEntry> + Send + 'static,
+        F: Fn() -> apps::DirFingerprint + Send + 'static,
+    {
+        if !self.begin_rescan(force_rerun, Box::new(on_done)) {
+            return;
+        }
+        let spawn = std::thread::Builder::new()
+            .name("launcher-index".into())
+            .spawn(move || self.run_rescan_worker(scan, fingerprint));
+        if spawn.is_err() {
+            let waiters = self.finish_aborted_scan();
+            notify_waiters(waiters);
+        }
+    }
+
+    fn run_rescan_worker<S, F>(&self, scan: S, fingerprint: F)
+    where
+        S: Fn() -> Vec<AppEntry>,
+        F: Fn() -> apps::DirFingerprint,
+    {
+        struct ResetGuard<'a> {
+            store: &'a IndexStore,
+            active: bool,
+        }
+        impl Drop for ResetGuard<'_> {
+            fn drop(&mut self) {
+                if self.active {
+                    let waiters = self.store.finish_aborted_scan();
+                    notify_waiters(waiters);
+                }
+            }
+        }
+
+        let mut guard = ResetGuard {
+            store: self,
+            active: true,
+        };
+        loop {
+            let started = Instant::now();
+            // Capture directory mtimes before reading so changes during a scan are caught next time.
+            let fp_before = fingerprint();
+            let apps = Arc::new(scan());
+            let count = apps.len();
+            let (rerun, waiters) = self.store_snapshot(apps, fp_before, true);
+            log::info!("launcher indexed {count} apps in {:?}", started.elapsed());
+            if !rerun {
+                guard.active = false;
+                notify_waiters(waiters);
+                break;
+            }
+        }
+    }
+
+    fn finish_aborted_scan(&self) -> Vec<Waiter> {
+        let mut guard = self.lock();
+        guard.in_flight = false;
+        guard.rescan_again = false;
+        self.in_flight.store(false, Ordering::Release);
+        std::mem::take(&mut guard.waiters)
+    }
+}
+
+fn notify_waiters(waiters: Vec<Waiter>) {
+    for waiter in waiters {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(waiter));
+    }
+}
+
+fn index_store() -> &'static IndexStore {
+    static STORE: OnceLock<IndexStore> = OnceLock::new();
+    STORE.get_or_init(IndexStore::new)
 }
 
 /// Pre-warms the installed-app index on a background thread at startup so the
 /// very first launcher hotkey opens with zero scanning delay.
 pub fn warm_index_async() {
-    rescan_index_async(|| {});
+    index_store().rescan_async(
+        false,
+        || {},
+        apps::scan_installed_apps,
+        apps::app_dirs_fingerprint,
+    );
 }
 
 /// Rescans installed desktop applications on a background thread and invokes
-/// `on_done` when the updated index is stored.
+/// `on_done` when the updated index is stored. Concurrent calls coalesce into
+/// one active worker thread (with at most one queued rerun) so callbacks are
+/// never dropped and threads never pile up.
 pub fn rescan_index_async(on_done: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new()
-        .name("launcher-index".into())
-        .spawn(move || {
-            let started = Instant::now();
-            let apps = Arc::new(apps::scan_installed_apps());
-            let count = apps.len();
-            if let Ok(mut guard) = index_store().write() {
-                *guard = Some(CachedIndex {
-                    apps,
-                    scanned_at: Instant::now(),
-                });
-            }
-            log::info!("launcher indexed {count} apps in {:?}", started.elapsed());
-            on_done();
-        });
+    index_store().rescan_async(
+        true,
+        on_done,
+        apps::scan_installed_apps,
+        apps::app_dirs_fingerprint,
+    );
+}
+
+/// Monotonic generation bumped each time a fresh installed-app index is stored.
+pub fn index_generation() -> u64 {
+    index_store().generation()
+}
+
+/// Returns `true` while a background app scan is currently running.
+pub fn is_indexing() -> bool {
+    index_store().is_indexing()
+}
+
+/// Returns the currently cached app list immediately without touching disk.
+pub fn cached_apps() -> (Arc<Vec<AppEntry>>, u64) {
+    index_store().cached_apps()
 }
 
 /// Number of currently indexed installed applications, or `None` while the
 /// initial background scan is still running.
 pub fn indexed_app_count() -> Option<usize> {
-    index_store()
-        .read()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(|cached| cached.apps.len()))
+    index_store().indexed_app_count()
+}
+
+fn disabled_error(what_key: &'static str) -> String {
+    i18n::tf("launcher.errors.disabled", &[("what", i18n::t(what_key))])
 }
 
 /// Checks whether `action` is enabled under the user's Launcher & OS settings.
 pub fn action_allowed(action: &Action, cfg: &LauncherConfig) -> Result<(), String> {
     let disabled = match action {
         Action::LaunchApp { .. } | Action::FocusApp { .. } if !cfg.allow_apps => {
-            Some("Launching and switching apps")
+            Some("launcher.disabled.apps")
         }
-        Action::CloseApp { .. } if !cfg.allow_close_apps => Some("Closing running apps"),
+        Action::CloseApp { .. } if !cfg.allow_close_apps => Some("launcher.disabled.close_apps"),
         Action::SetVolume(_)
         | Action::AdjustVolume(_)
         | Action::Mute
@@ -347,43 +598,33 @@ pub fn action_allowed(action: &Action, cfg: &LauncherConfig) -> Result<(), Strin
         | Action::ToggleMute
             if !cfg.allow_volume =>
         {
-            Some("Volume and mute controls")
+            Some("launcher.disabled.volume")
         }
-        Action::LockScreen if !cfg.allow_lock_screen => Some("Screen lock"),
+        Action::LockScreen if !cfg.allow_lock_screen => Some("launcher.disabled.lock_screen"),
         Action::Sleep | Action::Reboot | Action::Shutdown | Action::LogOut
             if !cfg.allow_power_actions =>
         {
-            Some("Power and session actions")
+            Some("launcher.disabled.power")
         }
-        Action::AskAi(_) if !cfg.allow_ai => Some("Ask AI from launcher"),
+        Action::AskAi(_) if !cfg.allow_ai => Some("launcher.disabled.ai"),
         _ => None,
     };
     match disabled {
-        Some(what) => Err(format!("{what} is turned off in Settings → Launcher & OS")),
+        Some(what_key) => Err(disabled_error(what_key)),
         None => Ok(()),
     }
 }
 
-/// Returns the cached installed apps immediately (scanning once synchronously
-/// only if startup warming has not finished yet, and refreshing asynchronously
-/// when stale).
+/// Returns the installed apps, refreshing synchronously if the cache is empty,
+/// older than [`INDEX_TTL`], or any watched app directory changed on disk.
+/// Call from background worker threads; UI code should use [`cached_apps`]
+/// plus [`rescan_index_async`].
 pub fn installed_apps() -> Arc<Vec<AppEntry>> {
-    if let Ok(guard) = index_store().read()
-        && let Some(cached) = guard.as_ref()
-    {
-        if cached.scanned_at.elapsed() >= INDEX_TTL {
-            warm_index_async();
-        }
-        return Arc::clone(&cached.apps);
-    }
-    let apps = Arc::new(apps::scan_installed_apps());
-    if let Ok(mut guard) = index_store().write() {
-        *guard = Some(CachedIndex {
-            apps: Arc::clone(&apps),
-            scanned_at: Instant::now(),
-        });
-    }
-    apps
+    index_store().refresh_if_needed(
+        INDEX_TTL,
+        apps::scan_installed_apps,
+        apps::app_dirs_fingerprint,
+    )
 }
 
 /// Executes an OS/app action (all variants except `RunTool` and `AskAi`, which
@@ -394,7 +635,7 @@ pub fn execute_os_action(action: &Action, apps: &[AppEntry]) -> Result<String, S
             let entry = apps
                 .iter()
                 .find(|a| a.id == *app_id)
-                .ok_or_else(|| format!("Application {name} is no longer available"))?;
+                .ok_or_else(|| i18n::tf("launcher.errors.app_unavailable", &[("name", name)]))?;
             apps::launch_app(entry)
         }
         Action::FocusApp { handle, name } => {
@@ -419,7 +660,7 @@ pub fn execute_os_action(action: &Action, apps: &[AppEntry]) -> Result<String, S
         Action::Shutdown => system::shutdown(),
         Action::LogOut => system::log_out(),
         Action::RunTool(_) | Action::AddInboxNote(_) | Action::AskAi(_) => {
-            Err("Internal error: tool actions are handled by the engine".into())
+            Err(i18n::t("launcher.errors.tool_internal").into())
         }
     }
 }
@@ -583,11 +824,11 @@ fn icon_for_running_group(group: &RunningGroup, apps: &[AppEntry]) -> Option<Pat
 fn running_subtitle(group: &RunningGroup) -> String {
     let title = group.primary_title.trim();
     if title.is_empty() || title.eq_ignore_ascii_case(&group.app_name) {
-        if group.all_handles.len() > 1 {
-            format!("{} open windows", group.all_handles.len())
-        } else {
-            "Switch to open window".into()
-        }
+        i18n::tp(
+            "launcher.running.open_windows",
+            group.all_handles.len().max(1) as u64,
+            &[],
+        )
     } else {
         truncate_chars(title, 56)
     }
@@ -600,25 +841,46 @@ fn builtin_system_entries() -> &'static [(Action, &'static str)] {
     static ENTRIES: OnceLock<Vec<(Action, &'static str)>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
         vec![
-            (Action::Mute, "mute silence audio sound volume off"),
-            (Action::Unmute, "unmute audio sound volume on"),
-            (Action::ToggleMute, "toggle mute audio sound volume"),
+            (
+                Action::Mute,
+                "mute silence audio sound volume off stumm stummschalten ton aus lautstärke aus lautstaerke aus",
+            ),
+            (
+                Action::Unmute,
+                "unmute audio sound volume on ton an lautstärke an lautstaerke an stummschaltung aufheben",
+            ),
+            (
+                Action::ToggleMute,
+                "toggle mute audio sound volume stumm umschalten ton lautstärke lautstaerke",
+            ),
             (
                 Action::AdjustVolume(10),
-                "volume up raise increase louder audio",
+                "volume up raise increase louder audio lautstärke lautstaerke höher hoeher lauter ton",
             ),
             (
                 Action::AdjustVolume(-10),
-                "volume down lower decrease quieter audio",
+                "volume down lower decrease quieter audio lautstärke lautstaerke leiser niedriger ton",
             ),
-            (Action::LockScreen, "lock screen session secure"),
-            (Action::Sleep, "sleep suspend standby power"),
-            (Action::Reboot, "reboot restart computer system power"),
+            (
+                Action::LockScreen,
+                "lock screen session secure bildschirm sperren sperren sitzung",
+            ),
+            (
+                Action::Sleep,
+                "sleep suspend standby power ruhezustand energie sparen standby",
+            ),
+            (
+                Action::Reboot,
+                "reboot restart computer system power neustart neu starten computer system",
+            ),
             (
                 Action::Shutdown,
-                "shutdown shut down power off turn off computer",
+                "shutdown shut down power off turn off computer herunterfahren ausschalten computer",
             ),
-            (Action::LogOut, "logout log out sign out session"),
+            (
+                Action::LogOut,
+                "logout log out sign out session abmelden sitzung beenden",
+            ),
             (
                 Action::RunTool(ToolAction::Settings),
                 ToolAction::Settings.keywords(),
@@ -695,21 +957,19 @@ pub fn search(
         return default_items(&groups, apps, cfg);
     }
 
-    // Quick-capture note prefix (`+ ...` or `note ...`) saves straight into Voice Inbox.
+    // Quick-capture note prefix (`+ ...`, `note ...`, or `notiz ...`) saves straight into Voice Inbox.
     if let Some(note_text) = trimmed
         .strip_prefix('+')
-        .or_else(|| {
-            let lower = trimmed.to_lowercase();
-            lower.starts_with("note ").then(|| &trimmed[5..])
-        })
+        .or_else(|| strip_ascii_ci_prefix(trimmed, "note "))
+        .or_else(|| strip_ascii_ci_prefix(trimmed, "notiz "))
         .map(str::trim)
         .filter(|t| !t.is_empty())
     {
         return vec![SearchItem {
             action: Action::AddInboxNote(note_text.to_string()),
             secondary: None,
-            title: format!("Save to Voice Inbox: {note_text}"),
-            subtitle: "Save as a Markdown note without leaving your app".into(),
+            title: i18n::tf("launcher.action.add_note", &[("note", note_text)]),
+            subtitle: i18n::t("launcher.search.note_sub").into(),
             score: 1000,
             icon_path: None,
         }];
@@ -719,18 +979,15 @@ pub fn search(
     if cfg.allow_ai
         && let Some(question) = trimmed
             .strip_prefix('?')
-            .or_else(|| {
-                let lower = trimmed.to_lowercase();
-                lower.starts_with("ai ").then(|| &trimmed[3..])
-            })
+            .or_else(|| strip_ascii_ci_prefix(trimmed, "ai "))
             .map(str::trim)
             .filter(|q| !q.is_empty())
     {
         return vec![SearchItem {
             action: Action::AskAi(question.to_string()),
             secondary: None,
-            title: format!("Ask AI: {question}"),
-            subtitle: "Answer inline with your language model".into(),
+            title: i18n::tf("launcher.action.ask_ai", &[("question", question)]),
+            subtitle: i18n::t("launcher.search.ai_inline_sub").into(),
             icon_path: None,
             score: 20_000,
         }];
@@ -837,10 +1094,10 @@ pub fn search(
                 });
                 let secondary = secondary.flatten();
                 let subtitle = match (&app.generic_name, secondary.is_some()) {
-                    (Some(g), true) => format!("{g} · Running"),
+                    (Some(g), true) => i18n::tf("launcher.search.generic_running", &[("name", g)]),
                     (Some(g), false) => g.clone(),
-                    (None, true) => "Application · Running".into(),
-                    (None, false) => "Application".into(),
+                    (None, true) => i18n::t("launcher.search.app_running").into(),
+                    (None, false) => i18n::t("launcher.search.app").into(),
                 };
                 items.push(SearchItem {
                     action: Action::LaunchApp {
@@ -900,8 +1157,8 @@ pub fn search(
         items.push(SearchItem {
             action: Action::AskAi(trimmed.to_string()),
             secondary: None,
-            title: format!("Ask AI: {trimmed}"),
-            subtitle: "Ask your configured language model".into(),
+            title: i18n::tf("launcher.action.ask_ai", &[("question", trimmed)]),
+            subtitle: i18n::t("launcher.search.ai_fallback_sub").into(),
             icon_path: None,
             score: ai_score,
         });
@@ -1013,14 +1270,19 @@ pub fn parse_voice_command_local(
             "kill ",
             "shut down ",
             "terminate ",
+            "schließe ",
+            "schliesse ",
+            "schließ ",
+            "beende ",
+            "zumachen ",
         ],
     ) {
         let target = strip_leading_article(target);
         if !target.is_empty() {
             if !cfg.allow_close_apps {
-                return Some(VoiceResolution::Reject(
-                    "Closing running apps is turned off in Settings → Launcher & OS".into(),
-                ));
+                return Some(VoiceResolution::Reject(disabled_error(
+                    "launcher.disabled.close_apps",
+                )));
             }
             return resolve_close_target(target, apps, running);
         }
@@ -1029,27 +1291,41 @@ pub fn parse_voice_command_local(
     // 5. Switch to / Focus running app
     if let Some(target) = strip_any_prefix(
         &cleaned,
-        &["switch to ", "focus ", "bring up ", "show ", "go to "],
+        &[
+            "switch to ",
+            "focus ",
+            "bring up ",
+            "show ",
+            "go to ",
+            "wechsle zu ",
+            "wechsel zu ",
+            "zeige ",
+        ],
     ) {
         let target = strip_leading_article(target);
         if !target.is_empty() {
             if !cfg.allow_apps {
-                return Some(VoiceResolution::Reject(
-                    "Launching and switching apps is turned off in Settings → Launcher & OS".into(),
-                ));
+                return Some(VoiceResolution::Reject(disabled_error(
+                    "launcher.disabled.apps",
+                )));
             }
             return resolve_focus_target(target, running);
         }
     }
 
     // 6. Launch / Start / Open installed app
-    if let Some(target) = strip_any_prefix(&cleaned, &["open ", "start ", "launch ", "run "]) {
+    if let Some(target) = strip_any_prefix(
+        &cleaned,
+        &[
+            "open ", "start ", "launch ", "run ", "öffne ", "oeffne ", "starte ",
+        ],
+    ) {
         let target = strip_leading_article(target);
         if !target.is_empty() {
             if !cfg.allow_apps {
-                return Some(VoiceResolution::Reject(
-                    "Launching and switching apps is turned off in Settings → Launcher & OS".into(),
-                ));
+                return Some(VoiceResolution::Reject(disabled_error(
+                    "launcher.disabled.apps",
+                )));
             }
             return resolve_launch_target(target, apps);
         }
@@ -1058,18 +1334,23 @@ pub fn parse_voice_command_local(
     None
 }
 
+fn strip_ascii_ci_prefix<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
+}
+
 fn normalize_utterance(raw: &str) -> String {
-    let mut s: String = raw
-        .trim()
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c.is_whitespace() || matches!(c, '%' | '+' | '-') {
-                c.to_ascii_lowercase()
-            } else {
-                ' '
+    let mut s = String::with_capacity(raw.len());
+    for c in raw.trim().chars() {
+        if c.is_alphanumeric() || c.is_whitespace() || matches!(c, '%' | '+' | '-') {
+            for lc in c.to_lowercase() {
+                s.push(lc);
             }
-        })
-        .collect();
+        } else {
+            s.push(' ');
+        }
+    }
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
 
     // Strip common conversational lead-ins repeatedly (bounded).
@@ -1086,6 +1367,11 @@ fn normalize_utterance(raw: &str) -> String {
         "i want to ",
         "i need to ",
         "go ahead and ",
+        "bitte ",
+        "kannst du ",
+        "könntest du ",
+        "würdest du ",
+        "ich möchte ",
     ];
     for _ in 0..4 {
         let mut changed = false;
@@ -1099,7 +1385,10 @@ fn normalize_utterance(raw: &str) -> String {
             break;
         }
     }
-    if let Some(rest) = s.strip_suffix(" please") {
+    if let Some(rest) = s
+        .strip_suffix(" please")
+        .or_else(|| s.strip_suffix(" bitte"))
+    {
         s = rest.trim().to_string();
     }
     s
@@ -1119,6 +1408,12 @@ fn strip_leading_article(s: &str) -> &str {
         .or_else(|| s.strip_prefix("my "))
         .or_else(|| s.strip_prefix("app "))
         .or_else(|| s.strip_prefix("application "))
+        .or_else(|| s.strip_prefix("die "))
+        .or_else(|| s.strip_prefix("der "))
+        .or_else(|| s.strip_prefix("das "))
+        .or_else(|| s.strip_prefix("den "))
+        .or_else(|| s.strip_prefix("mein "))
+        .or_else(|| s.strip_prefix("meine "))
         .unwrap_or(s)
         .trim()
 }
@@ -1127,21 +1422,46 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
     let default_step = default_step.clamp(1, 50);
     match s {
         "mute" | "mute audio" | "mute sound" | "mute volume" | "mute the volume"
-        | "mute the sound" | "mute the audio" | "silence" | "volume off" => {
+        | "mute the sound" | "mute the audio" | "silence" | "volume off" | "stumm"
+        | "stummschalten" | "stumm schalten" | "ton aus" | "audio aus" | "lautstärke aus"
+        | "lautstaerke aus" => {
             return Some(Action::Mute);
         }
-        "unmute" | "unmute audio" | "unmute sound" | "unmute volume" | "unmute the volume"
-        | "unmute the sound" | "unmute the audio" | "volume on" => {
+        "unmute"
+        | "unmute audio"
+        | "unmute sound"
+        | "unmute volume"
+        | "unmute the volume"
+        | "unmute the sound"
+        | "unmute the audio"
+        | "volume on"
+        | "ton an"
+        | "audio an"
+        | "lautstärke an"
+        | "lautstaerke an"
+        | "stummschaltung aufheben"
+        | "nicht stumm" => {
             return Some(Action::Unmute);
         }
-        "toggle mute" | "toggle sound" | "toggle audio" => {
+        "toggle mute"
+        | "toggle sound"
+        | "toggle audio"
+        | "stumm umschalten"
+        | "stummschaltung umschalten"
+        | "ton umschalten" => {
             return Some(Action::ToggleMute);
         }
         _ => {}
     }
 
-    let mentions_volume =
-        s.contains("volume") || s.starts_with("vol ") || s == "louder" || s == "quieter";
+    let mentions_volume = s.contains("volume")
+        || s.starts_with("vol ")
+        || s == "louder"
+        || s == "quieter"
+        || s.contains("lautstärke")
+        || s.contains("lautstaerke")
+        || s == "lauter"
+        || s == "leiser";
     if !mentions_volume {
         return None;
     }
@@ -1155,7 +1475,14 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         || s.contains("vol down")
         || s.contains("quieter")
         || s.contains("volume -")
-        || s.contains("vol -");
+        || s.contains("vol -")
+        || s.contains("leiser")
+        || s.contains("runter")
+        || s.contains("niedriger")
+        || s.contains("verringern")
+        || s.contains("senken")
+        || s.contains("lautstärke -")
+        || s.contains("lautstaerke -");
     let is_raise = s.contains("raise")
         || s.contains("increase")
         || s.contains("boost")
@@ -1164,7 +1491,16 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         || s.contains("vol up")
         || s.contains("louder")
         || s.contains("volume +")
-        || s.contains("vol +");
+        || s.contains("vol +")
+        || s.contains("lauter")
+        || s.contains("höher")
+        || s.contains("hoeher")
+        || s.contains("erhöhen")
+        || s.contains("erhoehen")
+        || s.contains("rauf")
+        || s.contains("hoch")
+        || s.contains("lautstärke +")
+        || s.contains("lautstaerke +");
 
     if is_lower && !is_raise {
         let step = extract_percentage(s).unwrap_or(default_step).clamp(1, 100) as i8;
@@ -1176,10 +1512,10 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
     }
 
     // Absolute set: "set volume to 50%", "volume 50", "vol 75%", "volume max", "volume half"
-    if s.contains("max") || s.contains("full") {
+    if s.contains("max") || s.contains("full") || s.contains("voll") || s.contains("maximum") {
         return Some(Action::SetVolume(100));
     }
-    if s.contains("half") {
+    if s.contains("half") || s.contains("halb") || s.contains("hälfte") {
         return Some(Action::SetVolume(50));
     }
     if let Some(pct) = extract_percentage(s) {
@@ -1272,22 +1608,39 @@ fn parse_small_number_word(w: &str) -> Option<u8> {
 
 fn parse_system_command(s: &str) -> Option<Action> {
     match s {
-        "lock" | "lock screen" | "lock the screen" | "lock computer" | "lock my computer" => {
-            Some(Action::LockScreen)
-        }
+        "lock"
+        | "lock screen"
+        | "lock the screen"
+        | "lock computer"
+        | "lock my computer"
+        | "bildschirm sperren"
+        | "sperre bildschirm"
+        | "sperre den bildschirm"
+        | "sperren"
+        | "computer sperren" => Some(Action::LockScreen),
         "sleep"
         | "suspend"
         | "go to sleep"
         | "put computer to sleep"
         | "put the computer to sleep"
-        | "suspend computer" => Some(Action::Sleep),
+        | "suspend computer"
+        | "ruhezustand"
+        | "in den ruhezustand"
+        | "standby"
+        | "schlafmodus"
+        | "energie sparen"
+        | "computer schlafen legen" => Some(Action::Sleep),
         "reboot"
         | "restart"
         | "reboot computer"
         | "restart computer"
         | "reboot the computer"
         | "restart the computer"
-        | "restart system" => Some(Action::Reboot),
+        | "restart system"
+        | "neustart"
+        | "neu starten"
+        | "computer neu starten"
+        | "system neu starten" => Some(Action::Reboot),
         "shutdown"
         | "shut down"
         | "power off"
@@ -1296,25 +1649,66 @@ fn parse_system_command(s: &str) -> Option<Action> {
         | "shut down computer"
         | "shut down the computer"
         | "power off computer"
-        | "turn off the computer" => Some(Action::Shutdown),
-        "logout" | "log out" | "sign out" | "log out of session" => Some(Action::LogOut),
+        | "turn off the computer"
+        | "herunterfahren"
+        | "computer herunterfahren"
+        | "ausschalten"
+        | "computer ausschalten"
+        | "runterfahren" => Some(Action::Shutdown),
+        "logout" | "log out" | "sign out" | "log out of session" | "abmelden"
+        | "sitzung abmelden" | "ausloggen" => Some(Action::LogOut),
         _ => None,
     }
 }
 
 fn parse_tool_command(s: &str) -> Option<ToolAction> {
     match s {
-        "screenshot" | "take a screenshot" | "take screenshot" | "screenshot area" => {
-            Some(ToolAction::ScreenshotArea)
-        }
-        "full screenshot" | "full screen screenshot" | "take a full screenshot" => {
-            Some(ToolAction::ScreenshotFull)
-        }
-        "read aloud" | "read selection" | "read clipboard" => Some(ToolAction::ReadAloud),
-        "transcribe" | "open transcribe" | "transcribe audio" => Some(ToolAction::Transcribe),
-        "open settings" | "settings" | "my ai buddy settings" => Some(ToolAction::Settings),
-        "shortcuts" | "open shortcuts" | "show shortcuts" | "hotkeys" | "show hotkeys"
-        | "cheat sheet" | "keyboard shortcuts" => Some(ToolAction::Shortcuts),
+        "screenshot"
+        | "take a screenshot"
+        | "take screenshot"
+        | "screenshot area"
+        | "bildschirmfoto"
+        | "bildschirmfoto bereich"
+        | "screenshot machen" => Some(ToolAction::ScreenshotArea),
+        "full screenshot"
+        | "full screen screenshot"
+        | "take a full screenshot"
+        | "bildschirmfoto vollbild"
+        | "ganzer bildschirm screenshot" => Some(ToolAction::ScreenshotFull),
+        "read aloud"
+        | "read selection"
+        | "read clipboard"
+        | "vorlesen"
+        | "auswahl vorlesen"
+        | "zwischenablage vorlesen" => Some(ToolAction::ReadAloud),
+        "transcribe"
+        | "open transcribe"
+        | "transcribe audio"
+        | "transkribieren"
+        | "transkribieren öffnen"
+        | "öffne transkribieren"
+        | "audio transkribieren" => Some(ToolAction::Transcribe),
+        "open settings"
+        | "settings"
+        | "my ai buddy settings"
+        | "einstellungen"
+        | "einstellungen öffnen"
+        | "öffne einstellungen"
+        | "öffne die einstellungen"
+        | "myaibuddy einstellungen" => Some(ToolAction::Settings),
+        "shortcuts"
+        | "open shortcuts"
+        | "show shortcuts"
+        | "hotkeys"
+        | "show hotkeys"
+        | "cheat sheet"
+        | "keyboard shortcuts"
+        | "tastenkürzel"
+        | "tastenkurzel"
+        | "tastenkürzel öffnen"
+        | "tastenkürzel anzeigen"
+        | "öffne tastenkürzel"
+        | "kürzel" => Some(ToolAction::Shortcuts),
         _ => None,
     }
 }
@@ -1358,7 +1752,7 @@ fn resolve_launch_target(target: &str, apps: &[AppEntry]) -> Option<VoiceResolut
         return candidates.into_iter().next().map(VoiceResolution::Execute);
     }
     Some(VoiceResolution::Clarify {
-        question: format!("Which app should I start for \"{target}\"?"),
+        question: i18n::tf("launcher.clarify.launch", &[("target", target)]),
         candidates,
     })
 }
@@ -1383,9 +1777,9 @@ fn resolve_close_target(
         if let Some(app) = apps.iter().find(|a| {
             score_candidate(target, &a.name_lower, &a.meta_lower).is_some_and(|s| s >= 5_000)
         }) {
-            return Some(VoiceResolution::Reject(format!(
-                "{} is not currently running",
-                app.name
+            return Some(VoiceResolution::Reject(i18n::tf(
+                "launcher.errors.not_running",
+                &[("name", &app.name)],
             )));
         }
         return None;
@@ -1413,7 +1807,7 @@ fn resolve_close_target(
         })
         .collect();
     Some(VoiceResolution::Clarify {
-        question: format!("Which running app should I close for \"{target}\"?"),
+        question: i18n::tf("launcher.clarify.close", &[("target", target)]),
         candidates,
     })
 }
@@ -1451,7 +1845,7 @@ fn resolve_focus_target(target: &str, running: &[RunningApp]) -> Option<VoiceRes
         })
         .collect();
     Some(VoiceResolution::Clarify {
-        question: format!("Which window should I switch to for \"{target}\"?"),
+        question: i18n::tf("launcher.clarify.focus", &[("target", target)]),
         candidates,
     })
 }
@@ -1557,7 +1951,7 @@ pub fn parse_llm_command_response(
     let parsed: LlmRouterReply = match serde_json::from_str(json_str) {
         Ok(reply) => reply,
         Err(_) => {
-            return VoiceResolution::Reject("Could not understand that command safely".into());
+            return VoiceResolution::Reject(i18n::t("launcher.errors.llm_parse").into());
         }
     };
 
@@ -1565,7 +1959,7 @@ pub fn parse_llm_command_response(
     match parsed.status.as_str() {
         "execute" => {
             let Some(spec) = parsed.action else {
-                return VoiceResolution::Reject("No matching command found".into());
+                return VoiceResolution::Reject(i18n::t("launcher.errors.llm_no_command").into());
             };
             match validate_llm_action(spec, apps, &groups)
                 .and_then(|action| action_allowed(&action, cfg).map(|()| action))
@@ -1595,7 +1989,7 @@ pub fn parse_llm_command_response(
                     parsed
                         .question
                         .as_deref()
-                        .unwrap_or("Could not match that to an available command"),
+                        .unwrap_or_else(|| i18n::t("launcher.errors.llm_no_match")),
                 );
                 return VoiceResolution::Reject(reason);
             }
@@ -1603,7 +1997,7 @@ pub fn parse_llm_command_response(
                 parsed
                     .question
                     .as_deref()
-                    .unwrap_or("Which action did you mean?"),
+                    .unwrap_or_else(|| i18n::t("launcher.clarify.fallback_question")),
             );
             VoiceResolution::Clarify {
                 question,
@@ -1615,11 +2009,11 @@ pub fn parse_llm_command_response(
                 parsed
                     .reason
                     .as_deref()
-                    .unwrap_or("That command is not supported"),
+                    .unwrap_or_else(|| i18n::t("launcher.errors.llm_unsupported")),
             );
             VoiceResolution::Reject(reason)
         }
-        _ => VoiceResolution::Reject("Could not understand that command safely".into()),
+        _ => VoiceResolution::Reject(i18n::t("launcher.errors.llm_parse").into()),
     }
 }
 
@@ -1635,7 +2029,7 @@ fn validate_llm_action(
             let app = apps
                 .iter()
                 .find(|a| a.id == id_trim || a.name.eq_ignore_ascii_case(id_trim))
-                .ok_or_else(|| "That application is not installed".to_string())?;
+                .ok_or_else(|| i18n::t("launcher.errors.app_not_installed").to_string())?;
             Ok(Action::LaunchApp {
                 app_id: app.id.clone(),
                 name: app.name.clone(),
@@ -1651,7 +2045,7 @@ fn validate_llm_action(
                         .iter()
                         .find(|g| g.app_name_lower.contains(&t) && !t.is_empty())
                 })
-                .ok_or_else(|| "That application is not currently running".to_string())?;
+                .ok_or_else(|| i18n::t("launcher.errors.app_not_running").to_string())?;
             Ok(Action::CloseApp {
                 name: group.app_name.clone(),
                 handles: group.all_handles.clone(),
@@ -1667,7 +2061,7 @@ fn validate_llm_action(
                         .iter()
                         .find(|g| g.app_name_lower.contains(&t) && !t.is_empty())
                 })
-                .ok_or_else(|| "That application is not currently running".to_string())?;
+                .ok_or_else(|| i18n::t("launcher.errors.app_not_running").to_string())?;
             Ok(Action::FocusApp {
                 handle: group.primary_handle,
                 name: group.app_name.clone(),
@@ -1675,13 +2069,13 @@ fn validate_llm_action(
         }
         LlmActionSpec::SetVolume { percent } => {
             if !(0..=100).contains(&percent) {
-                return Err("Volume must be between 0% and 100%".into());
+                return Err(i18n::t("launcher.errors.volume_range").into());
             }
             Ok(Action::SetVolume(percent as u8))
         }
         LlmActionSpec::AdjustVolume { delta } => {
             if !(-100..=100).contains(&delta) || delta == 0 {
-                return Err("Volume change must be between -100% and 100%".into());
+                return Err(i18n::t("launcher.errors.volume_delta_range").into());
             }
             Ok(Action::AdjustVolume(delta as i8))
         }
@@ -1908,6 +2302,154 @@ mod tests {
     }
 
     #[test]
+    fn german_voice_commands_and_search_keywords_work() {
+        let apps = sample_apps();
+        let running = sample_running();
+        let cfg = LauncherConfig::default();
+
+        // App launch, focus, close (including uppercase umlauts).
+        assert_eq!(
+            parse_voice_command_local("Öffne Firefox", &apps, &running, &cfg),
+            Some(VoiceResolution::Execute(Action::LaunchApp {
+                app_id: "firefox".into(),
+                name: "Firefox".into(),
+            }))
+        );
+        assert_eq!(
+            parse_voice_command_local("Bitte starte Firefox", &apps, &running, &cfg),
+            Some(VoiceResolution::Execute(Action::LaunchApp {
+                app_id: "firefox".into(),
+                name: "Firefox".into(),
+            }))
+        );
+        assert_eq!(
+            parse_voice_command_local("Wechsle zu Firefox", &apps, &running, &cfg),
+            Some(VoiceResolution::Execute(Action::FocusApp {
+                handle: 101,
+                name: "Firefox".into(),
+            }))
+        );
+        assert_eq!(
+            parse_voice_command_local("Schließe Firefox", &apps, &running, &cfg),
+            Some(VoiceResolution::Execute(Action::CloseApp {
+                name: "Firefox".into(),
+                handles: vec![101, 102],
+            }))
+        );
+        assert_eq!(
+            parse_voice_command_local("Beende Firefox", &apps, &running, &cfg),
+            Some(VoiceResolution::Execute(Action::CloseApp {
+                name: "Firefox".into(),
+                handles: vec![101, 102],
+            }))
+        );
+
+        // Volume & mute.
+        assert_eq!(
+            parse_voice_command_local("Stumm", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::Mute))
+        );
+        assert_eq!(
+            parse_voice_command_local("Ton aus", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::Mute))
+        );
+        assert_eq!(
+            parse_voice_command_local("Ton an", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::Unmute))
+        );
+        assert_eq!(
+            parse_voice_command_local("Lautstärke 40", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::SetVolume(40)))
+        );
+        assert_eq!(
+            parse_voice_command_local("Lautstärke leiser 15", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::AdjustVolume(-15)))
+        );
+        assert_eq!(
+            parse_voice_command_local("Lautstärke höher", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::AdjustVolume(10)))
+        );
+
+        // System actions (guarded ones must still require confirmation).
+        assert_eq!(
+            parse_voice_command_local("Bildschirm sperren", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::LockScreen))
+        );
+        for phrase in ["Ruhezustand", "Neustart", "Herunterfahren", "Abmelden"] {
+            assert!(
+                matches!(
+                    parse_voice_command_local(phrase, &[], &[], &cfg),
+                    Some(VoiceResolution::Confirm(_))
+                ),
+                "{phrase} must require confirmation"
+            );
+        }
+
+        // Built-in tools.
+        assert_eq!(
+            parse_voice_command_local("Einstellungen", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::RunTool(
+                ToolAction::Settings
+            )))
+        );
+        assert_eq!(
+            parse_voice_command_local("Tastenkürzel", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::RunTool(
+                ToolAction::Shortcuts
+            )))
+        );
+        assert_eq!(
+            parse_voice_command_local("Bildschirmfoto", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::RunTool(
+                ToolAction::ScreenshotArea
+            )))
+        );
+        assert_eq!(
+            parse_voice_command_local("Vorlesen", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::RunTool(
+                ToolAction::ReadAloud
+            )))
+        );
+        assert_eq!(
+            parse_voice_command_local("Transkribieren", &[], &[], &cfg),
+            Some(VoiceResolution::Execute(Action::RunTool(
+                ToolAction::Transcribe
+            )))
+        );
+
+        // Search inline prefix `notiz ` and German keywords.
+        let note = search("notiz Milch kaufen", &apps, &running, &cfg);
+        assert_eq!(note.len(), 1);
+        assert_eq!(note[0].action, Action::AddInboxNote("Milch kaufen".into()));
+
+        for (query, expected) in [
+            ("einstellungen", Action::RunTool(ToolAction::Settings)),
+            ("tastenkürzel", Action::RunTool(ToolAction::Shortcuts)),
+            (
+                "bildschirmfoto",
+                Action::RunTool(ToolAction::ScreenshotArea),
+            ),
+            ("vorlesen", Action::RunTool(ToolAction::ReadAloud)),
+            ("transkribieren", Action::RunTool(ToolAction::Transcribe)),
+            ("feinschliff", Action::RunTool(ToolAction::Polish)),
+            ("diktat", Action::RunTool(ToolAction::Dictation)),
+            ("übersetzen", Action::RunTool(ToolAction::Translate)),
+            ("sperren", Action::LockScreen),
+            ("neustart", Action::Reboot),
+            ("herunterfahren", Action::Shutdown),
+            ("abmelden", Action::LogOut),
+            ("ruhezustand", Action::Sleep),
+            ("stumm", Action::Mute),
+        ] {
+            let results = search(query, &apps, &running, &cfg);
+            assert!(
+                results.iter().any(|i| i.action == expected),
+                "German search query `{query}` should match {expected:?}"
+            );
+        }
+    }
+
+    #[test]
     fn disabled_os_tools_are_rejected_in_local_parser_llm_router_and_search() {
         let apps = sample_apps();
         let running = sample_running();
@@ -2092,5 +2634,163 @@ mod tests {
 
         let shut = search("sh", &apps, &running, &cfg);
         assert!(shut.iter().any(|i| i.action == Action::Shutdown));
+    }
+
+    #[test]
+    fn index_store_refreshes_immediately_when_app_dir_fingerprint_changes() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let store = IndexStore::new();
+        let scans = AtomicUsize::new(0);
+        let dir = PathBuf::from("/Applications");
+        let t1 = UNIX_EPOCH + Duration::from_secs(100);
+        let t2 = UNIX_EPOCH + Duration::from_secs(200);
+
+        let make_app = |id: &str, name: &str| {
+            AppEntry::new(
+                id.into(),
+                name.into(),
+                None,
+                Vec::new(),
+                None,
+                apps::LaunchTarget::MacBundle {
+                    path: dir.join(format!("{name}.app")),
+                },
+            )
+        };
+
+        let first = store.refresh_if_needed(
+            Duration::from_secs(60),
+            || {
+                scans.fetch_add(1, Ordering::SeqCst);
+                vec![make_app("firefox", "Firefox")]
+            },
+            || vec![(dir.clone(), Some(t1))],
+        );
+        assert_eq!(first.len(), 1);
+        assert_eq!(scans.load(Ordering::SeqCst), 1);
+        assert_eq!(store.generation(), 1);
+
+        // Unchanged fingerprint within TTL reuses cache.
+        let cached = store.refresh_if_needed(
+            Duration::from_secs(60),
+            || {
+                scans.fetch_add(1, Ordering::SeqCst);
+                vec![]
+            },
+            || vec![(dir.clone(), Some(t1))],
+        );
+        assert_eq!(cached.len(), 1);
+        assert_eq!(scans.load(Ordering::SeqCst), 1);
+        assert_eq!(store.generation(), 1);
+
+        // New app changes directory mtime: refreshes immediately even within 60s TTL.
+        let updated = store.refresh_if_needed(
+            Duration::from_secs(60),
+            || {
+                scans.fetch_add(1, Ordering::SeqCst);
+                vec![
+                    make_app("brave-browser", "Brave Browser"),
+                    make_app("firefox", "Firefox"),
+                ]
+            },
+            || vec![(dir.clone(), Some(t2))],
+        );
+        assert_eq!(updated.len(), 2);
+        assert_eq!(scans.load(Ordering::SeqCst), 2);
+        assert_eq!(store.generation(), 2);
+        assert!(updated.iter().any(|a| a.name == "Brave Browser"));
+    }
+
+    #[test]
+    fn index_store_coalesces_rescans_runs_forced_rerun_and_wakes_outside_lock() {
+        use std::sync::atomic::AtomicUsize;
+
+        let store = Arc::new(IndexStore::new());
+        let scans = AtomicUsize::new(0);
+        let woken = Arc::new(AtomicUsize::new(0));
+        let seen_gen = Arc::new(AtomicU64::new(0));
+        let seen_indexing = Arc::new(AtomicBool::new(true));
+
+        let s1 = Arc::clone(&store);
+        let w1 = Arc::clone(&woken);
+        let g1 = Arc::clone(&seen_gen);
+        let i1 = Arc::clone(&seen_indexing);
+        assert!(store.begin_rescan(
+            false,
+            Box::new(move || {
+                // Reading the store inside the waiter proves the lock was released.
+                g1.store(s1.generation(), Ordering::SeqCst);
+                i1.store(s1.is_indexing(), Ordering::SeqCst);
+                let _ = s1.cached_apps();
+                w1.fetch_add(1, Ordering::SeqCst);
+            }),
+        ));
+        assert!(store.is_indexing());
+
+        // Second request coalesces into the active worker and schedules one rerun.
+        let w2 = Arc::clone(&woken);
+        assert!(!store.begin_rescan(
+            true,
+            Box::new(move || {
+                w2.fetch_add(1, Ordering::SeqCst);
+            }),
+        ));
+        // Third non-forced request still registers its waiter without adding extra reruns.
+        let w3 = Arc::clone(&woken);
+        assert!(!store.begin_rescan(
+            false,
+            Box::new(move || {
+                w3.fetch_add(1, Ordering::SeqCst);
+            }),
+        ));
+
+        store.run_rescan_worker(
+            || {
+                let n = scans.fetch_add(1, Ordering::SeqCst) + 1;
+                vec![AppEntry::new(
+                    format!("app-{n}"),
+                    format!("App {n}"),
+                    None,
+                    Vec::new(),
+                    None,
+                    apps::LaunchTarget::MacBundle {
+                        path: PathBuf::from(format!("/Applications/App {n}.app")),
+                    },
+                )]
+            },
+            Vec::new,
+        );
+
+        assert!(!store.is_indexing());
+        assert_eq!(scans.load(Ordering::SeqCst), 2);
+        assert_eq!(store.generation(), 2);
+        assert_eq!(woken.load(Ordering::SeqCst), 3);
+        assert_eq!(seen_gen.load(Ordering::SeqCst), 2);
+        assert!(!seen_indexing.load(Ordering::SeqCst));
+        let (apps, generation) = store.cached_apps();
+        assert_eq!(generation, 2);
+        assert_eq!(apps[0].id, "app-2");
+    }
+
+    #[test]
+    fn index_store_recovers_if_scan_panics() {
+        let store = IndexStore::new();
+        let woken = Arc::new(AtomicBool::new(false));
+        let w = Arc::clone(&woken);
+        assert!(store.begin_rescan(
+            true,
+            Box::new(move || {
+                w.store(true, Ordering::SeqCst);
+            }),
+        ));
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.run_rescan_worker(|| -> Vec<AppEntry> { panic!("boom") }, Vec::new);
+        }));
+        assert!(res.is_err());
+        assert!(!store.is_indexing());
+        assert!(woken.load(Ordering::SeqCst));
+        assert!(store.begin_rescan(false, Box::new(|| {})));
     }
 }

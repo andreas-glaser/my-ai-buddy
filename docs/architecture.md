@@ -7,7 +7,7 @@ no JavaScript, no Tauri.
 
 | Feature | Flow |
 |---|---|
-| Launcher | Hotkey (`Ctrl+Space`) → borderless floating Spotlight-style bar backed by an in-memory app index (`src/launcher/`) → instant fuzzy search across installed apps, running windows (`Enter` to switch, `Tab` to close gracefully), volume/mute, guarded system commands (Sleep, Restart, Shut down, Log out), MyAIBuddy tools, and inline Ask AI (`?`) |
+| Launcher | Hotkey (`Ctrl+Space`) → borderless floating Spotlight-style bar backed by an in-memory app index (`src/launcher/`) that refreshes asynchronously on open and detects watched directory changes (with `Settings` → **Rescan** always available) → instant fuzzy search across installed apps, running windows (`Enter` to switch, `Tab` to close gracefully), volume/mute, guarded system commands (Sleep, Restart, Shut down, Log out), MyAIBuddy tools, and inline Ask AI (`?`) |
 | Voice command | Hotkey (`Ctrl+Shift+Space`) → record → speech-to-text → fast deterministic local command parser first, falling back to a strictly allowlisted JSON LLM router → executes safe unambiguous commands immediately, opens the Launcher to clarify ambiguous requests, and unconditionally gates destructive system commands behind confirmation |
 | Dictation | Hotkey → record → speech-to-text → polish (optional) → paste at the cursor |
 | Translate | Hotkey → record → speech-to-text → polish and translate into the target language → paste at the cursor |
@@ -362,7 +362,11 @@ and a quiet neutral background with slightly offset card fills in both themes.
 
 Appearance defaults to following the system (`app.theme = "system"`), with
 manual **Light**, **Dark** (charcoal glass), and **Dead dark** (true black)
-modes in Settings -> General -> Appearance. On macOS, system theme changes come
+modes in Settings -> General -> Appearance. Language likewise defaults to
+following the OS locale (`app.language = "system"`), with live switching
+between **English** (`en`) and **Deutsch** (`de`) in Settings -> General ->
+Language (backed by `src/i18n/` and embedded `locales/<lang>/<domain>.json`
+catalogs). On macOS, system theme changes come
 through winit; on Linux through the freedesktop settings portal's `color-scheme`
 and its change signal (`ui/system_theme.rs`), falling back to the `GTK_THEME`
 name. winit reports no theme on X11, so egui alone would stay dark. All quick
@@ -675,7 +679,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "output": { "method": "paste", "paste_shortcut": "auto", "restore_clipboard": true },
   "recording": { "max_seconds": 120 },
   "history": { "enabled": false, "max_entries": 1000 },
-  "app": { "autostart": true, "theme": "system" }
+  "app": { "autostart": true, "theme": "system", "language": "system" }
 }
 ```
 
@@ -736,6 +740,9 @@ Settings window and replaced only when the user saves. It holds no secrets.
   `open_folder`, `open_folder_only_if_closed` and `bring_folder_to_front`.
 - `history`: `enabled` (off by default) and `max_entries` (1000).
 - `app.autostart`: start at login, on by default.
+- `app.language`: UI language (`"system"` to follow the OS locale, or a BCP 47
+  tag such as `"en"` or `"de"`); unknown future codes stay preserved and fall
+  back to the OS locale / English.
 - `output.method`: `paste` (clipboard and paste shortcut), `type` (types
   characters, slow but leaves the clipboard alone), or `clipboard` (copy only).
   `paste_shortcut` is `auto` (the default), `ctrl+v`, or `ctrl+shift+v`.
@@ -934,6 +941,7 @@ src/picture.rs       decoding, scaling, and encoding pictures for the model
 src/pick.rs          the desktop's open-file dialog, pasted file references
 src/audio_file.rs    accepted audio extensions and content types, reading an audio file within a limit
 src/hotkeys/         spec format, press and capture logic; x11.rs, global.rs (macOS & Windows)
+src/i18n/            localization engine (BCP 47 tags, OS locale detection, CLDR plurals, fallback, parity tests)
 src/icon.rs          logo rasterizing (assets/logo/) and the badge shape helpers
 src/tray.rs          tray icon states and menu
 src/instance.rs      single instance over a Unix socket (Unix) or nonce-authenticated loopback TCP (Windows)
@@ -943,6 +951,7 @@ src/inbox.rs         local-first Markdown Voice Inbox store (YAML frontmatter, c
 src/launcher/        in-memory app index, fuzzy search, window switcher, voice command parser & router
 src/stats.rs         counts-only usage stats
 src/private_file.rs  user-only files written atomically
+locales/             embedded domain-split JSON translation catalogs (`en/`, `de/`, …)
 src/ui/              mod.rs (root and viewports), focus.rs (X11 user-time window activation),
                      theme.rs, system_theme.rs, widgets.rs (overlays and unified vector icon buttons),
                      task.rs, languages.rs, settings.rs (settings/voice.rs: the Read aloud section),

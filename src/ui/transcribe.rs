@@ -23,7 +23,7 @@ use crate::config::LlmApi;
 use crate::engine::{Command, Shared};
 use crate::http::Timeouts;
 use crate::secrets::{self, Account};
-use crate::{history, llm, output, pick, stats, stt};
+use crate::{history, i18n, llm, output, pick, stats, stt};
 
 pub const SIZE: [f32; 2] = [620.0, 520.0];
 pub const MIN_SIZE: [f32; 2] = [460.0, 420.0];
@@ -219,7 +219,7 @@ impl TranscribeState {
     fn begin(&mut self, ctx: &egui::Context, hints: &Hints, loaded: Loaded) {
         let Loaded { audio, name } = loaded;
         self.file = Some((name, audio_file::format_size(audio.bytes.len() as u64)));
-        let stage = Arc::new(Mutex::new(UPLOADING.to_string()));
+        let stage = Arc::new(Mutex::new(i18n::t("overlays.pill.uploading").to_string()));
         let cancel = Arc::new(AtomicBool::new(false));
         self.run = Some(Run {
             stage: Arc::clone(&stage),
@@ -300,7 +300,7 @@ impl TranscribeState {
         }
         if let Some(result) = self
             .picking
-            .poll_or(|| Err("The file dialog stopped".into()))
+            .poll_or(|| Err(i18n::t("overlays.common.file_dialog_stopped").into()))
         {
             match result {
                 Ok(Some(path)) => self.load_path(ctx, path),
@@ -310,7 +310,7 @@ impl TranscribeState {
         }
         if let Some(result) = self
             .loading
-            .poll_or(|| Err("Could not read the file".into()))
+            .poll_or(|| Err(i18n::t("overlays.transcribe.read_error").into()))
         {
             match result {
                 Ok(loaded) => self.begin(ctx, hints, loaded),
@@ -318,14 +318,14 @@ impl TranscribeState {
             }
         }
         if let Some(done) = self.running.poll_or(|| Done {
-            result: Err("The transcription stopped unexpectedly".into()),
+            result: Err(i18n::t("overlays.transcribe.transcription_stopped").into()),
             elapsed_ms: 0,
             audio_ms: 0,
         }) {
             self.finish(done, hints, shared);
         }
         if let Some(done) = self.follow_up.poll_or(|| FollowUpDone {
-            result: Err("The request stopped unexpectedly".into()),
+            result: Err(i18n::t("overlays.transcribe.request_stopped").into()),
             elapsed_ms: 0,
         }) {
             self.finish_follow_up(done, hints, shared);
@@ -346,8 +346,9 @@ impl TranscribeState {
             match pick::path_from_text(&text) {
                 Some(path) => self.load_path(ctx, path),
                 None => self.load(ctx, || {
-                    let path =
-                        output::clipboard_file().ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
+                    let path = output::clipboard_file().ok_or_else(|| {
+                        i18n::t("overlays.transcribe.clipboard_no_file").to_string()
+                    })?;
                     read(&path)
                 }),
             }
@@ -371,9 +372,15 @@ impl Action {
     /// The result card's title.
     fn title(&self) -> String {
         match self {
-            Self::Polish => "Polished".into(),
-            Self::Translate(language) => format!("Translated to {language}"),
-            Self::Summarize => "Summary".into(),
+            Self::Polish => i18n::t("overlays.transcribe.action.polished").into(),
+            Self::Translate(language) => {
+                let display = languages::display_name_for_english_name(language);
+                i18n::tf(
+                    "overlays.transcribe.action.translated",
+                    &[("language", &display)],
+                )
+            }
+            Self::Summarize => i18n::t("overlays.transcribe.action.summary").into(),
             Self::Ask(question) => question.clone(),
         }
     }
@@ -481,7 +488,12 @@ fn record_follow_up(
 fn target_options(current: &str) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = LANGUAGES
         .iter()
-        .map(|(_, name)| ((*name).to_string(), (*name).to_string()))
+        .map(|(_, name)| {
+            (
+                (*name).to_string(),
+                languages::display_name_for_english_name(name),
+            )
+        })
         .collect();
     if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
         options.push((current.to_string(), current.to_string()));
@@ -494,17 +506,18 @@ fn target_current(target: &str) -> String {
     languages::canonical_name(target).map_or_else(|| target.to_string(), str::to_string)
 }
 
-const DETECT: &str = "Detect automatically";
-
 /// The dropdown's choices: "Detect automatically" (empty code) first, then the
 /// known languages by code. A code the list lacks (a hand-edited config) is
 /// kept as its own choice so the dropdown never shows blank.
 fn language_options(current: &str) -> Vec<(String, String)> {
-    let mut options = vec![(String::new(), DETECT.to_string())];
+    let mut options = vec![(
+        String::new(),
+        i18n::t("overlays.transcribe.detect_auto").to_string(),
+    )];
     options.extend(
         LANGUAGES
             .iter()
-            .map(|(code, name)| ((*code).to_string(), (*name).to_string())),
+            .map(|(code, _)| ((*code).to_string(), languages::display_name(code))),
     );
     if !current.is_empty() && !options.iter().any(|(code, _)| code == current) {
         options.push((current.to_string(), current.to_string()));
@@ -517,22 +530,19 @@ fn language_current(code: &str) -> String {
     languages::canonical_code(code).map_or_else(|| code.to_string(), str::to_string)
 }
 
-const UPLOADING: &str = "Uploading\u{2026}";
-
 fn stage_text(progress: stt::Progress) -> String {
     match progress {
-        stt::Progress::Transcribing => "Transcribing\u{2026}".into(),
-        stt::Progress::Splitting => {
-            "The file is too long for the server; splitting it\u{2026}".into()
+        stt::Progress::Transcribing => i18n::t("overlays.pill.transcribing").into(),
+        stt::Progress::Splitting => i18n::t("overlays.transcribe.stage.splitting").into(),
+        stt::Progress::Part { n, of: Some(of) } if n <= of => i18n::tf(
+            "overlays.transcribe.stage.part_of",
+            &[("n", &n.to_string()), ("of", &of.to_string())],
+        ),
+        stt::Progress::Part { n, .. } => {
+            i18n::tf("overlays.transcribe.stage.part", &[("n", &n.to_string())])
         }
-        stt::Progress::Part { n, of: Some(of) } if n <= of => {
-            format!("Transcribing part {n} of {of}\u{2026}")
-        }
-        stt::Progress::Part { n, .. } => format!("Transcribing part {n}\u{2026}"),
     }
 }
-
-const NO_FILE_ON_CLIPBOARD: &str = "The clipboard holds no copied file";
 
 /// Reads the file for transcription, up to the size limit.
 fn read(path: &std::path::Path) -> Result<Loaded, String> {
@@ -611,7 +621,7 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
             i.key_pressed(egui::Key::Escape) && (!input_focused || state.question.is_empty())
         });
     if std::mem::take(&mut state.focus) {
-        super::focus::activate(&ctx, super::TRANSCRIBE_TITLE);
+        super::focus::activate(&ctx, super::transcribe_title());
     }
     state.take_input(&ctx, input_focused);
     state.poll(&ctx, hints, shared);
@@ -624,11 +634,15 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
     let mut chosen = None;
 
     widgets::overlay_shell(ui, |ui| {
-        close |= widgets::overlay_header(ui, "Transcribe", |ui| {
+        close |= widgets::overlay_header(ui, i18n::t("overlays.transcribe.title"), |ui| {
             let idle = !loading;
             if ui
                 .add_enabled_ui(idle, |ui| {
-                    widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open…")
+                    widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Folder,
+                        i18n::t("overlays.common.open_ellipsis"),
+                    )
                 })
                 .inner
                 .clicked()
@@ -638,15 +652,20 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
             }
             if ui
                 .add_enabled_ui(idle, |ui| {
-                    widgets::icon_button_labeled(ui, widgets::Icon::Paste, "Paste")
+                    widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Paste,
+                        i18n::t("overlays.common.paste"),
+                    )
                 })
                 .inner
                 .on_hover_text(super::shortcut_text(&[super::CMD_LABEL, "V"]))
                 .clicked()
             {
                 state.load(&ctx, || {
-                    let path =
-                        output::clipboard_file().ok_or_else(|| NO_FILE_ON_CLIPBOARD.to_string())?;
+                    let path = output::clipboard_file().ok_or_else(|| {
+                        i18n::t("overlays.transcribe.clipboard_no_file").to_string()
+                    })?;
                     read(&path)
                 });
             }
@@ -692,7 +711,13 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                 ui.horizontal(|ui| {
                     let transcript = state.result.clone().filter(|text| !text.is_empty());
                     if let Some(text) = &transcript {
-                        if widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked() {
+                        if widgets::icon_primary_button(
+                            ui,
+                            widgets::Icon::Copy,
+                            i18n::t("common.actions.copy"),
+                        )
+                        .clicked()
+                        {
                             state.copy(text);
                         }
                         copied_label(ui, &mut state.copied_at);
@@ -701,16 +726,25 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
                         }
                     }
                     if running
-                        && widgets::icon_button_labeled(ui, widgets::Icon::Close, "Cancel")
-                            .clicked()
+                        && widgets::icon_button_labeled(
+                            ui,
+                            widgets::Icon::Close,
+                            i18n::t("common.actions.cancel"),
+                        )
+                        .clicked()
                     {
                         // Stops the pieces still to send; a request in flight may finish in the
                         // background, and its result is dropped.
                         state.abandon();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0)
-                            .clicked()
+                        if widgets::icon_button_sized(
+                            ui,
+                            widgets::Icon::Close,
+                            i18n::t("common.actions.close"),
+                            76.0,
+                        )
+                        .clicked()
                         {
                             close = true;
                         }
@@ -744,10 +778,10 @@ pub fn show(ui: &mut Ui, state: &mut TranscribeState, hints: &Hints, shared: &Ar
             )
             .show(ui, |ui| {
                 if loading {
-                    widgets::busy_label(ui, "Reading the file…");
+                    widgets::busy_label(ui, i18n::t("overlays.transcribe.reading_file"));
                 } else if state.running.running() {
                     let stage = state.run.as_ref().map_or_else(
-                        || UPLOADING.to_string(),
+                        || i18n::t("overlays.pill.uploading").to_string(),
                         |run| run.stage.lock().unwrap_or_else(|p| p.into_inner()).clone(),
                     );
                     widgets::busy_label(ui, &stage);
@@ -776,12 +810,12 @@ fn follow_up_bar(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         let (read_icon, read) = if reading {
-            (widgets::Icon::Stop, "Stop")
+            (widgets::Icon::Stop, i18n::t("common.actions.stop"))
         } else {
-            (widgets::Icon::Speaker, "Read aloud")
+            (widgets::Icon::Speaker, i18n::t("common.actions.read_aloud"))
         };
         if widgets::icon_chip_button(ui, read_icon, read)
-            .on_hover_text("Read the transcript aloud")
+            .on_hover_text(i18n::t("overlays.transcribe.read_tip"))
             .clicked()
         {
             shared.send(if reading {
@@ -790,12 +824,26 @@ fn follow_up_bar(
                 Command::Read(transcript.clone())
             });
         }
-        if chip_when_idle(ui, busy, "Polish", "Clean it up in your dictation style") {
+        if chip_when_idle(
+            ui,
+            busy,
+            i18n::t("overlays.polish.title"),
+            i18n::t("overlays.transcribe.polish_tip"),
+        ) {
             action = Some(Action::Polish);
         }
         let mut target = target_current(state.target.as_deref().unwrap_or(&hints.translate_to));
-        let label = format!("Translate to {target}");
-        if chip_when_idle(ui, busy, &label, "Polish and translate it") {
+        let target_display = languages::display_name_for_english_name(&target);
+        let label = i18n::tf(
+            "overlays.common.translate_to",
+            &[("language", &target_display)],
+        );
+        if chip_when_idle(
+            ui,
+            busy,
+            &label,
+            i18n::t("overlays.transcribe.translate_tip"),
+        ) {
             action = Some(Action::Translate(target.clone()));
         }
         let options = target_options(&target);
@@ -805,8 +853,8 @@ fn follow_up_bar(
         if chip_when_idle(
             ui,
             busy,
-            "Summarize",
-            "Short bullet points, in its own language",
+            i18n::t("overlays.transcribe.summarize"),
+            i18n::t("overlays.transcribe.summarize_tip"),
         ) {
             action = Some(Action::Summarize);
         }
@@ -822,7 +870,7 @@ fn follow_up_bar(
                         theme::CONTROL_HEIGHT,
                     ],
                     egui::TextEdit::singleline(&mut state.question)
-                        .hint_text("Ask about this transcript\u{2026}")
+                        .hint_text(i18n::t("overlays.transcribe.question_hint"))
                         .margin(Margin::symmetric(8, 5)),
                 )
             })
@@ -833,7 +881,7 @@ fn follow_up_bar(
             .add_enabled_ui(ready, |ui| {
                 widgets::primary_button_sized(
                     ui,
-                    "Ask",
+                    i18n::t("common.tray.ask"),
                     egui::vec2(ask_width, theme::CONTROL_HEIGHT),
                 )
             })
@@ -868,7 +916,9 @@ fn results_view(
     widgets::card_shell(ui, card_size, dark, |ui| {
         widgets::scroll_pane(ui, Margin::symmetric(14, 10), None, |ui| {
             if text.is_empty() {
-                ui.label(RichText::new("No speech found in this file.").color(theme::muted(ui)));
+                ui.label(
+                    RichText::new(i18n::t("overlays.transcribe.no_speech")).color(theme::muted(ui)),
+                );
             } else {
                 ui.add(
                     egui::Label::new(RichText::new(text).size(15.0))
@@ -883,9 +933,19 @@ fn results_view(
             if let (Some(action), true) = (&state.follow_up_action, state.follow_up.running()) {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    widgets::busy_label(ui, &format!("{}\u{2026}", action.title()));
-                    cancel =
-                        widgets::icon_button_labeled(ui, widgets::Icon::Close, "Cancel").clicked();
+                    widgets::busy_label(
+                        ui,
+                        &i18n::tf(
+                            "overlays.transcribe.action_progress",
+                            &[("action", &action.title())],
+                        ),
+                    );
+                    cancel = widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Close,
+                        i18n::t("common.actions.cancel"),
+                    )
+                    .clicked();
                 });
             }
             if std::mem::take(&mut state.scroll_to_end) {
@@ -921,15 +981,20 @@ fn result_card(ui: &mut Ui, card: &mut Card, dark: bool, reading: bool, shared: 
                     );
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked()
+                        if widgets::icon_primary_button(
+                            ui,
+                            widgets::Icon::Copy,
+                            i18n::t("common.actions.copy"),
+                        )
+                        .clicked()
                             && output::copy_text(text).is_ok()
                         {
                             card.copied_at = Some(Instant::now());
                         }
                         let (read_icon, read) = if reading {
-                            (widgets::Icon::Stop, "Stop")
+                            (widgets::Icon::Stop, i18n::t("common.actions.stop"))
                         } else {
-                            (widgets::Icon::Speaker, "Read aloud")
+                            (widgets::Icon::Speaker, i18n::t("common.actions.read_aloud"))
                         };
                         if widgets::icon_button_labeled(ui, read_icon, read).clicked() {
                             shared.send(if reading {
@@ -952,7 +1017,7 @@ fn result_card(ui: &mut Ui, card: &mut Card, dark: bool, reading: bool, shared: 
 fn copied_label(ui: &mut Ui, copied_at: &mut Option<Instant>) {
     if let Some(at) = *copied_at {
         if at.elapsed() < COPIED_SHOWN {
-            ui.colored_label(OK, "Copied");
+            ui.colored_label(OK, i18n::t("common.actions.copied"));
             ui.ctx().request_repaint_after(COPIED_SHOWN);
         } else {
             *copied_at = None;
@@ -977,10 +1042,7 @@ fn drop_zone(ui: &mut Ui, ctx: &egui::Context, dark: bool) {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() / 2.0 - 30.0).max(0.0));
                 ui.label(
-                    RichText::new(
-                        "Open, paste, or drop an audio file (MP3, M4A, WAV, OGG, Opus, FLAC, WebM\u{2026})",
-                    )
-                    .color(theme::muted(ui)),
+                    RichText::new(i18n::t("overlays.transcribe.drop_hint")).color(theme::muted(ui)),
                 );
             });
         });

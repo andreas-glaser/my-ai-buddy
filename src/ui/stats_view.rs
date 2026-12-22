@@ -5,11 +5,13 @@
 use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, Ui, Vec2};
 
 use super::history_view::format_duration;
+use super::languages;
 use super::task::Task;
 use super::theme::{self, Tint};
 use super::widgets;
 use crate::engine::Shared;
 use crate::history::unix_now;
+use crate::i18n;
 use crate::stats::{self, Stats, Store};
 
 pub struct StatsView {
@@ -38,7 +40,7 @@ impl StatsView {
     pub fn poll(&mut self, shared: &Shared) {
         if let Some(result) = self
             .load
-            .poll_or(|| Err("Loading the stats stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("history.stats.errors.load_stopped").into()))
         {
             match result {
                 Ok(stats) => {
@@ -50,7 +52,7 @@ impl StatsView {
         }
         if let Some(result) = self
             .reset
-            .poll_or(|| Err("Resetting the stats stopped unexpectedly".into()))
+            .poll_or(|| Err(i18n::t("history.stats.errors.reset_stopped").into()))
         {
             if let Err(e) = result {
                 self.error = Some(e);
@@ -79,7 +81,7 @@ impl StatsView {
         }
         let Some(stats) = self.stats.clone() else {
             if self.error.is_none() {
-                widgets::busy_label(ui, "Counting…");
+                widgets::busy_label(ui, i18n::t("history.stats.counting"));
             }
             self.footer(ui, None);
             return;
@@ -87,10 +89,7 @@ impl StatsView {
         if stats.jobs() == 0 {
             ui.add(
                 egui::Label::new(
-                    RichText::new(
-                        "Nothing counted yet. Launch an app, speak a voice command, dictate, polish or voice-edit text, capture a voice note, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
-                    )
-                    .color(theme::muted(ui)),
+                    RichText::new(i18n::t("history.stats.empty")).color(theme::muted(ui)),
                 )
                 .wrap(),
             );
@@ -100,15 +99,47 @@ impl StatsView {
             tiles(ui, &hero_tiles(&stats, now));
             ui.add_space(8.0);
             feature_breakdown(ui, &feature_rows(&stats), stats.jobs());
-            facts(ui, "Launcher and commands", &launcher_facts(&stats));
-            facts(ui, "Voice Inbox", &inbox_facts(&stats));
-            facts(ui, "Images", &image_facts(&stats));
-            facts(ui, "Screenshots", &screenshot_facts(&stats));
-            facts(ui, "Read aloud", &read_aloud_facts(&stats));
-            facts(ui, "Speed", &speed_facts(&stats));
-            facts(ui, "Words and tokens", &word_facts(&stats));
-            facts(ui, "Favorites", &favorite_facts(&stats));
-            facts(ui, "Fun facts", &fun_facts(&stats));
+            facts(
+                ui,
+                i18n::t("history.stats.sections.launcher_and_commands"),
+                &launcher_facts(&stats),
+            );
+            facts(ui, i18n::t("history.kinds.inbox"), &inbox_facts(&stats));
+            facts(
+                ui,
+                i18n::t("history.stats.sections.images"),
+                &image_facts(&stats),
+            );
+            facts(
+                ui,
+                i18n::t("history.stats.sections.screenshots"),
+                &screenshot_facts(&stats),
+            );
+            facts(
+                ui,
+                i18n::t("history.stats.sections.read_aloud"),
+                &read_aloud_facts(&stats),
+            );
+            facts(
+                ui,
+                i18n::t("history.stats.sections.speed"),
+                &speed_facts(&stats),
+            );
+            facts(
+                ui,
+                i18n::t("history.stats.sections.words_and_tokens"),
+                &word_facts(&stats),
+            );
+            facts(
+                ui,
+                i18n::t("history.stats.sections.favorites"),
+                &favorite_facts(&stats),
+            );
+            facts(
+                ui,
+                i18n::t("history.stats.sections.fun_facts"),
+                &fun_facts(&stats),
+            );
         }
         self.footer(ui, Some(&stats));
     }
@@ -119,9 +150,10 @@ impl StatsView {
         let since = stats
             .filter(|s| s.since > 0)
             .map(|s| counting_for(unix_now(), s.since))
-            .unwrap_or_else(|| "Counting from your next job".into());
-        let text = RichText::new(format!(
-            "{since} \u{b7} counts only, never text \u{b7} stored only on this computer"
+            .unwrap_or_else(|| i18n::t("history.stats.footer.from_next_job").into());
+        let text = RichText::new(i18n::tf(
+            "history.stats.footer.privacy",
+            &[("since", &since)],
         ))
         .small()
         .color(theme::muted(ui));
@@ -145,19 +177,23 @@ impl StatsView {
 
     fn reset_controls(&mut self, ui: &mut Ui) {
         if self.confirm_reset {
-            if ui.button("No").clicked() {
+            if ui.button(i18n::t("history.confirm.no")).clicked() {
                 self.confirm_reset = false;
             }
-            if widgets::danger_button(ui, "Yes, reset").clicked() {
+            if widgets::danger_button(ui, i18n::t("history.stats.confirm.yes_reset")).clicked() {
                 self.confirm_reset = false;
                 self.stats = Some(Stats::default());
                 self.reset
                     .spawn(ui.ctx(), || Store::open().and_then(|s| s.reset()));
             }
-            ui.label("Reset all stats?");
+            ui.label(i18n::t("history.stats.confirm.reset_all"));
         } else if ui
             .add_enabled_ui(!self.reset.running(), |ui| {
-                widgets::icon_danger_button(ui, widgets::Icon::Trash, "Reset stats")
+                widgets::icon_danger_button(
+                    ui,
+                    widgets::Icon::Trash,
+                    i18n::t("history.stats.actions.reset_stats"),
+                )
             })
             .inner
             .clicked()
@@ -179,8 +215,8 @@ fn elapsed_days(now: u64, since: u64) -> u64 {
 /// "Counting since today", "Counting for 1 day", "Counting for 23 days".
 fn counting_for(now: u64, since: u64) -> String {
     match now.saturating_sub(since) / 86_400 {
-        0 => "Counting since today".into(),
-        days => format!("Counting for {}", plural(days, "day", "days")),
+        0 => i18n::t("history.stats.footer.since_today").into(),
+        days => i18n::tp("history.stats.footer.counting_for", days, &[]),
     }
 }
 
@@ -203,6 +239,7 @@ struct FeatureRow {
 /// A named fact for the lists under the tiles.
 type Fact = (&'static str, String);
 
+#[cfg(test)]
 fn plural(count: u64, one: &str, many: &str) -> String {
     format!(
         "{} {}",
@@ -211,35 +248,42 @@ fn plural(count: u64, one: &str, many: &str) -> String {
     )
 }
 
-/// 1234567 as "1,234,567".
+/// 1234567 as "1,234,567" (or "1.234.567" in German).
 pub fn group_digits(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+    i18n::format_number(n)
 }
 
 /// A long span in the largest sensible units: "2 h 05 min", "12 min", "45 s".
 pub fn format_span(ms: u64) -> String {
     let secs = ms / 1000;
     match secs {
-        0..60 => format!("{secs} s"),
-        60..3600 => format!("{} min", secs / 60),
-        _ => format!("{} h {:02} min", secs / 3600, secs / 60 % 60),
+        0..60 => i18n::tf("history.units.seconds", &[("value", &secs.to_string())]),
+        60..3600 => i18n::tf(
+            "history.units.minutes",
+            &[("value", &i18n::format_number(secs / 60))],
+        ),
+        _ => i18n::tf(
+            "history.units.hours_minutes",
+            &[
+                ("hours", &i18n::format_number(secs / 3600)),
+                ("minutes", &format!("{:02}", secs / 60 % 60)),
+            ],
+        ),
     }
 }
 
 /// Large counts compactly: 950, 12.3k, 4.1M.
 pub fn compact(n: u64) -> String {
     match n {
-        0..10_000 => group_digits(n),
-        10_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),
-        _ => format!("{:.1}M", n as f64 / 1e6),
+        0..10_000 => i18n::format_number(n),
+        10_000..1_000_000 => {
+            let value = i18n::format_decimal(n as f64 / 1e3, 1);
+            i18n::tf("history.units.compact_k", &[("value", &value)])
+        }
+        _ => {
+            let value = i18n::format_decimal(n as f64 / 1e6, 1);
+            i18n::tf("history.units.compact_m", &[("value", &value)])
+        }
     }
 }
 
@@ -249,68 +293,84 @@ fn format_share(count: u64, total: u64) -> String {
     }
     let pct = (count * 100 + total / 2) / total;
     if pct == 0 {
-        "<1%".into()
+        i18n::t("history.stats.share_lt_one").into()
     } else {
-        format!("{pct}%")
+        i18n::tf(
+            "history.stats.share_pct",
+            &[("pct", &i18n::format_number(pct))],
+        )
     }
 }
 
 fn daily_rate(jobs: u64, days: u64) -> String {
     let per_day = jobs as f64 / days as f64;
-    if per_day >= 10.0 {
-        format!("{per_day:.0}/day")
+    let rate = if per_day >= 10.0 {
+        i18n::format_decimal(per_day, 0)
     } else {
-        format!("{per_day:.1}/day")
-    }
+        i18n::format_decimal(per_day, 1)
+    };
+    i18n::tf("history.stats.per_day", &[("rate", &rate)])
 }
 
 fn hero_tiles(s: &Stats, now: u64) -> [Tile; 4] {
     let written_detail = if s.characters_written > 0 {
-        format!("{} characters", compact(s.characters_written))
-    } else {
-        "from dictation and translate".into()
-    };
-    let saved_detail = match s.typing_speedup() {
-        Some(speedup) => format!(
-            "{speedup:.1}\u{d7} typing speed ({} wpm)",
-            stats::TYPING_WPM
-        ),
-        None => format!("vs typing at {} wpm", stats::TYPING_WPM),
-    };
-    let talked_detail = if s.longest_recording_ms > 0 {
-        format!("longest {}", format_duration(s.longest_recording_ms, 1))
-    } else {
-        "no recordings yet".into()
-    };
-    let features = s.active_features();
-    let days = elapsed_days(now, s.since);
-    let jobs_detail = if days >= 1 {
-        format!(
-            "{} \u{b7} {features} of 11 features",
-            daily_rate(s.jobs(), days)
+        i18n::tf(
+            "history.stats.hero.characters",
+            &[("count", &compact(s.characters_written))],
         )
     } else {
-        format!("{features} of 11 features used")
+        i18n::t("history.stats.hero.written_fallback").into()
+    };
+    let wpm = i18n::format_number(stats::TYPING_WPM);
+    let saved_detail = match s.typing_speedup() {
+        Some(speedup) => {
+            let speedup = i18n::format_decimal(speedup, 1);
+            i18n::tf(
+                "history.stats.hero.speedup",
+                &[("speedup", &speedup), ("wpm", &wpm)],
+            )
+        }
+        None => i18n::tf("history.stats.hero.vs_typing", &[("wpm", &wpm)]),
+    };
+    let talked_detail = if s.longest_recording_ms > 0 {
+        let duration = format_duration(s.longest_recording_ms, 1);
+        i18n::tf("history.stats.hero.longest", &[("duration", &duration)])
+    } else {
+        i18n::t("history.stats.hero.no_recordings").into()
+    };
+    let features = i18n::format_number(s.active_features());
+    let days = elapsed_days(now, s.since);
+    let jobs_detail = if days >= 1 {
+        let rate = daily_rate(s.jobs(), days);
+        i18n::tf(
+            "history.stats.hero.jobs_with_rate",
+            &[("rate", &rate), ("used", &features)],
+        )
+    } else {
+        i18n::tf(
+            "history.stats.hero.jobs_features_only",
+            &[("used", &features)],
+        )
     };
     [
         Tile {
             value: compact(s.words_written),
-            label: "Words written for you",
+            label: i18n::t("history.stats.hero.words_written_label"),
             detail: written_detail,
         },
         Tile {
             value: format_span(s.time_saved_ms()),
-            label: "Time saved",
+            label: i18n::t("history.stats.hero.time_saved_label"),
             detail: saved_detail,
         },
         Tile {
             value: format_span(s.audio_ms),
-            label: "Talked",
+            label: i18n::t("history.stats.hero.talked_label"),
             detail: talked_detail,
         },
         Tile {
             value: group_digits(s.jobs()),
-            label: "Jobs done",
+            label: i18n::t("history.stats.hero.jobs_done_label"),
             detail: jobs_detail,
         },
     ]
@@ -326,44 +386,57 @@ fn join_parts(parts: &[String], fallback: &str) -> String {
 
 /// All 11 features ordered by most used first, keeping canonical order on ties.
 fn feature_rows(s: &Stats) -> [FeatureRow; 11] {
+    let not_used = || i18n::t("history.stats.feature.not_used").into();
     let launcher_detail = if s.launcher_runs == 0 && s.launcher_ai_asks == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         let app_moves = s.launcher_apps_launched + s.launcher_apps_switched;
         if app_moves > 0 {
-            parts.push(plural(app_moves, "app", "apps"));
+            parts.push(i18n::tp("history.stats.units.apps", app_moves, &[]));
         }
         if s.launcher_apps_closed > 0 {
-            parts.push(format!("{} closed", group_digits(s.launcher_apps_closed)));
+            parts.push(i18n::tf(
+                "history.stats.feature.closed",
+                &[("count", &group_digits(s.launcher_apps_closed))],
+            ));
         }
         if s.launcher_volume_changes > 0 {
-            parts.push(format!(
-                "{} volume",
-                group_digits(s.launcher_volume_changes)
+            parts.push(i18n::tf(
+                "history.stats.feature.volume",
+                &[("count", &group_digits(s.launcher_volume_changes))],
             ));
         }
         if s.launcher_ai_asks > 0 {
-            parts.push(format!("{} quick AI", group_digits(s.launcher_ai_asks)));
+            parts.push(i18n::tf(
+                "history.stats.feature.quick_ai",
+                &[("count", &group_digits(s.launcher_ai_asks))],
+            ));
         }
-        join_parts(&parts, "Quick launcher")
+        join_parts(&parts, i18n::t("history.stats.feature.launcher_fallback"))
     };
 
     let voice_cmd_detail = if s.voice_commands == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.voice_commands_local > 0 {
-            parts.push(format!("{} instant", group_digits(s.voice_commands_local)));
+            parts.push(i18n::tf(
+                "history.stats.feature.instant",
+                &[("count", &group_digits(s.voice_commands_local))],
+            ));
         }
         if s.voice_commands_llm > 0 {
-            parts.push(format!("{} AI-routed", group_digits(s.voice_commands_llm)));
+            parts.push(i18n::tf(
+                "history.stats.feature.ai_routed",
+                &[("count", &group_digits(s.voice_commands_llm))],
+            ));
         }
-        join_parts(&parts, "Spoken commands")
+        join_parts(&parts, i18n::t("history.stats.feature.voice_cmd_fallback"))
     };
 
     let dictation_detail = if s.dictations == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         let words = if s.dictation_words > 0 {
@@ -374,194 +447,256 @@ fn feature_rows(s: &Stats) -> [FeatureRow; 11] {
             0
         };
         if words > 0 {
-            parts.push(format!("{} words", compact(words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_compact",
+                &[("count", &compact(words))],
+            ));
         }
         if s.words_tidied > 0 {
-            parts.push(format!("{} tidied", compact(s.words_tidied)));
+            parts.push(i18n::tf(
+                "history.stats.feature.tidied_compact",
+                &[("count", &compact(s.words_tidied))],
+            ));
         }
-        join_parts(&parts, "Voice typing")
+        join_parts(&parts, i18n::t("history.stats.feature.dictation_fallback"))
     };
 
     let translate_detail = if s.translations == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.translation_words > 0 {
-            parts.push(format!("{} words", compact(s.translation_words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_compact",
+                &[("count", &compact(s.translation_words))],
+            ));
         }
         if let Some((lang, _)) = stats::favorite(&s.languages) {
-            parts.push(format!("top: {lang}"));
+            let localized = languages::display_name_for_english_name(lang);
+            parts.push(i18n::tf(
+                "history.stats.feature.top_lang",
+                &[("language", &localized)],
+            ));
         }
-        join_parts(&parts, "Voice translation")
+        join_parts(&parts, i18n::t("history.stats.feature.translate_fallback"))
     };
 
     let ask_detail = if s.questions == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.answer_words > 0 {
-            parts.push(format!("{} words in answers", compact(s.answer_words)));
-        }
-        if s.launcher_ai_asks > 0 {
-            parts.push(format!(
-                "{} from Launcher",
-                group_digits(s.launcher_ai_asks)
+            parts.push(i18n::tf(
+                "history.stats.feature.words_in_answers",
+                &[("count", &compact(s.answer_words))],
             ));
         }
-        join_parts(&parts, "Spoken questions")
+        if s.launcher_ai_asks > 0 {
+            parts.push(i18n::tf(
+                "history.stats.feature.from_launcher",
+                &[("count", &group_digits(s.launcher_ai_asks))],
+            ));
+        }
+        join_parts(&parts, i18n::t("history.stats.feature.ask_fallback"))
     };
 
     let polish_detail = if s.polishes == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.polish_words > 0 {
-            parts.push(format!("{} words polished", compact(s.polish_words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_polished",
+                &[("count", &compact(s.polish_words))],
+            ));
         }
         if s.voice_edits > 0 {
-            parts.push(format!("{} by voice", group_digits(s.voice_edits)));
+            parts.push(i18n::tf(
+                "history.stats.feature.by_voice",
+                &[("count", &group_digits(s.voice_edits))],
+            ));
         }
-        join_parts(&parts, "Selected text")
+        join_parts(&parts, i18n::t("history.stats.feature.polish_fallback"))
     };
 
     let inbox_detail = if s.inbox_notes == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.inbox_voice_notes > 0 {
-            parts.push(format!("{} voice", group_digits(s.inbox_voice_notes)));
+            parts.push(i18n::tf(
+                "history.stats.feature.voice_count",
+                &[("count", &group_digits(s.inbox_voice_notes))],
+            ));
         }
         if s.inbox_words > 0 {
-            parts.push(format!("{} words", compact(s.inbox_words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_compact",
+                &[("count", &compact(s.inbox_words))],
+            ));
         }
         if s.inbox_archived > 0 {
-            parts.push(format!("{} done", group_digits(s.inbox_archived)));
+            parts.push(i18n::tf(
+                "history.stats.feature.done_count",
+                &[("count", &group_digits(s.inbox_archived))],
+            ));
         }
-        join_parts(&parts, "Voice notes")
+        join_parts(&parts, i18n::t("history.stats.feature.inbox_fallback"))
     };
 
     let image_detail = if s.images == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.image_pictures > 0 {
-            parts.push(plural(s.image_pictures, "picture", "pictures"));
+            parts.push(i18n::tp(
+                "history.stats.units.pictures",
+                s.image_pictures,
+                &[],
+            ));
         }
         if s.image_words > 0 {
-            parts.push(format!("{} words", compact(s.image_words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_compact",
+                &[("count", &compact(s.image_words))],
+            ));
         }
         if s.image_tables > 0 {
-            parts.push(plural(s.image_tables, "table", "tables"));
+            parts.push(i18n::tp("history.stats.units.tables", s.image_tables, &[]));
         }
-        join_parts(&parts, "Image requests")
+        join_parts(&parts, i18n::t("history.stats.feature.images_fallback"))
     };
 
     let screenshot_detail = if s.screenshots == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.screenshot_areas > 0 {
-            parts.push(format!("{} area", group_digits(s.screenshot_areas)));
+            parts.push(i18n::tf(
+                "history.stats.feature.area",
+                &[("count", &group_digits(s.screenshot_areas))],
+            ));
         }
         if s.screenshot_full > 0 {
-            parts.push(format!("{} full", group_digits(s.screenshot_full)));
+            parts.push(i18n::tf(
+                "history.stats.feature.full",
+                &[("count", &group_digits(s.screenshot_full))],
+            ));
         }
         if s.screenshots_saved > 0 {
-            parts.push(format!("{} saved", group_digits(s.screenshots_saved)));
+            parts.push(i18n::tf(
+                "history.stats.feature.saved",
+                &[("count", &group_digits(s.screenshots_saved))],
+            ));
         }
-        join_parts(&parts, "Screen captures")
+        join_parts(
+            &parts,
+            i18n::t("history.stats.feature.screenshots_fallback"),
+        )
     };
 
     let read_total = s.readings + s.audio_saved;
     let read_detail = if read_total == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.read_words > 0 {
-            parts.push(format!("{} words", compact(s.read_words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_compact",
+                &[("count", &compact(s.read_words))],
+            ));
         }
         if s.read_ms > 0 {
-            parts.push(format!("{} played", format_span(s.read_ms)));
+            parts.push(i18n::tf(
+                "history.stats.feature.played",
+                &[("count", &format_span(s.read_ms))],
+            ));
         }
         if s.audio_saved > 0 {
-            parts.push(format!("{} saved", group_digits(s.audio_saved)));
+            parts.push(i18n::tf(
+                "history.stats.feature.saved",
+                &[("count", &group_digits(s.audio_saved))],
+            ));
         }
-        join_parts(&parts, "Text to speech")
+        join_parts(&parts, i18n::t("history.stats.feature.read_aloud_fallback"))
     };
 
     let transcribe_detail = if s.transcriptions == 0 {
-        "Not used yet".into()
+        not_used()
     } else {
         let mut parts = Vec::new();
         if s.transcription_words > 0 {
-            parts.push(format!("{} words", compact(s.transcription_words)));
+            parts.push(i18n::tf(
+                "history.stats.feature.words_compact",
+                &[("count", &compact(s.transcription_words))],
+            ));
         }
-        join_parts(&parts, "Audio files")
+        join_parts(&parts, i18n::t("history.stats.feature.transcribe_fallback"))
     };
 
     let mut rows = [
         FeatureRow {
-            label: "Launcher",
+            label: i18n::t("history.kinds.launcher"),
             tint: Tint::Blue,
             count: s.launcher_runs,
             detail: launcher_detail,
         },
         FeatureRow {
-            label: "Voice command",
+            label: i18n::t("history.kinds.voice_command"),
             tint: Tint::Green,
             count: s.voice_commands,
             detail: voice_cmd_detail,
         },
         FeatureRow {
-            label: "Dictation",
+            label: i18n::t("history.kinds.dictation"),
             tint: Tint::Blue,
             count: s.dictations,
             detail: dictation_detail,
         },
         FeatureRow {
-            label: "Translate",
+            label: i18n::t("history.kinds.translate"),
             tint: Tint::Purple,
             count: s.translations,
             detail: translate_detail,
         },
         FeatureRow {
-            label: "Ask",
+            label: i18n::t("history.kinds.ask"),
             tint: Tint::Green,
             count: s.questions,
             detail: ask_detail,
         },
         FeatureRow {
-            label: "Polish",
+            label: i18n::t("history.kinds.polish"),
             tint: Tint::Rose,
             count: s.polishes,
             detail: polish_detail,
         },
         FeatureRow {
-            label: "Voice Inbox",
+            label: i18n::t("history.kinds.inbox"),
             tint: Tint::Amber,
             count: s.inbox_notes,
             detail: inbox_detail,
         },
         FeatureRow {
-            label: "Images",
+            label: i18n::t("history.stats.sections.images"),
             tint: Tint::Amber,
             count: s.images,
             detail: image_detail,
         },
         FeatureRow {
-            label: "Screenshots",
+            label: i18n::t("history.stats.sections.screenshots"),
             tint: Tint::Teal,
             count: s.screenshots,
             detail: screenshot_detail,
         },
         FeatureRow {
-            label: "Read aloud",
+            label: i18n::t("history.stats.sections.read_aloud"),
             tint: Tint::Blue,
             count: read_total,
             detail: read_detail,
         },
         FeatureRow {
-            label: "Transcribe",
+            label: i18n::t("history.kinds.transcribe"),
             tint: Tint::Teal,
             count: s.transcriptions,
             detail: transcribe_detail,
@@ -578,84 +713,107 @@ fn launcher_facts(s: &Stats) -> Vec<Fact> {
     let mut facts = Vec::new();
     let mut apps_parts = Vec::new();
     if s.launcher_apps_launched > 0 {
-        apps_parts.push(format!(
-            "{} launched",
-            group_digits(s.launcher_apps_launched)
+        apps_parts.push(i18n::tf(
+            "history.stats.launcher.launched",
+            &[("count", &group_digits(s.launcher_apps_launched))],
         ));
     }
     if s.launcher_apps_switched > 0 {
-        apps_parts.push(format!(
-            "{} switched",
-            group_digits(s.launcher_apps_switched)
+        apps_parts.push(i18n::tf(
+            "history.stats.launcher.switched",
+            &[("count", &group_digits(s.launcher_apps_switched))],
         ));
     }
     if s.launcher_apps_closed > 0 {
-        apps_parts.push(format!("{} closed", group_digits(s.launcher_apps_closed)));
+        apps_parts.push(i18n::tf(
+            "history.stats.feature.closed",
+            &[("count", &group_digits(s.launcher_apps_closed))],
+        ));
     }
     if !apps_parts.is_empty() {
-        facts.push(("Apps controlled", apps_parts.join(" \u{b7} ")));
+        facts.push((
+            i18n::t("history.stats.launcher.apps_controlled"),
+            apps_parts.join(" \u{b7} "),
+        ));
     }
     let mut sys_parts = Vec::new();
     if s.launcher_volume_changes > 0 {
-        sys_parts.push(plural(
+        sys_parts.push(i18n::tp(
+            "history.stats.units.volume_tweaks",
             s.launcher_volume_changes,
-            "volume tweak",
-            "volume tweaks",
+            &[],
         ));
     }
     if s.launcher_system_actions > 0 {
-        sys_parts.push(plural(
+        sys_parts.push(i18n::tp(
+            "history.stats.units.system_actions",
             s.launcher_system_actions,
-            "system action",
-            "system actions",
+            &[],
         ));
     }
     if !sys_parts.is_empty() {
-        facts.push(("System controls", sys_parts.join(" \u{b7} ")));
+        facts.push((
+            i18n::t("history.stats.launcher.system_controls"),
+            sys_parts.join(" \u{b7} "),
+        ));
     }
     let top_apps = stats::top_entries(&s.launcher_apps, 3);
     match top_apps.as_slice() {
         [] => {}
         [(name, count)] => {
+            let detail = i18n::tp("history.stats.units.times", *count, &[]);
             facts.push((
-                "Most launched app",
-                format!("{name} ({})", plural(*count, "time", "times")),
+                i18n::t("history.stats.launcher.most_launched_app"),
+                i18n::tf(
+                    "history.stats.name_with_detail",
+                    &[("name", name), ("detail", &detail)],
+                ),
             ));
         }
         many => {
             let list = many
                 .iter()
-                .map(|(name, count)| format!("{name} ({})", group_digits(*count)))
+                .map(|(name, count)| {
+                    i18n::tf(
+                        "history.stats.name_with_detail",
+                        &[("name", name), ("detail", &group_digits(*count))],
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" \u{b7} ");
-            facts.push(("Most launched apps", list));
+            facts.push((i18n::t("history.stats.launcher.most_launched_apps"), list));
         }
     }
     if let Some(local_pct) = s.local_voice_command_pct() {
+        let local = i18n::format_number(local_pct);
         let value = if s.voice_commands_llm == 0 {
-            format!("{local_pct}% instant local (zero AI tokens)")
+            i18n::tf(
+                "history.stats.launcher.routing_all_local",
+                &[("pct", &local)],
+            )
         } else {
-            format!(
-                "{local_pct}% instant local \u{b7} {}% AI-routed",
-                100u64.saturating_sub(local_pct)
+            let llm = i18n::format_number(100u64.saturating_sub(local_pct));
+            i18n::tf(
+                "history.stats.launcher.routing_split",
+                &[("local", &local), ("llm", &llm)],
             )
         };
-        facts.push(("Voice command routing", value));
+        facts.push((i18n::t("history.stats.launcher.voice_routing"), value));
     }
     if s.voice_commands_confirmed > 0 {
         facts.push((
-            "Confirmed safely",
-            plural(
+            i18n::t("history.stats.launcher.confirmed_safely"),
+            i18n::tp(
+                "history.stats.units.guarded_commands",
                 s.voice_commands_confirmed,
-                "guarded command",
-                "guarded commands",
+                &[],
             ),
         ));
     }
     if s.launcher_ai_asks > 0 {
         facts.push((
-            "Quick AI from Launcher",
-            plural(s.launcher_ai_asks, "question", "questions"),
+            i18n::t("history.stats.launcher.quick_ai"),
+            i18n::tp("history.stats.units.questions", s.launcher_ai_asks, &[]),
         ));
     }
     facts
@@ -665,40 +823,53 @@ fn fun_facts(s: &Stats) -> Vec<Fact> {
     let mut facts = Vec::new();
     if s.jobs() >= 5 {
         let style = if let Some(speedup) = s.typing_speedup().filter(|&x| x >= 3.0) {
-            format!("Talks {speedup:.1}\u{d7} faster than typing")
+            let speedup = i18n::format_decimal(speedup, 1);
+            i18n::tf(
+                "history.stats.fun.style_fast_talker",
+                &[("speedup", &speedup)],
+            )
         } else if (s.launcher_runs + s.voice_commands) * 2 >= s.jobs() {
-            "Keyboard and voice commander".into()
+            i18n::t("history.stats.fun.style_commander").into()
         } else if s.languages.len() >= 2 {
-            format!(
-                "Polyglot ({})",
-                plural(s.languages.len() as u64, "language", "languages")
+            let languages = i18n::tp(
+                "history.stats.units.languages",
+                s.languages.len() as u64,
+                &[],
+            );
+            i18n::tf(
+                "history.stats.fun.style_polyglot",
+                &[("languages", &languages)],
             )
         } else if s.active_features() >= 6 {
-            format!("All-rounder ({} of 11 tools used)", s.active_features())
+            let used = i18n::format_number(s.active_features());
+            i18n::tf("history.stats.fun.style_all_rounder", &[("used", &used)])
         } else if s.dictations > 0 {
-            "Hands-free writer".into()
+            i18n::t("history.stats.fun.style_hands_free").into()
         } else {
-            "Getting into the groove".into()
+            i18n::t("history.stats.fun.style_groove").into()
         };
-        facts.push(("Your style", style));
+        facts.push((i18n::t("history.stats.fun.your_style"), style));
     }
     if s.words_written >= 250 {
-        let pages = s.words_written / 250;
+        let pages = i18n::tp("history.stats.units.pages", s.words_written / 250, &[]);
         let value = if s.words_written >= 50_000 {
-            let novels = s.words_written as f64 / 50_000.0;
-            format!(
-                "About {novels:.1} novels ({})",
-                plural(pages, "page", "pages")
+            let novels = i18n::format_decimal(s.words_written as f64 / 50_000.0, 1);
+            i18n::tf(
+                "history.stats.fun.equiv_novels",
+                &[("novels", &novels), ("pages", &pages)],
             )
         } else {
-            format!("About {} of a book", plural(pages, "page", "pages"))
+            i18n::tf("history.stats.fun.equiv_pages", &[("pages", &pages)])
         };
-        facts.push(("Writing equivalent", value));
+        facts.push((i18n::t("history.stats.fun.writing_equivalent"), value));
     }
     if s.characters_written >= 200 {
         facts.push((
-            "Keystrokes spared",
-            format!("{} keystrokes", compact(s.characters_written)),
+            i18n::t("history.stats.fun.keystrokes_spared"),
+            i18n::tf(
+                "history.stats.fun.keystrokes",
+                &[("count", &compact(s.characters_written))],
+            ),
         ));
     }
     let menu_skips = s.launcher_apps_launched
@@ -707,30 +878,39 @@ fn fun_facts(s: &Stats) -> Vec<Fact> {
         + s.launcher_volume_changes
         + s.launcher_system_actions;
     if menu_skips > 0 {
-        facts.push(("Menu hunts skipped", plural(menu_skips, "click", "clicks")));
+        facts.push((
+            i18n::t("history.stats.fun.menu_hunts_skipped"),
+            i18n::tp("history.stats.units.clicks", menu_skips, &[]),
+        ));
     }
     if s.voice_commands > 0 && s.launcher_runs > 0 {
         let total = s.voice_commands + s.launcher_runs;
         let voice_pct = (s.voice_commands * 100 + total / 2) / total;
+        let voice = i18n::format_number(voice_pct);
+        let keyboard = i18n::format_number(100u64.saturating_sub(voice_pct));
         facts.push((
-            "Command split",
-            format!(
-                "{voice_pct}% by voice \u{b7} {}% by keyboard",
-                100u64.saturating_sub(voice_pct)
+            i18n::t("history.stats.fun.command_split"),
+            i18n::tf(
+                "history.stats.fun.command_split_value",
+                &[("voice", &voice), ("keyboard", &keyboard)],
             ),
         ));
     }
     let coffee_breaks = s.time_saved_ms() / (15 * 60_000);
     if coffee_breaks > 0 {
+        let breaks = i18n::tp("history.stats.units.breaks", coffee_breaks, &[]);
         facts.push((
-            "Coffee breaks earned",
-            format!("{} (15 min each)", plural(coffee_breaks, "break", "breaks")),
+            i18n::t("history.stats.fun.coffee_breaks_earned"),
+            i18n::tf(
+                "history.stats.fun.coffee_breaks_value",
+                &[("breaks", &breaks)],
+            ),
         ));
     }
     if s.shortcuts_opened > 0 {
         facts.push((
-            "Cheat sheet peeks",
-            plural(s.shortcuts_opened, "time", "times"),
+            i18n::t("history.stats.fun.cheat_sheet_peeks"),
+            i18n::tp("history.stats.units.times", s.shortcuts_opened, &[]),
         ));
     }
     facts
@@ -740,23 +920,41 @@ fn inbox_facts(s: &Stats) -> Vec<Fact> {
     if s.inbox_notes == 0 {
         return Vec::new();
     }
-    let mut facts = vec![("Notes captured", group_digits(s.inbox_notes))];
+    let mut facts = vec![(
+        i18n::t("history.stats.inbox.notes_captured"),
+        group_digits(s.inbox_notes),
+    )];
     let typed = s.inbox_notes.saturating_sub(s.inbox_voice_notes);
     let mut sources = Vec::new();
     if s.inbox_voice_notes > 0 {
-        sources.push(format!("{} by voice", group_digits(s.inbox_voice_notes)));
+        sources.push(i18n::tf(
+            "history.stats.feature.by_voice",
+            &[("count", &group_digits(s.inbox_voice_notes))],
+        ));
     }
     if typed > 0 {
-        sources.push(format!("{} typed", group_digits(typed)));
+        sources.push(i18n::tf(
+            "history.stats.inbox.typed",
+            &[("count", &group_digits(typed))],
+        ));
     }
     if !sources.is_empty() {
-        facts.push(("Capture source", sources.join(" \u{b7} ")));
+        facts.push((
+            i18n::t("history.stats.inbox.capture_source"),
+            sources.join(" \u{b7} "),
+        ));
     }
     if s.inbox_words > 0 {
-        facts.push(("Words saved", group_digits(s.inbox_words)));
+        facts.push((
+            i18n::t("history.stats.inbox.words_saved"),
+            group_digits(s.inbox_words),
+        ));
     }
     if s.inbox_archived > 0 {
-        facts.push(("Triaged to done", plural(s.inbox_archived, "note", "notes")));
+        facts.push((
+            i18n::t("history.stats.inbox.triaged_to_done"),
+            i18n::tp("history.stats.units.notes", s.inbox_archived, &[]),
+        ));
     }
     facts
 }
@@ -765,21 +963,33 @@ fn screenshot_facts(s: &Stats) -> Vec<Fact> {
     if s.screenshots == 0 {
         return Vec::new();
     }
-    let mut facts = vec![("Screenshots taken", group_digits(s.screenshots))];
+    let mut facts = vec![(
+        i18n::t("history.stats.screenshots.taken"),
+        group_digits(s.screenshots),
+    )];
     let mut modes = Vec::new();
     if s.screenshot_areas > 0 {
-        modes.push(format!("{} area", group_digits(s.screenshot_areas)));
+        modes.push(i18n::tf(
+            "history.stats.feature.area",
+            &[("count", &group_digits(s.screenshot_areas))],
+        ));
     }
     if s.screenshot_full > 0 {
-        modes.push(format!("{} full screen", group_digits(s.screenshot_full)));
+        modes.push(i18n::tf(
+            "history.stats.screenshots.full_screen",
+            &[("count", &group_digits(s.screenshot_full))],
+        ));
     }
     if !modes.is_empty() {
-        facts.push(("Capture mode", modes.join(" \u{b7} ")));
+        facts.push((
+            i18n::t("history.stats.screenshots.capture_mode"),
+            modes.join(" \u{b7} "),
+        ));
     }
     if s.screenshots_saved > 0 {
         facts.push((
-            "Saved to disk",
-            plural(s.screenshots_saved, "file", "files"),
+            i18n::t("history.stats.screenshots.saved_to_disk"),
+            i18n::tp("history.stats.units.files", s.screenshots_saved, &[]),
         ));
     }
     facts
@@ -792,57 +1002,72 @@ fn image_facts(s: &Stats) -> Vec<Fact> {
     let mut facts = Vec::new();
     if s.image_pictures > 0 {
         let value = if s.images > s.image_pictures {
-            format!(
-                "{} ({})",
-                group_digits(s.image_pictures),
-                plural(s.images, "request", "requests")
+            let count = group_digits(s.image_pictures);
+            let requests = i18n::tp("history.stats.units.requests", s.images, &[]);
+            i18n::tf(
+                "history.stats.images.pictures_with_requests",
+                &[("count", &count), ("requests", &requests)],
             )
         } else {
             group_digits(s.image_pictures)
         };
-        facts.push(("Pictures", value));
+        facts.push((i18n::t("history.stats.images.pictures"), value));
     } else {
-        facts.push(("Image requests", group_digits(s.images)));
+        facts.push((
+            i18n::t("history.stats.images.requests"),
+            group_digits(s.images),
+        ));
     }
     let mut kinds = Vec::new();
-    for (count, one, many) in [
-        (s.image_texts, "text", "texts"),
-        (s.image_tables, "table", "tables"),
-        (s.image_descriptions, "description", "descriptions"),
-        (s.image_answers, "answer", "answers"),
+    for (count, key) in [
+        (s.image_texts, "history.stats.units.texts"),
+        (s.image_tables, "history.stats.units.tables"),
+        (s.image_descriptions, "history.stats.units.descriptions"),
+        (s.image_answers, "history.stats.units.answers"),
     ] {
         if count > 0 {
-            kinds.push(plural(count, one, many));
+            kinds.push(i18n::tp(key, count, &[]));
         }
     }
     if !kinds.is_empty() {
-        facts.push(("Results", kinds.join(" \u{b7} ")));
+        facts.push((
+            i18n::t("history.stats.images.results"),
+            kinds.join(" \u{b7} "),
+        ));
     }
     if s.image_words > 0 {
-        facts.push(("Words read from images", group_digits(s.image_words)));
+        facts.push((
+            i18n::t("history.stats.images.words_read"),
+            group_digits(s.image_words),
+        ));
     }
     if s.image_spoken > 0 {
         facts.push((
-            "Asked by voice",
-            plural(s.image_spoken, "question", "questions"),
+            i18n::t("history.stats.images.asked_by_voice"),
+            i18n::tp("history.stats.units.questions", s.image_spoken, &[]),
         ));
     }
     if s.image_auto_copied > 0 {
         facts.push((
-            "Copied automatically",
-            plural(s.image_auto_copied, "time", "times"),
+            i18n::t("history.stats.images.copied_automatically"),
+            i18n::tp("history.stats.units.times", s.image_auto_copied, &[]),
         ));
     }
     if let Some(avg) = s.image_llm_avg_ms() {
-        facts.push(("Average image model time", format_duration(avg, 2)));
+        facts.push((
+            i18n::t("history.stats.images.avg_model_time"),
+            format_duration(avg, 2),
+        ));
     }
     if s.image_input_tokens + s.image_output_tokens > 0 {
         facts.push((
-            "Image tokens",
-            format!(
-                "{} in \u{b7} {} out",
-                compact(s.image_input_tokens),
-                compact(s.image_output_tokens)
+            i18n::t("history.stats.images.tokens"),
+            i18n::tf(
+                "history.stats.tokens_in_out",
+                &[
+                    ("input", &compact(s.image_input_tokens)),
+                    ("output", &compact(s.image_output_tokens)),
+                ],
             ),
         ));
     }
@@ -855,35 +1080,52 @@ fn read_aloud_facts(s: &Stats) -> Vec<Fact> {
     }
     let mut facts = Vec::new();
     if s.readings > 0 {
-        facts.push(("Texts read aloud", group_digits(s.readings)));
+        facts.push((
+            i18n::t("history.stats.read_aloud.texts_read"),
+            group_digits(s.readings),
+        ));
     }
     if s.read_ms > 0 {
+        let span = format_span(s.read_ms);
         let value = match Stats::average_ms(s.read_ms, s.readings) {
             Some(avg) if s.readings > 1 => {
-                format!(
-                    "{} (avg {})",
-                    format_span(s.read_ms),
-                    format_duration(avg, 0)
+                let avg = format_duration(avg, 0);
+                i18n::tf(
+                    "history.stats.read_aloud.time_with_avg",
+                    &[("span", &span), ("avg", &avg)],
                 )
             }
-            _ => format_span(s.read_ms),
+            _ => span,
         };
-        facts.push(("Time listened", value));
+        facts.push((i18n::t("history.stats.read_aloud.time_listened"), value));
     }
     if s.read_words > 0 {
-        facts.push(("Words read aloud", group_digits(s.read_words)));
+        facts.push((
+            i18n::t("history.stats.read_aloud.words_read"),
+            group_digits(s.read_words),
+        ));
     }
     if let Some(wpm) = s.reading_wpm() {
-        facts.push(("Listening pace", format!("{wpm} words a minute")));
+        facts.push((
+            i18n::t("history.stats.read_aloud.listening_pace"),
+            i18n::tf(
+                "history.stats.wpm_label",
+                &[("wpm", &i18n::format_number(wpm))],
+            ),
+        ));
     }
     if s.audio_saved > 0 {
-        let files = plural(s.audio_saved, "file", "files");
+        let files = i18n::tp("history.stats.units.files", s.audio_saved, &[]);
         let value = if s.audio_saved_ms > 0 {
-            format!("{files} ({})", format_span(s.audio_saved_ms))
+            let span = format_span(s.audio_saved_ms);
+            i18n::tf(
+                "history.stats.read_aloud.files_with_span",
+                &[("files", &files), ("span", &span)],
+            )
         } else {
             files
         };
-        facts.push(("Audio files saved", value));
+        facts.push((i18n::t("history.stats.read_aloud.audio_files_saved"), value));
     }
     facts
 }
@@ -891,32 +1133,49 @@ fn read_aloud_facts(s: &Stats) -> Vec<Fact> {
 fn speed_facts(s: &Stats) -> Vec<Fact> {
     let mut facts = Vec::new();
     if let Some(wpm) = s.speaking_wpm() {
+        let wpm = i18n::format_number(wpm);
         let value = match s.typing_speedup() {
-            Some(speedup) => format!("{wpm} words a minute ({speedup:.1}\u{d7} typing)"),
-            None => format!("{wpm} words a minute"),
+            Some(speedup) => {
+                let speedup = i18n::format_decimal(speedup, 1);
+                i18n::tf(
+                    "history.stats.speed.pace_with_speedup",
+                    &[("wpm", &wpm), ("speedup", &speedup)],
+                )
+            }
+            None => i18n::tf("history.stats.wpm_label", &[("wpm", &wpm)]),
         };
-        facts.push(("Your speaking pace", value));
+        facts.push((i18n::t("history.stats.speed.speaking_pace"), value));
     }
     if let Some(speed) = s.transcription_speed() {
+        let speed = i18n::format_decimal(speed, 0);
         let value = match Stats::average_ms(s.transcribe_ms, s.recorded_jobs()) {
-            Some(avg) => format!(
-                "{speed:.0}\u{d7} real time \u{b7} avg {}",
-                format_duration(avg, 2)
+            Some(avg) => {
+                let avg = format_duration(avg, 2);
+                i18n::tf(
+                    "history.stats.speed.transcription_with_avg",
+                    &[("speed", &speed), ("avg", &avg)],
+                )
+            }
+            None => i18n::tf(
+                "history.stats.speed.transcription_only",
+                &[("speed", &speed)],
             ),
-            None => format!("{speed:.0}\u{d7} real time"),
         };
-        facts.push(("Transcription speed", value));
+        facts.push((i18n::t("history.stats.speed.transcription_speed"), value));
     }
     if let Some(avg) = s.text_llm_avg_ms() {
         let label = if s.image_llm_avg_ms().is_some() {
-            "Average language model time (text)"
+            i18n::t("history.stats.speed.avg_llm_time_text")
         } else {
-            "Average language model time"
+            i18n::t("history.stats.speed.avg_llm_time")
         };
         facts.push((label, format_duration(avg, 2)));
     }
     if s.fastest_ms > 0 {
-        facts.push(("Fastest turnaround", format_duration(s.fastest_ms, 2)));
+        facts.push((
+            i18n::t("history.stats.speed.fastest_turnaround"),
+            format_duration(s.fastest_ms, 2),
+        ));
     }
     facts
 }
@@ -924,32 +1183,37 @@ fn speed_facts(s: &Stats) -> Vec<Fact> {
 fn word_facts(s: &Stats) -> Vec<Fact> {
     let mut facts = Vec::new();
     if s.words_spoken > 0 {
+        let count = group_digits(s.words_spoken);
         let value = match s.avg_words_per_recording() {
-            Some(avg) if s.recorded_jobs() > 1 => format!(
-                "{} (avg {}/recording)",
-                group_digits(s.words_spoken),
-                group_digits(avg)
+            Some(avg) if s.recorded_jobs() > 1 => i18n::tf(
+                "history.stats.words.spoken_with_avg",
+                &[("count", &count), ("avg", &group_digits(avg))],
             ),
-            _ => group_digits(s.words_spoken),
+            _ => count,
         };
-        facts.push(("Words spoken", value));
+        facts.push((i18n::t("history.stats.words.spoken"), value));
     }
     if s.words_tidied > 0 {
         facts.push((
-            "Fillers and stutters tidied away",
-            plural(s.words_tidied, "word", "words"),
+            i18n::t("history.stats.words.tidied"),
+            i18n::tp("history.stats.units.words", s.words_tidied, &[]),
         ));
     }
     if s.answer_words > 0 {
-        facts.push(("Words in answers", group_digits(s.answer_words)));
+        facts.push((
+            i18n::t("history.stats.words.in_answers"),
+            group_digits(s.answer_words),
+        ));
     }
     if s.input_tokens + s.output_tokens > 0 {
         facts.push((
-            "Total tokens",
-            format!(
-                "{} in \u{b7} {} out",
-                compact(s.input_tokens),
-                compact(s.output_tokens)
+            i18n::t("history.stats.words.total_tokens"),
+            i18n::tf(
+                "history.stats.tokens_in_out",
+                &[
+                    ("input", &compact(s.input_tokens)),
+                    ("output", &compact(s.output_tokens)),
+                ],
             ),
         ));
     }
@@ -962,31 +1226,55 @@ fn favorite_facts(s: &Stats) -> Vec<Fact> {
     match languages.as_slice() {
         [] => {}
         [(name, count)] => {
+            let localized = languages::display_name_for_english_name(name);
+            let detail = i18n::tp("history.stats.units.times", *count, &[]);
             facts.push((
-                "Top translation language",
-                format!("{name} ({})", plural(*count, "time", "times")),
+                i18n::t("history.stats.favorites.top_language"),
+                i18n::tf(
+                    "history.stats.name_with_detail",
+                    &[("name", &localized), ("detail", &detail)],
+                ),
             ));
         }
         many => {
             let list = many
                 .iter()
-                .map(|(name, count)| format!("{name} ({})", group_digits(*count)))
+                .map(|(name, count)| {
+                    let localized = languages::display_name_for_english_name(name);
+                    i18n::tf(
+                        "history.stats.name_with_detail",
+                        &[("name", &localized), ("detail", &group_digits(*count))],
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" \u{b7} ");
-            facts.push(("Translation languages", list));
+            facts.push((i18n::t("history.stats.favorites.languages"), list));
         }
     }
     let mut add = |label, map| {
         if let Some((name, count)) = stats::favorite(map) {
+            let detail = i18n::tp("history.stats.units.times", count, &[]);
             facts.push((
                 label,
-                format!("{name} ({})", plural(count, "time", "times")),
+                i18n::tf(
+                    "history.stats.name_with_detail",
+                    &[("name", name), ("detail", &detail)],
+                ),
             ));
         }
     };
-    add("Speech model", &s.stt_models);
-    add("Language model", &s.llm_models);
-    add("Voice model", &s.tts_models);
+    add(
+        i18n::t("history.stats.favorites.speech_model"),
+        &s.stt_models,
+    );
+    add(
+        i18n::t("history.stats.favorites.language_model"),
+        &s.llm_models,
+    );
+    add(
+        i18n::t("history.stats.favorites.voice_model"),
+        &s.tts_models,
+    );
     facts
 }
 
@@ -1028,47 +1316,53 @@ fn tiles(ui: &mut Ui, tiles: &[Tile]) {
 fn feature_breakdown(ui: &mut Ui, items: &[FeatureRow], total: u64) {
     let dark = theme::is_dark(ui);
     let muted_dot = theme::muted(ui).gamma_multiply(0.45);
-    widgets::group(ui, Some("By feature"), |rows| {
-        rows.block(|ui| {
-            proportion_bar(ui, items, total, dark);
-        });
-        for item in items {
-            let color = if item.count > 0 {
-                theme::tint(item.tint, dark)
-            } else {
-                muted_dot
-            };
-            let share = format_share(item.count, total);
-            rows.row_with(
-                true,
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        widgets::status_dot(ui, color);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            let name = RichText::new(item.label);
-                            ui.label(if item.count > 0 {
-                                name
-                            } else {
-                                name.color(theme::muted(ui))
+    widgets::group(
+        ui,
+        Some(i18n::t("history.stats.sections.by_feature")),
+        |rows| {
+            rows.block(|ui| {
+                proportion_bar(ui, items, total, dark);
+            });
+            for item in items {
+                let color = if item.count > 0 {
+                    theme::tint(item.tint, dark)
+                } else {
+                    muted_dot
+                };
+                let share = format_share(item.count, total);
+                rows.row_with(
+                    true,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            widgets::status_dot(ui, color);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                let name = RichText::new(item.label);
+                                ui.label(if item.count > 0 {
+                                    name
+                                } else {
+                                    name.color(theme::muted(ui))
+                                });
+                                ui.label(
+                                    RichText::new(&item.detail).small().color(theme::muted(ui)),
+                                );
                             });
-                            ui.label(RichText::new(&item.detail).small().color(theme::muted(ui)));
                         });
-                    });
-                },
-                |ui| {
-                    if item.count > 0 {
-                        ui.label(RichText::new(&share).small().color(theme::muted(ui)));
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(group_digits(item.count)).strong());
-                    } else {
-                        ui.label(RichText::new("0").color(theme::muted(ui)));
-                    }
-                },
-            );
-        }
-    });
+                    },
+                    |ui| {
+                        if item.count > 0 {
+                            ui.label(RichText::new(&share).small().color(theme::muted(ui)));
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(group_digits(item.count)).strong());
+                        } else {
+                            ui.label(RichText::new("0").color(theme::muted(ui)));
+                        }
+                    },
+                );
+            }
+        },
+    );
 }
 
 fn proportion_bar(ui: &mut Ui, items: &[FeatureRow], total: u64, dark: bool) {
@@ -1127,11 +1421,13 @@ fn proportion_bar(ui: &mut Ui, items: &[FeatureRow], total: u64, dark: bool) {
     let summary = active
         .iter()
         .map(|i| {
-            format!(
-                "{}: {} ({})",
-                i.label,
-                group_digits(i.count),
-                format_share(i.count, total)
+            i18n::tf(
+                "history.stats.bar_tooltip",
+                &[
+                    ("label", i.label),
+                    ("count", &group_digits(i.count)),
+                    ("share", &format_share(i.count, total)),
+                ],
             )
         })
         .collect::<Vec<_>>()

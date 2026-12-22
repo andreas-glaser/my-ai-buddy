@@ -1,0 +1,395 @@
+{
+  "limit_entries": {
+    "one": "{count} entry",
+    "other": "{count} entries"
+  },
+  "loading": "Loading…",
+  "settings": {
+    "keep": "Keep a history",
+    "local_only": "Stored only on this computer.",
+    "max_entries": "Keep at most"
+  },
+  "filter": {
+    "all_kinds": "All kinds",
+    "search_hint": "Search text or model"
+  },
+  "kinds": {
+    "launcher": "Launcher",
+    "voice_command": "Voice command",
+    "dictation": "Dictation",
+    "translate": "Translate",
+    "ask": "Ask",
+    "polish": "Polish",
+    "inbox": "Voice Inbox",
+    "image": "Image",
+    "screenshot": "Screenshot",
+    "transcribe": "Transcribe"
+  },
+  "badge": {
+    "translate_to": "Translate to {language}"
+  },
+  "empty": {
+    "no_hotkey": "Nothing yet. Launcher actions, voice commands, dictations, polishes, translations, answers, images, and screenshots show up here.",
+    "with_hotkey_prefix": "Nothing yet. Press",
+    "with_hotkey_suffix": "to dictate, or run a launcher or voice command, and it shows up here.",
+    "no_matches": "No entries match."
+  },
+  "pagination": {
+    "page_of": "Page {current} of {total}",
+    "prev": "Prev",
+    "next": "Next"
+  },
+  "confirm": {
+    "no": "No",
+    "yes_clear": "Yes, clear",
+    "clear_all": "Clear all?"
+  },
+  "actions": {
+    "clear_history": "Clear history",
+    "hide": "Hide",
+    "folder": "Folder",
+    "ask_ai": "Ask AI",
+    "reopen": "Reopen",
+    "open_in_inbox": "Open in Inbox"
+  },
+  "preview": {
+    "loading": "Loading image…",
+    "shrink_hint": "Click to shrink",
+    "expand_hint": "Click to show in full"
+  },
+  "summary": {
+    "total": {
+      "one": "{count} entry",
+      "other": "{count} entries"
+    },
+    "showing_range": {
+      "one": "Showing {start}–{end} of {count} entry",
+      "other": "Showing {start}–{end} of {count} entries"
+    },
+    "filtered_count": {
+      "one": "{shown} of {count} entry",
+      "other": "{shown} of {count} entries"
+    },
+    "showing_filtered_range": "Showing {start}–{end} of {shown} matching ({total} total)"
+  },
+  "blocks": {
+    "text": "Text",
+    "you_said": "You said",
+    "polished": "Polished",
+    "translation_lang": "Translation ({language})",
+    "translation": "Translation",
+    "question": "Question",
+    "answer": "Answer",
+    "original": "Original",
+    "saved_note": "Saved note",
+    "request": "Request",
+    "result": "Result",
+    "file": "File",
+    "transcript": "Transcript",
+    "command": "Command",
+    "action": "Action"
+  },
+  "timing": {
+    "step": "{label} {duration}",
+    "step_with_model": "{label} {duration} ({model})",
+    "recording": "Recording",
+    "transcription": "Transcription",
+    "polish": "Polish",
+    "organize": "Organize",
+    "translation": "Translation",
+    "answer": "Answer",
+    "reading": "Reading",
+    "screenshot": "Screenshot",
+    "result": "Result",
+    "action": "Action",
+    "intent": "Intent",
+    "total": "Total"
+  },
+  "time": {
+    "just_now": "just now",
+    "minutes_ago": {
+      "one": "{count} min ago",
+      "other": "{count} min ago"
+    },
+    "hours_ago": {
+      "one": "{count} h ago",
+      "other": "{count} h ago"
+    },
+    "days_ago": {
+      "one": "{count} d ago",
+      "other": "{count} d ago"
+    }
+  },
+  "units": {
+    "seconds": "{value} s",
+    "minutes": "{value} min",
+    "hours_minutes": "{hours} h {minutes} min",
+    "compact_k": "{value}k",
+    "compact_m": "{value}M"
+  },
+  "errors": {
+    "load_stopped": "Loading the history stopped unexpectedly",
+    "clear_stopped": "Clearing the history stopped unexpectedly",
+    "load_image_stopped": "Loading the image stopped unexpectedly",
+    "copy_screenshot_stopped": "Copying the screenshot stopped unexpectedly",
+    "invalid_image_name": "Invalid history image name",
+    "no_screenshot_to_copy": "No saved screenshot image is available to copy",
+    "read_screenshot_failed": "Could not read the saved screenshot image"
+  },
+  "stats": {
+    "counting": "Counting…",
+    "empty": "Nothing counted yet. Launch an app, speak a voice command, dictate, polish or voice-edit text, capture a voice note, ask a question, read an image, take a screenshot, read text aloud, or transcribe a file and come back.",
+    "share_lt_one": "<1%",
+    "share_pct": "{pct}%",
+    "per_day": "{rate}/day",
+    "wpm_label": "{wpm} words a minute",
+    "tokens_in_out": "{input} in · {output} out",
+    "name_with_detail": "{name} ({detail})",
+    "bar_tooltip": "{label}: {count} ({share})",
+    "errors": {
+      "load_stopped": "Loading the stats stopped unexpectedly",
+      "reset_stopped": "Resetting the stats stopped unexpectedly"
+    },
+    "confirm": {
+      "yes_reset": "Yes, reset",
+      "reset_all": "Reset all stats?"
+    },
+    "actions": {
+      "reset_stats": "Reset stats"
+    },
+    "footer": {
+      "from_next_job": "Counting from your next job",
+      "since_today": "Counting since today",
+      "counting_for": {
+        "one": "Counting for {count} day",
+        "other": "Counting for {count} days"
+      },
+      "privacy": "{since} · counts only, never text · stored only on this computer"
+    },
+    "sections": {
+      "by_feature": "By feature",
+      "launcher_and_commands": "Launcher and commands",
+      "images": "Images",
+      "screenshots": "Screenshots",
+      "read_aloud": "Read aloud",
+      "speed": "Speed",
+      "words_and_tokens": "Words and tokens",
+      "favorites": "Favorites",
+      "fun_facts": "Fun facts"
+    },
+    "hero": {
+      "words_written_label": "Words written for you",
+      "characters": "{count} characters",
+      "written_fallback": "from dictation and translate",
+      "time_saved_label": "Time saved",
+      "speedup": "{speedup}× typing speed ({wpm} wpm)",
+      "vs_typing": "vs typing at {wpm} wpm",
+      "talked_label": "Talked",
+      "longest": "longest {duration}",
+      "no_recordings": "no recordings yet",
+      "jobs_done_label": "Jobs done",
+      "jobs_with_rate": "{rate} · {used} of 11 features",
+      "jobs_features_only": "{used} of 11 features used"
+    },
+    "feature": {
+      "not_used": "Not used yet",
+      "closed": "{count} closed",
+      "volume": "{count} volume",
+      "quick_ai": "{count} quick AI",
+      "launcher_fallback": "Quick launcher",
+      "instant": "{count} instant",
+      "ai_routed": "{count} AI-routed",
+      "voice_cmd_fallback": "Spoken commands",
+      "words_compact": "{count} words",
+      "tidied_compact": "{count} tidied",
+      "dictation_fallback": "Voice typing",
+      "top_lang": "top: {language}",
+      "translate_fallback": "Voice translation",
+      "words_in_answers": "{count} words in answers",
+      "from_launcher": "{count} from Launcher",
+      "ask_fallback": "Spoken questions",
+      "words_polished": "{count} words polished",
+      "by_voice": "{count} by voice",
+      "polish_fallback": "Selected text",
+      "voice_count": "{count} voice",
+      "done_count": "{count} done",
+      "inbox_fallback": "Voice notes",
+      "images_fallback": "Image requests",
+      "area": "{count} area",
+      "full": "{count} full",
+      "saved": "{count} saved",
+      "screenshots_fallback": "Screen captures",
+      "played": "{count} played",
+      "read_aloud_fallback": "Text to speech",
+      "transcribe_fallback": "Audio files"
+    },
+    "launcher": {
+      "apps_controlled": "Apps controlled",
+      "launched": "{count} launched",
+      "switched": "{count} switched",
+      "system_controls": "System controls",
+      "most_launched_app": "Most launched app",
+      "most_launched_apps": "Most launched apps",
+      "voice_routing": "Voice command routing",
+      "routing_all_local": "{pct}% instant local (zero AI tokens)",
+      "routing_split": "{local}% instant local · {llm}% AI-routed",
+      "confirmed_safely": "Confirmed safely",
+      "quick_ai": "Quick AI from Launcher"
+    },
+    "fun": {
+      "your_style": "Your style",
+      "style_fast_talker": "Talks {speedup}× faster than typing",
+      "style_commander": "Keyboard and voice commander",
+      "style_polyglot": "Polyglot ({languages})",
+      "style_all_rounder": "All-rounder ({used} of 11 tools used)",
+      "style_hands_free": "Hands-free writer",
+      "style_groove": "Getting into the groove",
+      "writing_equivalent": "Writing equivalent",
+      "equiv_novels": "About {novels} novels ({pages})",
+      "equiv_pages": "About {pages} of a book",
+      "keystrokes_spared": "Keystrokes spared",
+      "keystrokes": "{count} keystrokes",
+      "menu_hunts_skipped": "Menu hunts skipped",
+      "command_split": "Command split",
+      "command_split_value": "{voice}% by voice · {keyboard}% by keyboard",
+      "coffee_breaks_earned": "Coffee breaks earned",
+      "coffee_breaks_value": "{breaks} (15 min each)",
+      "cheat_sheet_peeks": "Cheat sheet peeks"
+    },
+    "inbox": {
+      "notes_captured": "Notes captured",
+      "capture_source": "Capture source",
+      "typed": "{count} typed",
+      "words_saved": "Words saved",
+      "triaged_to_done": "Triaged to done"
+    },
+    "screenshots": {
+      "taken": "Screenshots taken",
+      "capture_mode": "Capture mode",
+      "full_screen": "{count} full screen",
+      "saved_to_disk": "Saved to disk"
+    },
+    "images": {
+      "pictures": "Pictures",
+      "pictures_with_requests": "{count} ({requests})",
+      "requests": "Image requests",
+      "results": "Results",
+      "words_read": "Words read from images",
+      "asked_by_voice": "Asked by voice",
+      "copied_automatically": "Copied automatically",
+      "avg_model_time": "Average image model time",
+      "tokens": "Image tokens"
+    },
+    "read_aloud": {
+      "texts_read": "Texts read aloud",
+      "time_listened": "Time listened",
+      "time_with_avg": "{span} (avg {avg})",
+      "words_read": "Words read aloud",
+      "listening_pace": "Listening pace",
+      "audio_files_saved": "Audio files saved",
+      "files_with_span": "{files} ({span})"
+    },
+    "speed": {
+      "speaking_pace": "Your speaking pace",
+      "pace_with_speedup": "{wpm} words a minute ({speedup}× typing)",
+      "transcription_speed": "Transcription speed",
+      "transcription_with_avg": "{speed}× real time · avg {avg}",
+      "transcription_only": "{speed}× real time",
+      "avg_llm_time_text": "Average language model time (text)",
+      "avg_llm_time": "Average language model time",
+      "fastest_turnaround": "Fastest turnaround"
+    },
+    "words": {
+      "spoken": "Words spoken",
+      "spoken_with_avg": "{count} (avg {avg}/recording)",
+      "tidied": "Fillers and stutters tidied away",
+      "in_answers": "Words in answers",
+      "total_tokens": "Total tokens"
+    },
+    "favorites": {
+      "top_language": "Top translation language",
+      "languages": "Translation languages",
+      "speech_model": "Speech model",
+      "language_model": "Language model",
+      "voice_model": "Voice model"
+    },
+    "units": {
+      "apps": {
+        "one": "{count} app",
+        "other": "{count} apps"
+      },
+      "volume_tweaks": {
+        "one": "{count} volume tweak",
+        "other": "{count} volume tweaks"
+      },
+      "system_actions": {
+        "one": "{count} system action",
+        "other": "{count} system actions"
+      },
+      "times": {
+        "one": "{count} time",
+        "other": "{count} times"
+      },
+      "guarded_commands": {
+        "one": "{count} guarded command",
+        "other": "{count} guarded commands"
+      },
+      "questions": {
+        "one": "{count} question",
+        "other": "{count} questions"
+      },
+      "languages": {
+        "one": "{count} language",
+        "other": "{count} languages"
+      },
+      "pages": {
+        "one": "{count} page",
+        "other": "{count} pages"
+      },
+      "clicks": {
+        "one": "{count} click",
+        "other": "{count} clicks"
+      },
+      "breaks": {
+        "one": "{count} break",
+        "other": "{count} breaks"
+      },
+      "notes": {
+        "one": "{count} note",
+        "other": "{count} notes"
+      },
+      "files": {
+        "one": "{count} file",
+        "other": "{count} files"
+      },
+      "pictures": {
+        "one": "{count} picture",
+        "other": "{count} pictures"
+      },
+      "tables": {
+        "one": "{count} table",
+        "other": "{count} tables"
+      },
+      "requests": {
+        "one": "{count} request",
+        "other": "{count} requests"
+      },
+      "texts": {
+        "one": "{count} text",
+        "other": "{count} texts"
+      },
+      "descriptions": {
+        "one": "{count} description",
+        "other": "{count} descriptions"
+      },
+      "answers": {
+        "one": "{count} answer",
+        "other": "{count} answers"
+      },
+      "words": {
+        "one": "{count} word",
+        "other": "{count} words"
+      }
+    }
+  }
+}

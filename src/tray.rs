@@ -10,7 +10,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::engine::{Command, Indicator, IndicatorKind, Role, Shared, UiRequest};
-use crate::icon;
+use crate::{i18n, icon};
 
 const ICON_SIZE: u32 = 64;
 
@@ -63,35 +63,39 @@ pub fn icon_rgba(kind: IndicatorKind, size: u32) -> Vec<u8> {
 }
 
 fn make_icon(kind: IndicatorKind) -> Result<Icon, String> {
-    Icon::from_rgba(icon_rgba(kind, ICON_SIZE), ICON_SIZE, ICON_SIZE)
-        .map_err(|e| format!("Could not build the tray icon: {e}"))
+    Icon::from_rgba(icon_rgba(kind, ICON_SIZE), ICON_SIZE, ICON_SIZE).map_err(|e| {
+        i18n::tf(
+            "common.errors.tray_icon_build",
+            &[("error", &e.to_string())],
+        )
+    })
 }
 
 fn menu() -> Result<Menu, String> {
     let menu = Menu::new();
     let item = |id: &str, text: &str| MenuItem::with_id(MenuId::new(id), text, true, None);
-    let launcher = item(ID_LAUNCHER, "Launcher");
-    let voice_command = item(ID_VOICE_COMMAND, "Voice command");
+    let launcher = item(ID_LAUNCHER, i18n::t("common.tray.launcher"));
+    let voice_command = item(ID_VOICE_COMMAND, i18n::t("common.tray.voice_command"));
     let sep_launcher = PredefinedMenuItem::separator();
-    let dictation = item(ID_DICTATION, "Dictation (start or stop)");
-    let ask = item(ID_ASK, "Ask");
-    let translate = item(ID_TRANSLATE, "Translate");
-    let polish = item(ID_POLISH, "Polish selected text");
-    let voice_edit = item(ID_VOICE_EDIT, "Voice edit selection");
-    let inbox_capture = item(ID_INBOX_CAPTURE, "Capture voice note");
-    let inbox = item(ID_INBOX, "Voice Inbox");
-    let capture = item(ID_CAPTURE, "Read a screen area");
-    let capture_full = item(ID_CAPTURE_FULL, "Read full screen");
-    let image = item(ID_IMAGE, "Image window");
-    let transcribe = item(ID_TRANSCRIBE, "Transcribe an audio file");
-    let shot_area = item(ID_SHOT_AREA, "Screenshot area");
-    let shot_full = item(ID_SHOT_FULL, "Full screen screenshot");
-    let read = item(ID_READ, "Read aloud (start or stop)");
-    let reader = item(ID_READER, "Read aloud window");
-    let cancel = item(ID_CANCEL, "Cancel");
-    let shortcuts = item(ID_SHORTCUTS, "Shortcuts cheat sheet");
-    let settings = item(ID_SETTINGS, "Settings");
-    let quit = item(ID_QUIT, "Quit");
+    let dictation = item(ID_DICTATION, i18n::t("common.tray.dictation"));
+    let ask = item(ID_ASK, i18n::t("common.tray.ask"));
+    let translate = item(ID_TRANSLATE, i18n::t("common.tray.translate"));
+    let polish = item(ID_POLISH, i18n::t("common.tray.polish"));
+    let voice_edit = item(ID_VOICE_EDIT, i18n::t("common.tray.voice_edit"));
+    let inbox_capture = item(ID_INBOX_CAPTURE, i18n::t("common.tray.inbox_capture"));
+    let inbox = item(ID_INBOX, i18n::t("common.tray.inbox"));
+    let capture = item(ID_CAPTURE, i18n::t("common.tray.capture"));
+    let capture_full = item(ID_CAPTURE_FULL, i18n::t("common.tray.capture_full"));
+    let image = item(ID_IMAGE, i18n::t("common.tray.image"));
+    let transcribe = item(ID_TRANSCRIBE, i18n::t("common.tray.transcribe"));
+    let shot_area = item(ID_SHOT_AREA, i18n::t("common.tray.screenshot_area"));
+    let shot_full = item(ID_SHOT_FULL, i18n::t("common.tray.screenshot_full"));
+    let read = item(ID_READ, i18n::t("common.tray.read"));
+    let reader = item(ID_READER, i18n::t("common.tray.reader"));
+    let cancel = item(ID_CANCEL, i18n::t("common.tray.cancel"));
+    let shortcuts = item(ID_SHORTCUTS, i18n::t("common.tray.shortcuts"));
+    let settings = item(ID_SETTINGS, i18n::t("common.tray.settings"));
+    let quit = item(ID_QUIT, i18n::t("common.tray.quit"));
     let sep_screen = PredefinedMenuItem::separator();
     let sep_read = PredefinedMenuItem::separator();
     let sep_cancel = PredefinedMenuItem::separator();
@@ -126,7 +130,12 @@ fn menu() -> Result<Menu, String> {
         &sep_quit,
         &quit,
     ])
-    .map_err(|e| format!("Could not build the tray menu: {e}"))?;
+    .map_err(|e| {
+        i18n::tf(
+            "common.errors.tray_menu_build",
+            &[("error", &e.to_string())],
+        )
+    })?;
     Ok(menu)
 }
 
@@ -199,9 +208,12 @@ fn build(indicator_kind: IndicatorKind) -> Result<TrayIcon, String> {
     let builder = builder.with_title(display_name!());
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.with_menu_on_left_click(false);
-    builder
-        .build()
-        .map_err(|e| format!("Could not create the tray icon: {e}"))
+    builder.build().map_err(|e| {
+        i18n::tf(
+            "common.errors.tray_icon_create",
+            &[("error", &e.to_string())],
+        )
+    })
 }
 
 /// Keeps the tray alive; on macOS and Windows it also applies indicator changes.
@@ -210,6 +222,8 @@ pub struct Tray {
     icon: TrayIcon,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pending: Arc<std::sync::Mutex<Option<Indicator>>>,
+    #[cfg(target_os = "linux")]
+    locale_tx: std::sync::mpsc::Sender<()>,
 }
 
 #[cfg(target_os = "linux")]
@@ -218,6 +232,7 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
     use std::time::Duration;
 
     let (indicator_tx, indicator_rx) = mpsc::channel::<Indicator>();
+    let (locale_tx, locale_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let thread_shared = Arc::clone(shared);
     std::thread::Builder::new()
@@ -227,7 +242,10 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
             // which otherwise falls back to the capitalized binary name.
             gtk::glib::set_application_name(display_name!());
             if let Err(e) = gtk::init() {
-                let _ = ready_tx.send(Err(format!("Could not start GTK for the tray icon: {e}")));
+                let _ = ready_tx.send(Err(i18n::tf(
+                    "common.errors.tray_gtk_start",
+                    &[("error", &e.to_string())],
+                )));
                 return;
             }
             let tray = match build(IndicatorKind::Idle) {
@@ -245,18 +263,28 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
                 if let Some(indicator) = latest {
                     apply(&tray, &indicator);
                 }
+                if locale_rx.try_iter().last().is_some()
+                    && let Ok(rebuilt) = menu()
+                {
+                    tray.set_menu(Some(Box::new(rebuilt)));
+                }
                 gtk::glib::ControlFlow::Continue
             });
             gtk::main();
         })
-        .map_err(|e| format!("Could not start the tray thread: {e}"))?;
+        .map_err(|e| {
+            i18n::tf(
+                "common.errors.tray_thread_start",
+                &[("error", &e.to_string())],
+            )
+        })?;
     ready_rx
         .recv_timeout(Duration::from_secs(10))
-        .map_err(|_| "The tray icon did not start in time".to_string())??;
+        .map_err(|_| i18n::t("common.errors.tray_timeout").to_string())??;
     shared.subscribe(move |indicator| {
         let _ = indicator_tx.send(indicator.clone());
     });
-    Ok(Tray {})
+    Ok(Tray { locale_tx })
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -281,6 +309,19 @@ impl Tray {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(indicator) = self.pending.lock().ok().and_then(|mut p| p.take()) {
             apply(&self.icon, &indicator);
+        }
+    }
+
+    /// Rebuilds the tray menu in the currently active UI language.
+    pub fn refresh_locale(&self) {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = self.locale_tx.send(());
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        match menu() {
+            Ok(rebuilt) => self.icon.set_menu(Some(Box::new(rebuilt))),
+            Err(e) => log::warn!("{e}"),
         }
     }
 }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Margin, RichText, Ui};
 
+use super::languages;
 use super::task::Task;
 use super::theme::{self, ERROR, OK, Tint};
 use super::widgets::{self, HintPart};
@@ -18,7 +19,7 @@ use crate::engine::{Command, ImageSession, ImageTurn, Phase, Role, Status};
 use crate::hotkeys;
 use crate::llm::{ImageRequest, ReplyKind};
 use crate::picture::{self, Picture};
-use crate::{audio_file, output, pick};
+use crate::{audio_file, i18n, output, pick};
 
 pub const SIZE: [f32; 2] = [760.0, 680.0];
 const COPIED_SHOWN: Duration = Duration::from_millis(1500);
@@ -133,13 +134,13 @@ pub fn show(
         close = true;
     }
     if std::mem::take(&mut state.focus) {
-        super::focus::activate(&ctx, super::IMAGE_TITLE);
+        super::focus::activate(&ctx, super::image_title());
     }
 
     take_input(&ctx, state, input_focused);
     if let Some(result) = state
         .picking
-        .poll_or(|| Err("The file dialog stopped".into()))
+        .poll_or(|| Err(i18n::t("overlays.common.file_dialog_stopped").into()))
     {
         match result {
             Ok(Some(path)) if audio_file::is_audio_path(&path) => state.audio = Some(path),
@@ -150,11 +151,11 @@ pub fn show(
     }
     if let Some(result) = state
         .loading
-        .poll_or(|| Err("Could not read the image".into()))
+        .poll_or(|| Err(i18n::t("overlays.image.read_error").into()))
     {
         match result {
             Ok(Some(picture)) => commands.push(Command::ImageNew(Arc::new(picture))),
-            Ok(None) => state.error = Some("The clipboard holds no image".into()),
+            Ok(None) => state.error = Some(i18n::t("overlays.image.clipboard_no_image").into()),
             Err(e) => state.error = Some(e),
         }
     }
@@ -164,11 +165,14 @@ pub fn show(
     let dark = theme::is_dark(ui);
     let fill = Color32::TRANSPARENT;
     let header_title = match session {
-        Some(s) => format!(
-            "Image · {} \u{d7} {}",
-            s.picture.source_width, s.picture.source_height
+        Some(s) => i18n::tf(
+            "overlays.image.title_size",
+            &[
+                ("width", &s.picture.source_width.to_string()),
+                ("height", &s.picture.source_height.to_string()),
+            ],
         ),
-        None => "Read an image".to_string(),
+        None => i18n::t("overlays.image.title_empty").to_string(),
     };
 
     widgets::overlay_shell(ui, |ui| {
@@ -176,7 +180,11 @@ pub fn show(
             let loading = state.loading.running() || state.picking.running();
             if ui
                 .add_enabled_ui(!loading, |ui| {
-                    widgets::icon_button_labeled(ui, widgets::Icon::Folder, "Open…")
+                    widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Folder,
+                        i18n::t("overlays.common.open_ellipsis"),
+                    )
                 })
                 .inner
                 .clicked()
@@ -186,7 +194,11 @@ pub fn show(
             }
             if ui
                 .add_enabled_ui(!loading, |ui| {
-                    widgets::icon_button_labeled(ui, widgets::Icon::Paste, "Paste")
+                    widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Paste,
+                        i18n::t("overlays.common.paste"),
+                    )
                 })
                 .inner
                 .on_hover_text(super::shortcut_text(&[super::CMD_LABEL, "V"]))
@@ -197,13 +209,20 @@ pub fn show(
             let full_label = hotkeys::label(&hints.capture_full_hotkey);
             let capture_full = ui
                 .add_enabled_ui(!busy, |ui| {
-                    widgets::icon_button_labeled(ui, widgets::Icon::Camera, "Full screen")
+                    widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Camera,
+                        i18n::t("overlays.image.full_screen"),
+                    )
                 })
                 .inner
                 .on_hover_text(if full_label.is_empty() {
-                    "Capture the full screen".to_string()
+                    i18n::t("overlays.image.full_screen_tip").to_string()
                 } else {
-                    format!("Capture the full screen ({full_label})")
+                    i18n::tf(
+                        "overlays.image.full_screen_tip_key",
+                        &[("keys", &full_label)],
+                    )
                 });
             if capture_full.clicked() {
                 commands.push(Command::Toggle(Role::ImageFull));
@@ -211,19 +230,26 @@ pub fn show(
             let area_label = hotkeys::label(&hints.capture_hotkey);
             let capture = ui
                 .add_enabled_ui(!busy, |ui| {
-                    widgets::icon_button_labeled(ui, widgets::Icon::Camera, "Capture area")
+                    widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Camera,
+                        i18n::t("overlays.image.capture_area"),
+                    )
                 })
                 .inner
                 .on_hover_text(if area_label.is_empty() {
-                    "Select an area of the screen".to_string()
+                    i18n::t("overlays.image.capture_area_tip").to_string()
                 } else {
-                    format!("Select an area of the screen ({area_label})")
+                    i18n::tf(
+                        "overlays.image.capture_area_tip_key",
+                        &[("keys", &area_label)],
+                    )
                 });
             if capture.clicked() {
                 commands.push(Command::Toggle(Role::Image));
             }
             if loading {
-                ui.label(RichText::new("Loading…").color(theme::muted(ui)));
+                ui.label(RichText::new(i18n::t("overlays.image.loading")).color(theme::muted(ui)));
                 ui.add(egui::Spinner::new().size(13.0));
             }
         });
@@ -329,7 +355,7 @@ fn take_input(ctx: &egui::Context, state: &mut ImageState, input_focused: bool) 
             {
                 return picture::from_path(&path).map(Some);
             }
-            Err("The clipboard holds text, not an image".into())
+            Err(i18n::t("overlays.image.clipboard_has_text").into())
         });
     }
     if let Some(path) = dropped {
@@ -357,14 +383,18 @@ fn drop_zone(ui: &mut Ui, state: &mut ImageState, ctx: &egui::Context, dark: boo
             ui.set_min_size(ui.available_size());
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() / 2.0 - 70.0).max(0.0));
-                ui.label(RichText::new("Drop an image here").size(18.0).strong());
+                ui.label(
+                    RichText::new(i18n::t("overlays.image.drop_title"))
+                        .size(18.0)
+                        .strong(),
+                );
                 ui.add_space(6.0);
                 widgets::hint_centered(
                     ui,
                     &[
-                        HintPart::Text("or paste one with"),
+                        HintPart::Text(i18n::t("overlays.image.drop_before")),
                         HintPart::Keys(&[super::CMD_LABEL, "V"]),
-                        HintPart::Text(", open a file, or capture an area of the screen."),
+                        HintPart::Text(i18n::t("overlays.image.drop_after")),
                     ],
                 );
                 let has_area = !hotkeys::parts(&hints.capture_hotkey).is_empty();
@@ -376,24 +406,24 @@ fn drop_zone(ui: &mut Ui, state: &mut ImageState, ctx: &egui::Context, dark: boo
                             ui,
                             &[
                                 HintPart::Hotkey(&hints.capture_hotkey),
-                                HintPart::Text("captures an area"),
+                                HintPart::Text(i18n::t("overlays.image.hint_capture_area")),
                                 HintPart::Sep,
                                 HintPart::Hotkey(&hints.capture_full_hotkey),
-                                HintPart::Text("reads full screen"),
+                                HintPart::Text(i18n::t("overlays.image.hint_capture_full")),
                             ],
                         ),
                         (true, false) => widgets::hint_centered(
                             ui,
                             &[
                                 HintPart::Hotkey(&hints.capture_hotkey),
-                                HintPart::Text("captures from anywhere"),
+                                HintPart::Text(i18n::t("overlays.image.hint_capture_anywhere")),
                             ],
                         ),
                         (false, true) => widgets::hint_centered(
                             ui,
                             &[
                                 HintPart::Hotkey(&hints.capture_full_hotkey),
-                                HintPart::Text("reads full screen"),
+                                HintPart::Text(i18n::t("overlays.image.hint_capture_full")),
                             ],
                         ),
                         (false, false) => {}
@@ -421,24 +451,31 @@ fn action_bar(
         let actions = [
             (
                 ImageRequest::Read,
-                "Read",
-                "Text, a table, or a description: the model decides",
+                i18n::t("overlays.image.chips.read"),
+                i18n::t("overlays.image.chips.read_tip"),
             ),
             (
                 ImageRequest::Text,
-                "Text only",
-                "Every piece of text, exactly as written",
+                i18n::t("overlays.image.chips.text"),
+                i18n::t("overlays.image.chips.text_tip"),
             ),
-            (ImageRequest::Describe, "Describe", "What the picture shows"),
+            (
+                ImageRequest::Describe,
+                i18n::t("overlays.image.chips.describe"),
+                i18n::t("overlays.image.chips.describe_tip"),
+            ),
             (
                 ImageRequest::Translate(hints.translate_to.clone()),
-                "Translate",
-                "Translate the text in it",
+                "",
+                i18n::t("overlays.image.chips.translate_tip"),
             ),
         ];
         for (action, label, help) in actions {
             let label = match &action {
-                ImageRequest::Translate(language) => format!("{label} to {language}"),
+                ImageRequest::Translate(language) => {
+                    let display = languages::display_name_for_english_name(language);
+                    i18n::tf("overlays.common.translate_to", &[("language", &display)])
+                }
                 _ => label.to_string(),
             };
             if ui
@@ -464,15 +501,15 @@ fn action_bar(
                         theme::CONTROL_HEIGHT,
                     ],
                     egui::TextEdit::singleline(&mut state.question)
-                        .hint_text("Ask about this image…")
+                        .hint_text(i18n::t("overlays.image.question_hint"))
                         .margin(Margin::symmetric(8, 5)),
                 )
             })
             .inner;
         let mic_tip = if recording_ask {
-            "Stop recording and ask your spoken question"
+            i18n::t("overlays.image.mic_stop_tip")
         } else {
-            "Speak a question about this image"
+            i18n::t("overlays.image.mic_start_tip")
         };
         if widgets::mic_icon_button(ui, !busy, recording_ask)
             .on_hover_text(mic_tip)
@@ -486,7 +523,7 @@ fn action_bar(
             .add_enabled_ui(ready, |ui| {
                 widgets::primary_button_sized(
                     ui,
-                    "Ask",
+                    i18n::t("common.tray.ask"),
                     egui::vec2(ask_width, theme::CONTROL_HEIGHT),
                 )
             })
@@ -504,9 +541,9 @@ fn action_bar(
                 ui,
                 &[
                     HintPart::Keys(&[super::ENTER_LABEL]),
-                    HintPart::Text("asks"),
+                    HintPart::Text(i18n::t("overlays.image.hint_asks")),
                     HintPart::Sep,
-                    HintPart::Text("follow-ups keep the conversation"),
+                    HintPart::Text(i18n::t("overlays.image.hint_follow_ups")),
                 ],
             );
         } else {
@@ -514,17 +551,23 @@ fn action_bar(
                 ui,
                 &[
                     HintPart::Keys(&[super::ENTER_LABEL]),
-                    HintPart::Text("asks"),
+                    HintPart::Text(i18n::t("overlays.image.hint_asks")),
                     HintPart::Sep,
                     HintPart::Hotkey(&hints.ask_hotkey),
-                    HintPart::Text("asks by voice"),
+                    HintPart::Text(i18n::t("overlays.image.hint_asks_voice")),
                     HintPart::Sep,
-                    HintPart::Text("follow-ups keep the conversation"),
+                    HintPart::Text(i18n::t("overlays.image.hint_follow_ups")),
                 ],
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            close = widgets::icon_button_sized(ui, widgets::Icon::Close, "Close", 76.0).clicked();
+            close = widgets::icon_button_sized(
+                ui,
+                widgets::Icon::Close,
+                i18n::t("common.actions.close"),
+                76.0,
+            )
+            .clicked();
         });
     });
     (request, speak_clicked, close)
@@ -562,9 +605,7 @@ fn conversation(
         }
         if session.turns.is_empty() && session.pending.is_none() && session.error.is_none() {
             ui.add_space(10.0);
-            ui.label(
-                RichText::new("Choose what to do with the image below.").color(theme::muted(ui)),
-            );
+            ui.label(RichText::new(i18n::t("overlays.image.empty_prompt")).color(theme::muted(ui)));
         }
         ui.add_space(6.0);
     });
@@ -619,9 +660,9 @@ fn preview(ui: &mut Ui, state: &mut ImageState, session: &ImageSession) {
     let fits = scale >= 1.0 && !state.expanded;
     if !fits {
         let hint = if state.expanded {
-            "Click to shrink"
+            i18n::t("overlays.image.shrink_tip")
         } else {
-            "Click to show in full"
+            i18n::t("overlays.image.expand_tip")
         };
         if response
             .on_hover_text(hint)
@@ -649,11 +690,24 @@ fn looks_indented(text: &str) -> bool {
         .any(|line| line.starts_with('\t') || line.starts_with("  "))
 }
 
+fn reply_kind_label(kind: Option<ReplyKind>) -> &'static str {
+    match kind {
+        None => i18n::t("overlays.image.kind.result"),
+        Some(ReplyKind::Text) => i18n::t("overlays.image.kind.text"),
+        Some(ReplyKind::Table) => i18n::t("overlays.image.kind.table"),
+        Some(ReplyKind::Description) => i18n::t("overlays.image.kind.description"),
+        Some(ReplyKind::Answer) => i18n::t("overlays.image.kind.answer"),
+    }
+}
+
 /// Subtitle shown beside the result badge; omits the default `"Read the image"`
 /// summary so the card header stays uncluttered.
 fn turn_subtitle(turn: &ImageTurn) -> Option<String> {
     if turn.spoken {
-        return Some(format!("You said: {}", turn.request));
+        return Some(i18n::tf(
+            "overlays.image.you_said",
+            &[("text", &turn.request)],
+        ));
     }
     let trimmed = turn.request.trim();
     if trimmed.is_empty() || trimmed == "Read the image" {
@@ -682,20 +736,24 @@ fn turn_card(
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
-                widgets::badge(ui, kind.map_or("Result", ReplyKind::label), color);
+                widgets::badge(ui, reply_kind_label(kind), color);
                 let asked = turn_subtitle(turn);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::icon_button_labeled(ui, widgets::Icon::Check, "Insert")
-                        .on_hover_text("Close this window and paste into the app you were using")
-                        .clicked()
+                    if widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Check,
+                        i18n::t("overlays.polish.insert"),
+                    )
+                    .on_hover_text(i18n::t("overlays.image.insert_tip"))
+                    .clicked()
                     {
                         *command = Some(Command::Insert(turn.reply.text.clone()));
                         *close = true;
                     }
                     let (icon, read) = if state.reading {
-                        (widgets::Icon::Stop, "Stop")
+                        (widgets::Icon::Stop, i18n::t("common.actions.stop"))
                     } else {
-                        (widgets::Icon::Speaker, "Read aloud")
+                        (widgets::Icon::Speaker, i18n::t("common.actions.read_aloud"))
                     };
                     if widgets::icon_button_labeled(ui, icon, read).clicked() {
                         *command = Some(if state.reading {
@@ -704,7 +762,13 @@ fn turn_card(
                             Command::Read(turn.reply.text.clone())
                         });
                     }
-                    if widgets::icon_primary_button(ui, widgets::Icon::Copy, "Copy").clicked() {
+                    if widgets::icon_primary_button(
+                        ui,
+                        widgets::Icon::Copy,
+                        i18n::t("common.actions.copy"),
+                    )
+                    .clicked()
+                    {
                         match output::copy_text(&turn.reply.text) {
                             Ok(()) => state.copied = Some((index, Instant::now())),
                             Err(e) => state.error = Some(e),
@@ -714,11 +778,11 @@ fn turn_card(
                         .copied
                         .is_some_and(|(i, at)| i == index && at.elapsed() < COPIED_SHOWN);
                     if copied_now {
-                        ui.colored_label(OK, "Copied");
+                        ui.colored_label(OK, i18n::t("common.actions.copied"));
                         ui.ctx().request_repaint_after(COPIED_SHOWN);
                     } else if turn.copied && index + 1 == state.shown_turns {
                         ui.label(
-                            RichText::new("On the clipboard")
+                            RichText::new(i18n::t("overlays.image.on_clipboard"))
                                 .small()
                                 .color(theme::muted(ui)),
                         );
@@ -783,8 +847,12 @@ fn pending_detail<'a>(doing: &str, pending: &'a str) -> Option<&'a str> {
     }
     match (doing, trimmed) {
         ("Uploading" | "Reading", "Read the image") => None,
-        ("Uploading", "Uploading your question…") => Some("Voice question"),
-        ("Transcribing", "Transcribing your question…") => Some("Voice question"),
+        ("Uploading", "Uploading your question…") => {
+            Some(i18n::t("overlays.image.voice_question"))
+        }
+        ("Transcribing", "Transcribing your question…") => {
+            Some(i18n::t("overlays.image.voice_question"))
+        }
         _ => Some(trimmed),
     }
 }
@@ -802,10 +870,12 @@ fn pending_card(
         | Phase::Working { since, .. } => Some(*since),
         _ => None,
     };
-    let doing = match phase {
-        Phase::Uploading { .. } => "Uploading",
-        Phase::Transcribing { .. } => "Transcribing",
-        _ => "Reading",
+    let (doing, doing_label) = match phase {
+        Phase::Uploading { .. } => ("Uploading", i18n::t("overlays.image.stage.uploading")),
+        Phase::Transcribing { .. } => {
+            ("Transcribing", i18n::t("overlays.image.stage.transcribing"))
+        }
+        _ => ("Reading", i18n::t("overlays.image.stage.reading")),
     };
     let detail = pending_detail(doing, pending);
     egui::Frame::new()
@@ -816,7 +886,7 @@ fn pending_card(
             ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(14.0));
-                ui.label(RichText::new(format!("{doing}…")).color(theme::accent(dark)));
+                ui.label(RichText::new(doing_label).color(theme::accent(dark)));
                 if let Some(since) = since {
                     ui.label(
                         RichText::new(format!("{} s", since.elapsed().as_secs()))
@@ -833,7 +903,13 @@ fn pending_card(
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::icon_button_labeled(ui, widgets::Icon::Stop, "Stop").clicked() {
+                    if widgets::icon_button_labeled(
+                        ui,
+                        widgets::Icon::Stop,
+                        i18n::t("common.actions.stop"),
+                    )
+                    .clicked()
+                    {
                         *command = Some(Command::Cancel);
                     }
                 });

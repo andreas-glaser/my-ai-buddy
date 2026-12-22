@@ -1,0 +1,236 @@
+{
+  "common": {
+    "word_count": {
+      "one": "{count} Wort",
+      "other": "{count} Wörter"
+    },
+    "file_dialog_stopped": "Der Dateidialog wurde abgebrochen",
+    "open_ellipsis": "Öffnen…",
+    "paste": "Einfügen",
+    "translate_to": "Übersetzen ({language})"
+  },
+  "pill": {
+    "preparing": "Vorbereitung…",
+    "uploading": "Hochladen…",
+    "transcribing": "Transkribiere…",
+    "paused": "Pausiert",
+    "play": "Weiter",
+    "pause": "Pause",
+    "folder": "Ordner",
+    "badge": {
+      "dictate": "Diktat",
+      "command": "Befehl",
+      "polish": "Feinschliff",
+      "inbox": "Posteingang",
+      "screen": "Bildschirm",
+      "screenshot": "Bildschirmfoto",
+      "transcribe": "Transkribieren",
+      "error": "Fehler"
+    },
+    "working": {
+      "polishing": "Feinschliff…",
+      "voice_edit": "Änderung anwenden…",
+      "inbox_capture": "Notiz speichern…",
+      "inbox": "Posteingang öffnen…",
+      "translate": "Übersetze…",
+      "ask": "Denke nach…",
+      "image": "Bild wird gelesen…",
+      "screenshot": "Bildschirmfoto speichern…",
+      "read_aloud": "Lese vor…",
+      "transcribe": "Transkribiere…",
+      "launcher": "Starte…",
+      "voice_command": "Verstehe…",
+      "settings": "Einstellungen öffnen…",
+      "shortcuts": "Tastenkürzel öffnen…"
+    }
+  },
+  "ask": {
+    "you_asked": "Deine Frage"
+  },
+  "polish": {
+    "title": "Feinschliff",
+    "changes": "Änderungen",
+    "changes_tip": "Entfernte und hinzugefügte Wörter hervorheben",
+    "compare": "Vergleich",
+    "compare_tip": "Vorher und Nachher nebeneinander zeigen",
+    "initial_polish": "Erster Feinschliff",
+    "replace": "Ersetzen",
+    "insert": "Einfügen",
+    "replace_tip": "Markierten Text ersetzen ({keys})",
+    "insert_tip": "In die vorherige App einfügen ({keys})",
+    "polish_tip": "Diesen Text überarbeiten ({keys})",
+    "chips": {
+      "shorter": "Kürzer",
+      "friendlier": "Freundlicher",
+      "more_formal": "Formeller",
+      "simpler": "Einfacher",
+      "translate": "Übersetzen ({target})"
+    },
+    "instruction_hint": "Änderungen beschreiben… oder Mikrofon anklicken",
+    "mic_stop_tip": "Aufnahme stoppen und gesprochene Änderung anwenden",
+    "mic_start_tip": "Änderungsanweisung für diesen Entwurf einsprechen",
+    "update": "Aktualisieren",
+    "empty_no_hotkey": "Füge unten Text ein oder tippe ihn ein, um ihn zu überarbeiten.",
+    "empty_hint_before": "Markiere Text in einer beliebigen App und drücke",
+    "empty_hint_after": ", oder füge unten Text ein.",
+    "manual_input_hint": "Text hier einfügen oder eingeben…",
+    "before": "Vorher",
+    "after": "Nachher",
+    "edited": "· bearbeitet",
+    "added": "hinzugefügt",
+    "removed": "entfernt"
+  },
+  "image": {
+    "title_size": "Bild · {width} × {height}",
+    "title_empty": "Bild auslesen",
+    "read_error": "Das Bild konnte nicht gelesen werden",
+    "clipboard_no_image": "Die Zwischenablage enthält kein Bild",
+    "clipboard_has_text": "Die Zwischenablage enthält Text, kein Bild",
+    "full_screen": "Vollbild",
+    "full_screen_tip": "Den gesamten Bildschirm aufnehmen",
+    "full_screen_tip_key": "Den gesamten Bildschirm aufnehmen ({keys})",
+    "capture_area": "Bereich",
+    "capture_area_tip": "Einen Bildschirmbereich auswählen",
+    "capture_area_tip_key": "Einen Bildschirmbereich auswählen ({keys})",
+    "loading": "Wird geladen…",
+    "drop_title": "Bild hier ablegen",
+    "drop_before": "oder mit",
+    "drop_after": " einfügen, eine Datei öffnen oder einen Bildschirmbereich aufnehmen.",
+    "hint_capture_area": "nimmt einen Bereich auf",
+    "hint_capture_full": "liest den ganzen Bildschirm",
+    "hint_capture_anywhere": "nimmt von überall auf",
+    "chips": {
+      "read": "Auslesen",
+      "read_tip": "Text, Tabelle oder Beschreibung – das Modell entscheidet",
+      "text": "Nur Text",
+      "text_tip": "Jeden Text exakt wie geschrieben erfassen",
+      "describe": "Beschreiben",
+      "describe_tip": "Was auf dem Bild zu sehen ist",
+      "translate_tip": "Den Text im Bild übersetzen"
+    },
+    "question_hint": "Frage zu diesem Bild stellen…",
+    "mic_stop_tip": "Aufnahme stoppen und gesprochene Frage stellen",
+    "mic_start_tip": "Eine Frage zu diesem Bild einsprechen",
+    "hint_asks": "stellt die Frage",
+    "hint_asks_voice": "fragt per Sprache",
+    "hint_follow_ups": "Nachfragen behalten den Verlauf",
+    "empty_prompt": "Wähle unten aus, was mit dem Bild geschehen soll.",
+    "shrink_tip": "Zum Verkleinern klicken",
+    "expand_tip": "Zum Vergrößern klicken",
+    "you_said": "Du sagtest: {text}",
+    "insert_tip": "Fenster schließen und in die vorherige App einfügen",
+    "on_clipboard": "In der Zwischenablage",
+    "voice_question": "Sprachfrage",
+    "kind": {
+      "result": "Ergebnis",
+      "text": "Text",
+      "table": "Tabelle",
+      "description": "Beschreibung",
+      "answer": "Antwort"
+    },
+    "stage": {
+      "uploading": "Hochladen…",
+      "transcribing": "Transkribiere…",
+      "reading": "Wird gelesen…"
+    }
+  },
+  "transcribe": {
+    "title": "Transkribieren",
+    "read_error": "Die Datei konnte nicht gelesen werden",
+    "transcription_stopped": "Die Transkription wurde unerwartet beendet",
+    "request_stopped": "Die Anfrage wurde unerwartet beendet",
+    "clipboard_no_file": "Die Zwischenablage enthält keine kopierte Datei",
+    "detect_auto": "Automatisch erkennen",
+    "reading_file": "Datei wird gelesen…",
+    "read_tip": "Das Transkript vorlesen",
+    "polish_tip": "In deinem Diktatstil glätten",
+    "translate_tip": "Überarbeiten und übersetzen",
+    "summarize": "Zusammenfassen",
+    "summarize_tip": "Kurze Stichpunkte in derselben Sprache",
+    "question_hint": "Frage zu diesem Transkript stellen…",
+    "no_speech": "In dieser Datei wurde keine Sprache erkannt.",
+    "action_progress": "{action}…",
+    "drop_hint": "Audiodatei öffnen, einfügen oder hier ablegen (MP3, M4A, WAV, OGG, Opus, FLAC, WebM…)",
+    "action": {
+      "polished": "Überarbeitet",
+      "translated": "Übersetzt ({language})",
+      "summary": "Zusammenfassung"
+    },
+    "stage": {
+      "splitting": "Die Datei ist zu lang für den Server; wird aufgeteilt…",
+      "part_of": "Transkribiere Teil {n} von {of}…",
+      "part": "Transkribiere Teil {n}…"
+    }
+  },
+  "read_aloud": {
+    "paused_part": "Pausiert · Teil {part} von {parts}",
+    "preparing_speech": "Sprache wird vorbereitet…",
+    "preparing_part": "Teil {part} von {parts} wird vorbereitet…",
+    "reading_part": "Lese Teil {part} von {parts}",
+    "reading": "Liest vor",
+    "save_error": "Konnte {path} nicht speichern: {error}",
+    "save_stopped": "Das Speichern wurde unerwartet beendet",
+    "saved": "Gespeichert: {path}",
+    "resume": "Fortsetzen",
+    "pause_tip": "Vorlesen pausieren oder fortsetzen ({keys})",
+    "prev_part_tip": "Vorheriger Teil ({keys})",
+    "next_part_tip": "Nächster Teil ({keys})",
+    "read_tip": "Diesen Text vorlesen ({keys})",
+    "cancel_saving": "Speichern abbrechen",
+    "rendering": "Audio wird erzeugt…",
+    "text_label": "Text",
+    "clipboard_no_text": "Die Zwischenablage enthält keinen Text",
+    "text_hint": "Füge den Text zum Vorlesen ein oder tippe ihn ein."
+  },
+  "capture": {
+    "window_title": "Bereich auswählen",
+    "unsupported_platform": "Die integrierte Bildschirmaufnahme wird nur unter Linux und Windows genutzt",
+    "grab_stopped": "Die Bildschirmaufnahme wurde unerwartet beendet",
+    "prepare_stopped": "Die Vorbereitung des Bildschirmfotos wurde unerwartet beendet",
+    "crop_error": "Der ausgewählte Bereich konnte nicht zugeschnitten werden",
+    "select_hint": "Ziehen, um einen Bereich auszuwählen · Esc oder Rechtsklick zum Abbrechen"
+  },
+  "shortcuts": {
+    "title": "Tastenkürzel",
+    "edit_hotkeys": "Tastenkürzel bearbeiten",
+    "toggle": "Umschalten",
+    "off": "Aus",
+    "groups": {
+      "voice": "Sprache",
+      "selected_text": "Markierter Text",
+      "read_screen": "Bildschirm lesen (KI)",
+      "screenshots": "Bildschirmfotos",
+      "audio_files": "Audiodateien",
+      "app": "App"
+    },
+    "roles": {
+      "dictation": "Diktat",
+      "image": "Bildschirmbereich auslesen",
+      "image_full": "Ganzen Bildschirm auslesen"
+    },
+    "hints": {
+      "launcher": "Apps, Systembefehle, + Notiz oder ? KI",
+      "voice_command": "App- oder Systembefehl direkt einsprechen",
+      "dictation": "Sprechen und überarbeiteten Text einfügen",
+      "translate": "Sprechen und Übersetzung einfügen",
+      "ask": "Frage einsprechen für eine schnelle Antwort",
+      "inbox_capture": "Kurze Notiz in den Sprach-Posteingang einsprechen",
+      "inbox": "Sprach-Posteingang öffnen oder umschalten",
+      "polish": "Markierten Text prüfen und verbessern",
+      "voice_edit": "Änderungsanweisung für markierten Text einsprechen",
+      "read_aloud": "Markierten oder kopierten Text vorlesen",
+      "image_full": "Ganzen Bildschirm auslesen oder beschreiben",
+      "image": "Bildschirmbereich auslesen oder beschreiben",
+      "screenshot_full": "Ganzen Bildschirm speichern oder kopieren",
+      "screenshot_area": "Bildschirmbereich speichern oder kopieren",
+      "transcribe": "Eine Audiodatei transkribieren",
+      "settings": "MyAIBuddy-Einstellungen öffnen",
+      "shortcuts": "Diese Tastenkürzel-Übersicht umschalten"
+    },
+    "modes": {
+      "auto": "Sprachtasten: Automatisch (kurz drücken zum Umschalten oder beim Sprechen halten)",
+      "toggle": "Sprachtasten: Umschalten (einmal starten, erneut stoppen)",
+      "hold": "Sprachtasten: Halten (beim Sprechen halten, zum Senden loslassen)"
+    }
+  }
+}

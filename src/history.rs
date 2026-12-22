@@ -56,6 +56,7 @@ impl Kind {
         }
     }
 
+    #[cfg(test)]
     pub fn label(self) -> &'static str {
         match self {
             Kind::Dictation => "Dictation",

@@ -10,6 +10,7 @@ use super::theme::{self, Palette};
 use super::widgets::{self, HintPart, KeycapSize};
 use crate::config::{HotkeyConfig, HotkeyMode};
 use crate::engine::{Role, Shared, UiRequest};
+use crate::i18n;
 
 pub const SIZE: [f32; 2] = [780.0, 560.0];
 pub const MIN_SIZE: [f32; 2] = [640.0, 440.0];
@@ -66,7 +67,7 @@ pub fn show(
 ) -> bool {
     let ctx = ui.ctx().clone();
     if std::mem::take(&mut state.just_opened) {
-        super::focus::activate(&ctx, super::SHORTCUTS_TITLE);
+        super::focus::activate(&ctx, super::shortcuts_title());
     }
     let mut close = ctx.input(|i| {
         i.viewport().close_requested()
@@ -78,8 +79,13 @@ pub fn show(
     let mut open_settings = false;
 
     widgets::overlay_shell(ui, |ui| {
-        if widgets::overlay_header(ui, "Keyboard shortcuts", |ui| {
-            if widgets::overlay_button(ui, "Edit hotkeys", Vec2::new(88.0, 26.0), true) {
+        if widgets::overlay_header(ui, i18n::t("overlays.shortcuts.title"), |ui| {
+            if widgets::overlay_button(
+                ui,
+                i18n::t("overlays.shortcuts.edit_hotkeys"),
+                Vec2::new(88.0, 26.0),
+                true,
+            ) {
                 open_settings = true;
             }
         }) {
@@ -108,17 +114,20 @@ pub fn show(
                                 if toggle_key.is_empty() {
                                     widgets::hint_line(
                                         ui,
-                                        &[HintPart::Keys(&["Esc"]), HintPart::Text("Close")],
+                                        &[
+                                            HintPart::Keys(&["Esc"]),
+                                            HintPart::Text(i18n::t("common.actions.close")),
+                                        ],
                                     );
                                 } else {
                                     widgets::hint_line(
                                         ui,
                                         &[
                                             HintPart::Hotkey(toggle_key),
-                                            HintPart::Text("Toggle"),
+                                            HintPart::Text(i18n::t("overlays.shortcuts.toggle")),
                                             HintPart::Sep,
                                             HintPart::Keys(&["Esc"]),
-                                            HintPart::Text("Close"),
+                                            HintPart::Text(i18n::t("common.actions.close")),
                                         ],
                                     );
                                 }
@@ -176,9 +185,45 @@ pub fn show(
     close
 }
 
+fn group_title(title: &str) -> &'static str {
+    match title {
+        "Launcher" => i18n::t("common.tray.launcher"),
+        "Voice" => i18n::t("overlays.shortcuts.groups.voice"),
+        "Selected text" => i18n::t("overlays.shortcuts.groups.selected_text"),
+        "Voice Inbox" => i18n::t("common.tray.inbox"),
+        "Read screen (AI)" => i18n::t("overlays.shortcuts.groups.read_screen"),
+        "Screenshots" => i18n::t("overlays.shortcuts.groups.screenshots"),
+        "Audio files" => i18n::t("overlays.shortcuts.groups.audio_files"),
+        "App" => i18n::t("overlays.shortcuts.groups.app"),
+        _ => i18n::t("overlays.shortcuts.groups.app"),
+    }
+}
+
+fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Dictation => i18n::t("overlays.shortcuts.roles.dictation"),
+        Role::Ask => i18n::t("common.tray.ask"),
+        Role::Translate => i18n::t("common.tray.translate"),
+        Role::Polish => i18n::t("common.tray.polish"),
+        Role::VoiceEdit => i18n::t("common.tray.voice_edit"),
+        Role::InboxCapture => i18n::t("common.tray.inbox_capture"),
+        Role::Inbox => i18n::t("common.tray.inbox"),
+        Role::Image => i18n::t("overlays.shortcuts.roles.image"),
+        Role::ImageFull => i18n::t("overlays.shortcuts.roles.image_full"),
+        Role::ScreenshotArea => i18n::t("common.tray.screenshot_area"),
+        Role::ScreenshotFull => i18n::t("common.tray.screenshot_full"),
+        Role::ReadAloud => i18n::t("common.actions.read_aloud"),
+        Role::Transcribe => i18n::t("common.tray.transcribe"),
+        Role::Launcher => i18n::t("common.tray.launcher"),
+        Role::VoiceCommand => i18n::t("common.tray.voice_command"),
+        Role::Settings => i18n::t("common.tray.settings"),
+        Role::Shortcuts => i18n::t("common.tray.shortcuts"),
+    }
+}
+
 fn shortcut_card(ui: &mut Ui, title: &str, roles: &[Role], hotkeys: &HotkeyConfig, p: &Palette) {
     ui.label(
-        RichText::new(title.to_uppercase())
+        RichText::new(group_title(title).to_uppercase())
             .size(10.5)
             .strong()
             .color(p.muted),
@@ -219,7 +264,12 @@ fn shortcut_row(ui: &mut Ui, role: Role, hotkeys: &HotkeyConfig, p: &Palette) {
                     if has_key {
                         widgets::hotkey_chips_rtl(ui, raw, KeycapSize::Compact, true);
                     } else {
-                        widgets::keycap(ui, "Off", KeycapSize::Compact, false);
+                        widgets::keycap(
+                            ui,
+                            i18n::t("overlays.shortcuts.off"),
+                            KeycapSize::Compact,
+                            false,
+                        );
                     }
                     ui.add_space(6.0);
                     let left_w = ui.available_width().max(80.0);
@@ -230,7 +280,7 @@ fn shortcut_row(ui: &mut Ui, role: Role, hotkeys: &HotkeyConfig, p: &Palette) {
                             ui.spacing_mut().item_spacing.y = 1.0;
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(role.label()).size(13.0).color(if on {
+                                    RichText::new(role_label(role)).size(13.0).color(if on {
                                         p.text
                                     } else {
                                         p.muted
@@ -253,31 +303,31 @@ fn shortcut_row(ui: &mut Ui, role: Role, hotkeys: &HotkeyConfig, p: &Palette) {
 
 fn role_hint(role: Role) -> &'static str {
     match role {
-        Role::Launcher => "Apps, OS commands, + note, or ? AI",
-        Role::VoiceCommand => "Speak an app or OS command directly",
-        Role::Dictation => "Speak and paste polished text",
-        Role::Translate => "Speak and paste a translation",
-        Role::Ask => "Speak a question for a quick answer",
-        Role::InboxCapture => "Speak a quick note into Voice Inbox",
-        Role::Inbox => "Open or toggle the Voice Inbox window",
-        Role::Polish => "Review and improve selected text",
-        Role::VoiceEdit => "Speak an edit instruction for selected text",
-        Role::ReadAloud => "Speak selected or copied text",
-        Role::ImageFull => "Read or describe the full screen",
-        Role::Image => "Read or describe a screen region",
-        Role::ScreenshotFull => "Save or copy the full screen",
-        Role::ScreenshotArea => "Save or copy a screen region",
-        Role::Transcribe => "Transcribe an audio file",
-        Role::Settings => "Open MyAIBuddy Settings",
-        Role::Shortcuts => "Toggle this shortcuts cheat sheet",
+        Role::Launcher => i18n::t("overlays.shortcuts.hints.launcher"),
+        Role::VoiceCommand => i18n::t("overlays.shortcuts.hints.voice_command"),
+        Role::Dictation => i18n::t("overlays.shortcuts.hints.dictation"),
+        Role::Translate => i18n::t("overlays.shortcuts.hints.translate"),
+        Role::Ask => i18n::t("overlays.shortcuts.hints.ask"),
+        Role::InboxCapture => i18n::t("overlays.shortcuts.hints.inbox_capture"),
+        Role::Inbox => i18n::t("overlays.shortcuts.hints.inbox"),
+        Role::Polish => i18n::t("overlays.shortcuts.hints.polish"),
+        Role::VoiceEdit => i18n::t("overlays.shortcuts.hints.voice_edit"),
+        Role::ReadAloud => i18n::t("overlays.shortcuts.hints.read_aloud"),
+        Role::ImageFull => i18n::t("overlays.shortcuts.hints.image_full"),
+        Role::Image => i18n::t("overlays.shortcuts.hints.image"),
+        Role::ScreenshotFull => i18n::t("overlays.shortcuts.hints.screenshot_full"),
+        Role::ScreenshotArea => i18n::t("overlays.shortcuts.hints.screenshot_area"),
+        Role::Transcribe => i18n::t("overlays.shortcuts.hints.transcribe"),
+        Role::Settings => i18n::t("overlays.shortcuts.hints.settings"),
+        Role::Shortcuts => i18n::t("overlays.shortcuts.hints.shortcuts"),
     }
 }
 
 fn mode_summary(mode: HotkeyMode) -> &'static str {
     match mode {
-        HotkeyMode::Auto => "Voice keys: Auto (tap to toggle, or hold while speaking)",
-        HotkeyMode::Toggle => "Voice keys: Toggle (press once to start, again to stop)",
-        HotkeyMode::Hold => "Voice keys: Hold (hold while speaking, release to send)",
+        HotkeyMode::Auto => i18n::t("overlays.shortcuts.modes.auto"),
+        HotkeyMode::Toggle => i18n::t("overlays.shortcuts.modes.toggle"),
+        HotkeyMode::Hold => i18n::t("overlays.shortcuts.modes.hold"),
     }
 }
 
