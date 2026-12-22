@@ -53,7 +53,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSBitm
 [target.'cfg(target_os = "windows")'.dependencies]
 global-hotkey = "0.11"
 windows-native-keyring-store = { version = "1", default-features = false }
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Registry",
