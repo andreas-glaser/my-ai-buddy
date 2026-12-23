@@ -6,6 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-23
+
+- Better Windows keyboard layout & `AltGr` hotkey support:
+  - Recording shortcuts in Settings now recognizes `AltGr` on Windows layouts (such as `AltGr+Space` on German keyboards) as `Ctrl+Alt` to match `RegisterHotKey`.
+  - Recording layout-remapped keys on Windows (such as QWERTZ `Y`/`Z`, `-`, `#`, `Ö`, `Ä`, `Ü`, `ß`, `+`) now binds to the virtual key of the active keyboard layout instead of the US scancode.
+  - Displayed keycaps and tooltips on Windows now show the actual printed key for the active layout (for example, `Ctrl+#` on German keyboards for the default `Ctrl+/` dictation shortcut).
+  - Localized the hotkey modifier-required and capture-timeout messages in English and German.
+- Updated `eframe` to `0.38.1`, `resvg` to `0.51`, and `windows-sys` to `0.101`.
+
 ## [0.7.1] - 2026-12-22
 
 - More reliable audio on Linux, macOS, and Windows:

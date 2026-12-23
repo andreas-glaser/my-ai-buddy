@@ -2318,7 +2318,7 @@ dependencies = [
 
 [[package]]
 name = "my-ai-buddy"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "apple-native-keyring-store",
  "arboard",
