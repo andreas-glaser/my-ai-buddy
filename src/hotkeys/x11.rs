@@ -587,7 +587,9 @@ fn run_capture(cancel: &AtomicBool) -> Result<CaptureOutcome, String> {
             break super::capture_result(&events);
         }
         if Instant::now() >= deadline {
-            break CaptureOutcome::Failed("No key was pressed within 10 seconds".into());
+            break CaptureOutcome::Failed(
+                crate::i18n::t("settings.hotkeys.capture_timeout").into(),
+            );
         }
         thread::sleep(Duration::from_millis(8));
     };

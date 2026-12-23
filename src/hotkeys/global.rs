@@ -14,6 +14,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use super::{CAPTURE_TIMEOUT, CaptureOutcome, HotkeySpec, KeySpec, Mods};
 use crate::config::HotkeyConfig;
 use crate::engine::{Command, Role};
+use crate::i18n;
 
 const LETTERS: [Code; 26] = [
     Code::KeyA,
@@ -133,6 +134,64 @@ pub fn to_global_hotkey(spec: &HotkeySpec) -> Result<HotKey, String> {
         }
     }
     Ok(HotKey::new((!mods.is_empty()).then_some(mods), code))
+}
+
+/// Windows virtual-key code (`VK_OEM_*`) that `global-hotkey` registers for each
+/// OEM punctuation keysym. On non-US keyboard layouts these virtual keys produce
+/// different printed characters (for example, `VK_OEM_2` is `/` on US keyboards
+/// and `#` on German keyboards).
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn windows_oem_vk(raw: u32) -> Option<u16> {
+    Some(match raw {
+        0x3b => 0xBA, // Semicolon -> VK_OEM_1
+        0x3d => 0xBB, // Equal -> VK_OEM_PLUS
+        0x2c => 0xBC, // Comma -> VK_OEM_COMMA
+        0x2d => 0xBD, // Minus -> VK_OEM_MINUS
+        0x2e => 0xBE, // Period -> VK_OEM_PERIOD
+        0x2f => 0xBF, // Slash -> VK_OEM_2
+        0x60 => 0xC0, // Backquote -> VK_OEM_3
+        0x5b => 0xDB, // BracketLeft -> VK_OEM_4
+        0x5c => 0xDC, // Backslash -> VK_OEM_5
+        0x5d => 0xDD, // BracketRight -> VK_OEM_6
+        0x27 => 0xDE, // Quote -> VK_OEM_7
+        _ => return None,
+    })
+}
+
+/// Converts a `MapVirtualKeyW(..., MAPVK_VK_TO_CHAR)` result into a printable
+/// keycap label for the active keyboard layout.
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn format_layout_char(mapped: u32) -> Option<String> {
+    // Bit 31 flags dead keys (such as `^` and `´` on German layouts); the base
+    // character code unit still sits in the low 16 bits.
+    let code = mapped & 0xFFFF;
+    if code == 0 {
+        return None;
+    }
+    let ch = char::from_u32(code)?;
+    if ch.is_whitespace() || ch.is_control() {
+        return None;
+    }
+    // Uppercase single-codepoint letters (e.g. `ü` -> `Ü`) to match printed
+    // keycaps, while keeping characters whose uppercase expands (like `ß` -> `SS`).
+    let mut upper = ch.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(u), None) => Some(u.to_string()),
+        _ => Some(ch.to_string()),
+    }
+}
+
+/// Returns the actual keycap label on the active Windows keyboard layout for an
+/// OEM punctuation keysym, so UI chips match the physical key `RegisterHotKey`
+/// triggers on (e.g. `Ctrl+#` instead of `Ctrl+/` on German keyboards).
+#[cfg(target_os = "windows")]
+pub(super) fn layout_key_label(raw: u32) -> Option<String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyW};
+
+    let vk = windows_oem_vk(raw)?;
+    // SAFETY: `MapVirtualKeyW` is a stateless lookup against the thread's active layout.
+    let mapped = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_CHAR) };
+    format_layout_char(mapped)
 }
 
 /// Registered hotkeys; must be created and used on the main thread.
@@ -272,7 +331,7 @@ impl Capture {
         let outcome = match self.rx.try_recv() {
             Ok(outcome) => Some(outcome),
             Err(_) if self.started.elapsed() >= CAPTURE_TIMEOUT => Some(CaptureOutcome::Failed(
-                "No key was pressed within 10 seconds".into(),
+                i18n::t("settings.hotkeys.capture_timeout").into(),
             )),
             Err(_) => None,
         };
@@ -326,5 +385,52 @@ mod tests {
         let _ = cap.sender().send(CaptureOutcome::Hotkey("Ctrl+/".into()));
         assert_eq!(cap.poll(), Some(CaptureOutcome::Hotkey("Ctrl+/".into())));
         assert_eq!(cap.poll(), None);
+    }
+
+    #[test]
+    fn windows_oem_vk_and_layout_char_handle_german_keycaps() {
+        assert_eq!(windows_oem_vk('/' as u32), Some(0xBF)); // VK_OEM_2
+        assert_eq!(windows_oem_vk('-' as u32), Some(0xBD)); // VK_OEM_MINUS
+        assert_eq!(windows_oem_vk(';' as u32), Some(0xBA)); // VK_OEM_1
+        assert_eq!(windows_oem_vk('a' as u32), None);
+
+        assert_eq!(format_layout_char('#' as u32), Some("#".into()));
+        assert_eq!(format_layout_char('ü' as u32), Some("Ü".into()));
+        assert_eq!(format_layout_char('ö' as u32), Some("Ö".into()));
+        assert_eq!(format_layout_char('ä' as u32), Some("Ä".into()));
+        assert_eq!(format_layout_char('ß' as u32), Some("ß".into()));
+        // Dead keys have bit 31 set by MapVirtualKeyW(MAPVK_VK_TO_CHAR).
+        assert_eq!(
+            format_layout_char(0x8000_0000 | ('^' as u32)),
+            Some("^".into())
+        );
+        assert_eq!(
+            format_layout_char(0x8000_0000 | ('´' as u32)),
+            Some("´".into())
+        );
+        assert_eq!(format_layout_char(0), None);
+        assert_eq!(format_layout_char(' ' as u32), None);
+        assert_eq!(format_layout_char(0x1B), None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_oem_vk_constants_match_win32() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7, VK_OEM_COMMA,
+            VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS,
+        };
+
+        assert_eq!(windows_oem_vk(';' as u32), Some(VK_OEM_1));
+        assert_eq!(windows_oem_vk('=' as u32), Some(VK_OEM_PLUS));
+        assert_eq!(windows_oem_vk(',' as u32), Some(VK_OEM_COMMA));
+        assert_eq!(windows_oem_vk('-' as u32), Some(VK_OEM_MINUS));
+        assert_eq!(windows_oem_vk('.' as u32), Some(VK_OEM_PERIOD));
+        assert_eq!(windows_oem_vk('/' as u32), Some(VK_OEM_2));
+        assert_eq!(windows_oem_vk('`' as u32), Some(VK_OEM_3));
+        assert_eq!(windows_oem_vk('[' as u32), Some(VK_OEM_4));
+        assert_eq!(windows_oem_vk('\\' as u32), Some(VK_OEM_5));
+        assert_eq!(windows_oem_vk(']' as u32), Some(VK_OEM_6));
+        assert_eq!(windows_oem_vk('\'' as u32), Some(VK_OEM_7));
     }
 }

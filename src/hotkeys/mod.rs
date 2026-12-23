@@ -13,6 +13,7 @@ use std::time::Duration;
 use xkeysym::Keysym;
 
 use crate::config::HotkeyMode;
+use crate::i18n;
 
 #[cfg(target_os = "linux")]
 pub mod x11;
@@ -233,13 +234,13 @@ fn parse_syntax(text: &str) -> Result<HotkeySpec, String> {
     };
     if mods.is_empty() && !standalone_ok {
         let mod_names = if cfg!(target_os = "macos") {
-            "⇧ Shift, ⌃ Control, ⌥ Option, or ⌘ Cmd"
+            i18n::t("settings.hotkeys.modifiers_macos")
         } else {
-            "Shift, Ctrl, Alt, or Super"
+            i18n::t("settings.hotkeys.modifiers_default")
         };
-        return Err(format!(
-            "\"{}\" needs a modifier ({mod_names}) so normal typing keeps working",
-            text.trim()
+        return Err(i18n::tf(
+            "settings.hotkeys.needs_modifier",
+            &[("key", text.trim()), ("modifiers", mod_names)],
         ));
     }
     Ok(HotkeySpec { mods, key })
@@ -284,9 +285,13 @@ fn printable(raw: u32) -> Option<char> {
 
 /// Splits a parsed hotkey into individual display keycap labels for the target
 /// platform: macOS uses native symbols (`⌃`, `⌥`, `⇧`, `⌘`, `↩`, arrows, etc.),
-/// while Linux uses readable key names (`Ctrl`, `Alt`, `Shift`, `Super`, `Space`,
-/// `Enter`, etc.).
-fn spec_parts(spec: &HotkeySpec, macos: bool) -> Vec<String> {
+/// while Linux and Windows use readable key names (`Ctrl`, `Alt`, `Shift`,
+/// `Super`, `Space`, `Enter`, etc.).
+fn spec_parts_with(
+    spec: &HotkeySpec,
+    macos: bool,
+    layout_label: impl Fn(u32) -> Option<String>,
+) -> Vec<String> {
     let copilot_mods = Mods::SHIFT | Mods::SUPER;
     if spec.mods == copilot_mods
         && let KeySpec::Sym(raw) = spec.key
@@ -320,45 +325,66 @@ fn spec_parts(spec: &HotkeySpec, macos: bool) -> Vec<String> {
 
     let key = match spec.key {
         KeySpec::Code(n) => format!("keycode:{n}"),
-        KeySpec::Sym(raw) => match printable(raw) {
-            Some(c) => c.to_ascii_uppercase().to_string(),
-            None => {
-                let sym = keysym_name(raw);
-                if macos {
-                    match sym.as_deref() {
-                        Some("Return") => "↩".into(),
-                        Some("BackSpace") => "⌫".into(),
-                        Some("Delete") => "⌦".into(),
-                        Some("Tab") => "⇥".into(),
-                        Some("Escape") => "⎋".into(),
-                        Some("Up") => "↑".into(),
-                        Some("Down") => "↓".into(),
-                        Some("Left") => "←".into(),
-                        Some("Right") => "→".into(),
-                        Some("space") => "Space".into(),
-                        Some("Page_Up") => "⇞".into(),
-                        Some("Page_Down") => "⇟".into(),
-                        Some("Home") => "↖".into(),
-                        Some("End") => "↘".into(),
-                        Some(name) => name.to_string(),
-                        None => "keycode:0".into(),
-                    }
-                } else {
-                    match sym.as_deref() {
-                        Some("space") => "Space".into(),
-                        Some("Return") => "Enter".into(),
-                        Some("BackSpace") => "Backspace".into(),
-                        Some("Page_Up") => "PgUp".into(),
-                        Some("Page_Down") => "PgDn".into(),
-                        Some(name) => name.to_string(),
-                        None => "keycode:0".into(),
+        KeySpec::Sym(raw) => {
+            if let Some(local) = layout_label(raw) {
+                local
+            } else {
+                match printable(raw) {
+                    Some(c) => c.to_ascii_uppercase().to_string(),
+                    None => {
+                        let sym = keysym_name(raw);
+                        if macos {
+                            match sym.as_deref() {
+                                Some("Return") => "↩".into(),
+                                Some("BackSpace") => "⌫".into(),
+                                Some("Delete") => "⌦".into(),
+                                Some("Tab") => "⇥".into(),
+                                Some("Escape") => "⎋".into(),
+                                Some("Up") => "↑".into(),
+                                Some("Down") => "↓".into(),
+                                Some("Left") => "←".into(),
+                                Some("Right") => "→".into(),
+                                Some("space") => "Space".into(),
+                                Some("Page_Up") => "⇞".into(),
+                                Some("Page_Down") => "⇟".into(),
+                                Some("Home") => "↖".into(),
+                                Some("End") => "↘".into(),
+                                Some(name) => name.to_string(),
+                                None => "keycode:0".into(),
+                            }
+                        } else {
+                            match sym.as_deref() {
+                                Some("space") => "Space".into(),
+                                Some("Return") => "Enter".into(),
+                                Some("BackSpace") => "Backspace".into(),
+                                Some("Page_Up") => "PgUp".into(),
+                                Some("Page_Down") => "PgDn".into(),
+                                Some(name) => name.to_string(),
+                                None => "keycode:0".into(),
+                            }
+                        }
                     }
                 }
             }
-        },
+        }
     };
     out.push(key);
     out
+}
+
+#[cfg(test)]
+fn spec_parts(spec: &HotkeySpec, macos: bool) -> Vec<String> {
+    spec_parts_with(spec, macos, |_| None)
+}
+
+#[cfg(target_os = "windows")]
+fn platform_key_label(raw: u32) -> Option<String> {
+    global::layout_key_label(raw)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn platform_key_label(_raw: u32) -> Option<String> {
+    None
 }
 
 fn format_parts_for(parts: &[&str], macos: bool) -> String {
@@ -396,7 +422,7 @@ pub fn parts(text: &str) -> Vec<String> {
     let Ok(spec) = parse_syntax(text) else {
         return vec![text.to_string()];
     };
-    spec_parts(&spec, cfg!(target_os = "macos"))
+    spec_parts_with(&spec, cfg!(target_os = "macos"), platform_key_label)
 }
 
 // Reuse(hotkeys, ui): format explicit key labels into a plain-text shortcut string for tooltips
@@ -715,6 +741,41 @@ mod tests {
         assert_eq!(spec_parts(&ret, false), ["Super", "Enter"]);
         assert_eq!(format_parts_for(&["⌘", "↩"], true), "⌘↩");
         assert_eq!(format_parts_for(&["Ctrl", "Enter"], false), "Ctrl+Enter");
+
+        // Layout-aware display turns Windows OEM keys into the printed keycap.
+        let german_win = |raw: u32| -> Option<String> {
+            match raw {
+                0x2f => Some("#".into()),
+                0x3b => Some("Ü".into()),
+                0x5b => Some("ß".into()),
+                0x5c => Some("^".into()),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            spec_parts_with(&ps("Ctrl+/"), false, german_win),
+            ["Ctrl", "#"]
+        );
+        assert_eq!(
+            spec_parts_with(&ps("Ctrl+Shift+/"), false, german_win),
+            ["Shift", "Ctrl", "#"]
+        );
+        assert_eq!(
+            spec_parts_with(&ps("Ctrl+Alt+/"), false, german_win),
+            ["Ctrl", "Alt", "#"]
+        );
+        assert_eq!(
+            spec_parts_with(&ps("Ctrl+;"), false, german_win),
+            ["Ctrl", "Ü"]
+        );
+        assert_eq!(
+            spec_parts_with(&ps("Ctrl+["), false, german_win),
+            ["Ctrl", "ß"]
+        );
+        assert_eq!(
+            spec_parts_with(&ps("Ctrl+\\"), false, german_win),
+            ["Ctrl", "^"]
+        );
     }
 
     #[test]

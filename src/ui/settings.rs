@@ -3167,49 +3167,192 @@ fn is_modifier_key(key: egui::Key) -> bool {
     )
 }
 
+/// IBM Set 1 scancode for keys whose Windows virtual-key code (`VK_*`) varies
+/// by keyboard layout (letters, digits, and OEM punctuation). Matches `winit`'s
+/// `physicalkey_to_scancode` table on Windows.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn event_capture_outcome(
+fn windows_scancode_for_key(key: egui::Key) -> Option<u32> {
+    use egui::Key;
+    Some(match key {
+        Key::Num1 => 0x02,
+        Key::Num2 => 0x03,
+        Key::Num3 => 0x04,
+        Key::Num4 => 0x05,
+        Key::Num5 => 0x06,
+        Key::Num6 => 0x07,
+        Key::Num7 => 0x08,
+        Key::Num8 => 0x09,
+        Key::Num9 => 0x0a,
+        Key::Num0 => 0x0b,
+        Key::Minus => 0x0c,
+        Key::Equals => 0x0d,
+        Key::Q => 0x10,
+        Key::W => 0x11,
+        Key::E => 0x12,
+        Key::R => 0x13,
+        Key::T => 0x14,
+        Key::Y => 0x15,
+        Key::U => 0x16,
+        Key::I => 0x17,
+        Key::O => 0x18,
+        Key::P => 0x19,
+        Key::OpenBracket => 0x1a,
+        Key::CloseBracket => 0x1b,
+        Key::A => 0x1e,
+        Key::S => 0x1f,
+        Key::D => 0x20,
+        Key::F => 0x21,
+        Key::G => 0x22,
+        Key::H => 0x23,
+        Key::J => 0x24,
+        Key::K => 0x25,
+        Key::L => 0x26,
+        Key::Semicolon => 0x27,
+        Key::Quote => 0x28,
+        Key::Backtick => 0x29,
+        Key::Backslash => 0x2b,
+        Key::Z => 0x2c,
+        Key::X => 0x2d,
+        Key::C => 0x2e,
+        Key::V => 0x2f,
+        Key::B => 0x30,
+        Key::N => 0x31,
+        Key::M => 0x32,
+        Key::Comma => 0x33,
+        Key::Period => 0x34,
+        Key::Slash => 0x35,
+        _ => return None,
+    })
+}
+
+/// Inverse of `global-hotkey`'s Windows `key_to_vk` mapping for layout-dependent
+/// virtual keys (`VK_0`..`VK_9`, `VK_A`..`VK_Z`, and `VK_OEM_*`).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn windows_vk_token(vk: u16) -> Option<&'static str> {
+    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    const LETTERS: [&str; 26] = [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
+        "s", "t", "u", "v", "w", "x", "y", "z",
+    ];
+    match vk {
+        0x30..=0x39 => Some(DIGITS[(vk - 0x30) as usize]),
+        0x41..=0x5a => Some(LETTERS[(vk - 0x41) as usize]),
+        0xba => Some(";"),  // VK_OEM_1
+        0xbb => Some("="),  // VK_OEM_PLUS
+        0xbc => Some(","),  // VK_OEM_COMMA
+        0xbd => Some("-"),  // VK_OEM_MINUS
+        0xbe => Some("."),  // VK_OEM_PERIOD
+        0xbf => Some("/"),  // VK_OEM_2
+        0xc0 => Some("`"),  // VK_OEM_3
+        0xdb => Some("["),  // VK_OEM_4
+        0xdc => Some("\\"), // VK_OEM_5
+        0xdd => Some("]"),  // VK_OEM_6
+        0xde => Some("'"),  // VK_OEM_7
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_scancode_to_vk(scancode: u32) -> u16 {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK, MapVirtualKeyW};
+
+    // SAFETY: `MapVirtualKeyW` only queries the thread's active keyboard layout.
+    unsafe { MapVirtualKeyW(scancode, MAPVK_VSC_TO_VK) as u16 }
+}
+
+#[cfg(target_os = "macos")]
+fn windows_scancode_to_vk(_scancode: u32) -> u16 {
+    0
+}
+
+#[cfg(target_os = "windows")]
+fn windows_altgr_held() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LCONTROL, VK_RMENU};
+
+    // On keyboard layouts with AltGr, Windows sets both VK_LCONTROL and VK_RMENU
+    // while AltGr is held (matching RegisterHotKey's MOD_CONTROL | MOD_ALT).
+    // SAFETY: `GetKeyState` only queries thread virtual-key state.
+    unsafe { GetKeyState(i32::from(VK_RMENU)) < 0 && GetKeyState(i32::from(VK_LCONTROL)) < 0 }
+}
+
+#[cfg(target_os = "macos")]
+fn windows_altgr_held() -> bool {
+    false
+}
+
+/// Resolves a pressed key to a token accepted by `hotkeys::parse`.
+///
+/// - On macOS, `global-hotkey` registers physical Carbon keycodes, so the
+///   unshifted `physical_key` wins (avoiding shifted punctuation like `?` or
+///   Option-composed glyphs like `π`).
+/// - On Windows, `global-hotkey` registers layout-dependent virtual keys
+///   (`VK_A`..`VK_Z`, `VK_OEM_*`). Translating the physical scancode through
+///   `MapVirtualKeyW(..., MAPVK_VSC_TO_VK)` recovers the exact virtual key the
+///   active layout assigns to that physical key (such as `Y`/`Z` on QWERTZ,
+///   `-` on `Key::Slash`, and `#` -> `VK_OEM_2` on `Key::Backslash`) without
+///   being confused by Shift/AltGr character composition.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn resolve_capture_key_token(
+    key: egui::Key,
+    physical_key: Option<egui::Key>,
+    is_windows: bool,
+    map_scancode_to_vk: &impl Fn(u32) -> u16,
+) -> Option<&'static str> {
+    if is_windows
+        && let Some(phys) = physical_key
+        && let Some(scancode) = windows_scancode_for_key(phys)
+    {
+        let vk = map_scancode_to_vk(scancode);
+        if vk != 0 {
+            return windows_vk_token(vk);
+        }
+    }
+    physical_key
+        .and_then(event_key_token)
+        .or_else(|| event_key_token(key))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn event_capture_outcome_with(
     key: egui::Key,
     physical_key: Option<egui::Key>,
     modifiers: egui::Modifiers,
+    altgr: bool,
+    is_windows: bool,
+    map_scancode_to_vk: &impl Fn(u32) -> u16,
 ) -> Option<CaptureOutcome> {
     if is_modifier_key(key) || physical_key.is_some_and(is_modifier_key) {
         return None;
     }
-    if !modifiers.any() && (physical_key == Some(egui::Key::Escape) || key == egui::Key::Escape) {
+    let ctrl = modifiers.ctrl || altgr;
+    let alt = modifiers.alt || altgr;
+    let shift = modifiers.shift;
+    // On Windows, `modifiers.mac_cmd` is always false and `modifiers.command`
+    // mirrors `ctrl`, so only map macOS Cmd to `"Super"`.
+    let mac_cmd = !is_windows && modifiers.mac_cmd;
+    let any_mod = ctrl || alt || shift || mac_cmd;
+    if !any_mod && (physical_key == Some(egui::Key::Escape) || key == egui::Key::Escape) {
         return Some(CaptureOutcome::Cancelled);
     }
-    // Prefer the unshifted physical key: on macOS, Shift+/ reports logical
-    // Questionmark and Option+P composes π, whereas global-hotkey registers
-    // physical virtual keycodes; the same avoids shifted punctuation mismatches
-    // on Windows.
-    let Some(token) = physical_key
-        .and_then(event_key_token)
-        .or_else(|| event_key_token(key))
+    let Some(token) = resolve_capture_key_token(key, physical_key, is_windows, map_scancode_to_vk)
     else {
-        let os = if cfg!(target_os = "macos") {
-            "macOS"
-        } else {
-            "Windows"
-        };
+        let os = if is_windows { "Windows" } else { "macOS" };
         return Some(CaptureOutcome::Failed(i18n::tf(
             "settings.hotkeys.unsupported_key",
             &[("key", key.name()), ("os", os)],
         )));
     };
     let mut parts = Vec::new();
-    if modifiers.ctrl {
+    if ctrl {
         parts.push("Ctrl");
     }
-    if modifiers.alt {
+    if alt {
         parts.push("Alt");
     }
-    if modifiers.shift {
+    if shift {
         parts.push("Shift");
     }
-    // On Windows, `modifiers.mac_cmd` is always false and `modifiers.command`
-    // mirrors `ctrl`, so only map macOS Cmd to `"Super"`.
-    if cfg!(target_os = "macos") && modifiers.mac_cmd {
+    if mac_cmd {
         parts.push("Super");
     }
     parts.push(token);
@@ -3220,23 +3363,86 @@ fn event_capture_outcome(
     })
 }
 
+/// Returns whether `Key::AltRight` was already down before this frame's events.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn alt_right_initial_state(events: &[egui::Event], alt_right_down_end: bool) -> bool {
+    for event in events {
+        if let egui::Event::Key {
+            key,
+            physical_key,
+            pressed,
+            repeat,
+            ..
+        } = event
+            && (*key == egui::Key::AltRight || *physical_key == Some(egui::Key::AltRight))
+        {
+            return !pressed || *repeat;
+        }
+    }
+    alt_right_down_end
+}
+
+/// Processes this frame's key events to capture a hotkey chord.
+///
+/// On Windows layouts with AltGr, `winit` intentionally clears both `ctrl` and
+/// `alt` from `ModifiersChanged` while `AltRight` (AltGr) is held, even though
+/// `RegisterHotKey` matches AltGr chords as `Ctrl+Alt`. Tracking `AltRight`
+/// across the event stream (plus `GetKeyState` fallback) recovers `Ctrl+Alt`
+/// when `AltRight` is held without `modifiers.alt` (leaving non-AltGr layouts,
+/// where `modifiers.alt` is already set, unchanged).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn event_capture_from_events(
+    events: &[egui::Event],
+    alt_right_down_end: bool,
+    altgr_held: bool,
+    is_windows: bool,
+    map_scancode_to_vk: impl Fn(u32) -> u16,
+) -> Option<CaptureOutcome> {
+    let mut alt_right_down = alt_right_initial_state(events, alt_right_down_end);
+    for event in events {
+        let egui::Event::Key {
+            key,
+            physical_key,
+            pressed,
+            repeat,
+            modifiers,
+        } = event
+        else {
+            continue;
+        };
+        if *key == egui::Key::AltRight || *physical_key == Some(egui::Key::AltRight) {
+            alt_right_down = *pressed;
+            continue;
+        }
+        if !pressed || *repeat {
+            continue;
+        }
+        let altgr = is_windows && (alt_right_down || altgr_held) && !modifiers.alt;
+        if let Some(outcome) = event_capture_outcome_with(
+            *key,
+            *physical_key,
+            *modifiers,
+            altgr,
+            is_windows,
+            &map_scancode_to_vk,
+        ) {
+            return Some(outcome);
+        }
+    }
+    None
+}
+
 /// macOS and Windows capture a hotkey from the window's own key events.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn event_capture(ui: &Ui) -> Option<CaptureOutcome> {
     ui.input(|input| {
-        input.events.iter().find_map(|event| {
-            let egui::Event::Key {
-                key,
-                physical_key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            } = event
-            else {
-                return None;
-            };
-            event_capture_outcome(*key, *physical_key, *modifiers)
-        })
+        event_capture_from_events(
+            &input.events,
+            input.key_down(egui::Key::AltRight),
+            windows_altgr_held(),
+            cfg!(target_os = "windows"),
+            windows_scancode_to_vk,
+        )
     })
 }
 
@@ -3561,6 +3767,16 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     #[test]
     fn event_hotkey_capture_ignores_modifiers_and_maps_chords() {
+        let outcome = |key, physical_key, modifiers| {
+            event_capture_outcome_with(
+                key,
+                physical_key,
+                modifiers,
+                false,
+                cfg!(target_os = "windows"),
+                &|_| 0,
+            )
+        };
         let ctrl = egui::Modifiers {
             ctrl: true,
             ..Default::default()
@@ -3587,43 +3803,41 @@ mod tests {
             egui::Key::ShiftRight,
             egui::Key::ControlLeft,
             egui::Key::AltLeft,
+            egui::Key::AltRight,
             egui::Key::SuperLeft,
             egui::Key::SuperRight,
             egui::Key::Fn,
         ] {
-            assert_eq!(
-                event_capture_outcome(modifier, Some(modifier), cmd_shift),
-                None
-            );
+            assert_eq!(outcome(modifier, Some(modifier), cmd_shift), None);
         }
         assert_eq!(
-            event_capture_outcome(egui::Key::Escape, None, egui::Modifiers::NONE),
+            outcome(egui::Key::Escape, None, egui::Modifiers::NONE),
             Some(CaptureOutcome::Cancelled)
         );
         assert_eq!(
-            event_capture_outcome(egui::Key::Slash, Some(egui::Key::Slash), ctrl),
+            outcome(egui::Key::Slash, Some(egui::Key::Slash), ctrl),
             Some(CaptureOutcome::Hotkey("Ctrl+/".into()))
         );
         // Shift+/ emits logical Questionmark on macOS; physical Slash must win.
         assert_eq!(
-            event_capture_outcome(egui::Key::Questionmark, Some(egui::Key::Slash), ctrl_shift),
+            outcome(egui::Key::Questionmark, Some(egui::Key::Slash), ctrl_shift),
             Some(CaptureOutcome::Hotkey("Ctrl+Shift+/".into()))
         );
         assert_eq!(
-            event_capture_outcome(egui::Key::Num4, Some(egui::Key::Num4), opt_shift),
+            outcome(egui::Key::Num4, Some(egui::Key::Num4), opt_shift),
             Some(CaptureOutcome::Hotkey("Alt+Shift+4".into()))
         );
         assert_eq!(
-            event_capture_outcome(egui::Key::ArrowUp, Some(egui::Key::ArrowUp), ctrl),
+            outcome(egui::Key::ArrowUp, Some(egui::Key::ArrowUp), ctrl),
             Some(CaptureOutcome::Hotkey("Ctrl+Up".into()))
         );
         assert_eq!(
-            event_capture_outcome(egui::Key::ArrowDown, Some(egui::Key::ArrowDown), ctrl),
+            outcome(egui::Key::ArrowDown, Some(egui::Key::ArrowDown), ctrl),
             Some(CaptureOutcome::Hotkey("Ctrl+Down".into()))
         );
         #[cfg(target_os = "macos")]
         assert_eq!(
-            event_capture_outcome(egui::Key::PageUp, Some(egui::Key::PageUp), cmd_shift),
+            outcome(egui::Key::PageUp, Some(egui::Key::PageUp), cmd_shift),
             Some(CaptureOutcome::Hotkey("Shift+Super+Page_Up".into()))
         );
         #[cfg(target_os = "windows")]
@@ -3634,17 +3848,357 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(
-                event_capture_outcome(egui::Key::PageUp, Some(egui::Key::PageUp), ctrl_command),
+                outcome(egui::Key::PageUp, Some(egui::Key::PageUp), ctrl_command),
                 Some(CaptureOutcome::Hotkey("Ctrl+Page_Up".into()))
             );
         }
         assert_eq!(
-            event_capture_outcome(egui::Key::F18, Some(egui::Key::F18), egui::Modifiers::NONE),
+            outcome(egui::Key::F18, Some(egui::Key::F18), egui::Modifiers::NONE),
             Some(CaptureOutcome::Hotkey("F18".into()))
         );
         assert!(matches!(
-            event_capture_outcome(egui::Key::A, Some(egui::Key::A), egui::Modifiers::NONE),
+            outcome(egui::Key::A, Some(egui::Key::A), egui::Modifiers::NONE),
             Some(CaptureOutcome::Failed(_))
         ));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn windows_altgr_and_german_layout_capture_match_register_hotkey() {
+        let key_ev = |key, physical_key, pressed, repeat, modifiers| egui::Event::Key {
+            key,
+            physical_key,
+            pressed,
+            repeat,
+            modifiers,
+        };
+        let german_scancode_to_vk = |scancode: u32| -> u16 {
+            match scancode {
+                0x08 => 0x37, // Digit7 -> VK_7
+                0x09 => 0x38, // Digit8 -> VK_8
+                0x0c => 0xdb, // Minus -> VK_OEM_4 (`ß`)
+                0x0d => 0xdd, // Equals -> VK_OEM_6 (`´`)
+                0x15 => 0x5a, // KeyY -> VK_Z (QWERTZ)
+                0x1a => 0xba, // OpenBracket -> VK_OEM_1 (`Ü`)
+                0x1b => 0xbb, // CloseBracket -> VK_OEM_PLUS (`+`)
+                0x27 => 0xc0, // Semicolon -> VK_OEM_3 (`Ö`)
+                0x28 => 0xde, // Quote -> VK_OEM_7 (`Ä`)
+                0x29 => 0xdc, // Backtick -> VK_OEM_5 (`^`)
+                0x2b => 0xbf, // Backslash -> VK_OEM_2 (`#`)
+                0x2c => 0x59, // KeyZ -> VK_Y (QWERTZ)
+                0x35 => 0xbd, // Slash -> VK_OEM_MINUS (`-`)
+                _ => 0,
+            }
+        };
+
+        // AltGr held from a previous frame + Space pressed -> Ctrl+Alt+space.
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Space,
+                    Some(egui::Key::Space),
+                    true,
+                    false,
+                    egui::Modifiers::NONE
+                )],
+                true,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Alt+space".into()))
+        );
+
+        // Fast tap: AltGr down, Space down, Space up, AltGr up all in one frame.
+        assert_eq!(
+            event_capture_from_events(
+                &[
+                    key_ev(
+                        egui::Key::AltRight,
+                        Some(egui::Key::AltRight),
+                        true,
+                        false,
+                        egui::Modifiers::NONE
+                    ),
+                    key_ev(
+                        egui::Key::Space,
+                        Some(egui::Key::Space),
+                        true,
+                        false,
+                        egui::Modifiers::NONE
+                    ),
+                    key_ev(
+                        egui::Key::Space,
+                        Some(egui::Key::Space),
+                        false,
+                        false,
+                        egui::Modifiers::NONE
+                    ),
+                    key_ev(
+                        egui::Key::AltRight,
+                        Some(egui::Key::AltRight),
+                        false,
+                        false,
+                        egui::Modifiers::NONE
+                    ),
+                ],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Alt+space".into()))
+        );
+
+        // AltGr held from previous frame, Space pressed and AltGr released in this frame.
+        assert_eq!(
+            event_capture_from_events(
+                &[
+                    key_ev(
+                        egui::Key::Space,
+                        Some(egui::Key::Space),
+                        true,
+                        false,
+                        egui::Modifiers::NONE
+                    ),
+                    key_ev(
+                        egui::Key::AltRight,
+                        Some(egui::Key::AltRight),
+                        false,
+                        false,
+                        egui::Modifiers::NONE
+                    ),
+                ],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Alt+space".into()))
+        );
+
+        // Shift + AltGr + Space -> Ctrl+Alt+Shift+space.
+        let shift = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Space,
+                    Some(egui::Key::Space),
+                    true,
+                    false,
+                    shift
+                )],
+                true,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Alt+Shift+space".into()))
+        );
+
+        // AltGr + 8 (produces `[` on German keyboards) must bind physical Digit8 -> Ctrl+Alt+8.
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::OpenBracket,
+                    Some(egui::Key::Num8),
+                    true,
+                    false,
+                    egui::Modifiers::NONE
+                )],
+                true,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Alt+8".into()))
+        );
+
+        // Non-AltGr (US) layout: Right Alt sets modifiers.alt = true, so it stays Alt+space.
+        let alt = egui::Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Space,
+                    Some(egui::Key::Space),
+                    true,
+                    false,
+                    alt
+                )],
+                true,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Alt+space".into()))
+        );
+
+        // AltGr + Escape is a real chord, not Cancel; bare Escape still cancels.
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Escape,
+                    Some(egui::Key::Escape),
+                    true,
+                    false,
+                    egui::Modifiers::NONE
+                )],
+                true,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Alt+Escape".into()))
+        );
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Escape,
+                    Some(egui::Key::Escape),
+                    true,
+                    false,
+                    egui::Modifiers::NONE
+                )],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Cancelled)
+        );
+
+        // German QWERTZ keys map through scancode -> VK -> canonical token:
+        let ctrl = egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        // Ctrl + Y (physical Z) -> Ctrl+Y; Ctrl + Z (physical Y) -> Ctrl+Z.
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(egui::Key::Y, Some(egui::Key::Z), true, false, ctrl)],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Y".into()))
+        );
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(egui::Key::Z, Some(egui::Key::Y), true, false, ctrl)],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Z".into()))
+        );
+        // Ctrl + - (physical Slash) -> Ctrl+- (VK_OEM_MINUS).
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Minus,
+                    Some(egui::Key::Slash),
+                    true,
+                    false,
+                    ctrl
+                )],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+-".into()))
+        );
+        // Ctrl + # (physical Backslash) -> Ctrl+/ (VK_OEM_2, displayed as `#` on DE).
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Backslash,
+                    Some(egui::Key::Backslash),
+                    true,
+                    false,
+                    ctrl
+                )],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+/".into()))
+        );
+        // Ctrl + Shift + 7 (produces `/` on DE) -> Ctrl+Shift+7 (VK_7, not VK_OEM_2).
+        let ctrl_shift = egui::Modifiers {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Slash,
+                    Some(egui::Key::Num7),
+                    true,
+                    false,
+                    ctrl_shift
+                )],
+                false,
+                false,
+                true,
+                german_scancode_to_vk,
+            ),
+            Some(CaptureOutcome::Hotkey("Ctrl+Shift+7".into()))
+        );
+        // Unregistrable VK (such as UK VK_OEM_8 = 0xDF on Backtick) must fail honestly
+        // rather than silently binding to the wrong US key.
+        assert!(matches!(
+            event_capture_from_events(
+                &[key_ev(
+                    egui::Key::Backtick,
+                    Some(egui::Key::Backtick),
+                    true,
+                    false,
+                    ctrl
+                )],
+                false,
+                false,
+                true,
+                |_| 0xdf,
+            ),
+            Some(CaptureOutcome::Failed(_))
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_vk_token_matches_win32_constants() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            VK_0, VK_9, VK_A, VK_OEM_1, VK_OEM_2, VK_OEM_3, VK_OEM_4, VK_OEM_5, VK_OEM_6, VK_OEM_7,
+            VK_OEM_8, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PERIOD, VK_OEM_PLUS, VK_Y, VK_Z,
+        };
+
+        assert_eq!(windows_vk_token(VK_0), Some("0"));
+        assert_eq!(windows_vk_token(VK_9), Some("9"));
+        assert_eq!(windows_vk_token(VK_A), Some("a"));
+        assert_eq!(windows_vk_token(VK_Y), Some("y"));
+        assert_eq!(windows_vk_token(VK_Z), Some("z"));
+        assert_eq!(windows_vk_token(VK_OEM_1), Some(";"));
+        assert_eq!(windows_vk_token(VK_OEM_PLUS), Some("="));
+        assert_eq!(windows_vk_token(VK_OEM_COMMA), Some(","));
+        assert_eq!(windows_vk_token(VK_OEM_MINUS), Some("-"));
+        assert_eq!(windows_vk_token(VK_OEM_PERIOD), Some("."));
+        assert_eq!(windows_vk_token(VK_OEM_2), Some("/"));
+        assert_eq!(windows_vk_token(VK_OEM_3), Some("`"));
+        assert_eq!(windows_vk_token(VK_OEM_4), Some("["));
+        assert_eq!(windows_vk_token(VK_OEM_5), Some("\\"));
+        assert_eq!(windows_vk_token(VK_OEM_6), Some("]"));
+        assert_eq!(windows_vk_token(VK_OEM_7), Some("'"));
+        assert_eq!(windows_vk_token(VK_OEM_8), None);
     }
 }

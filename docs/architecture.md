@@ -456,14 +456,21 @@ Alt-Tab MRU ordering intact.
   Audio files, and App, plus Behavior mode) while feature pages, footers, and
   empty states show active shortcuts as crisp inline keycap chips
   (`widgets::hint_line` / `widgets::hint_wrapped` backed by `hotkeys::parts`,
-  with plain-text tooltips formatted without `+` on macOS via `hotkeys::label`)
+  with plain-text tooltips formatted without `+` on macOS via `hotkeys::label`,
+  and Windows OEM keys resolved via `MapVirtualKeyW` so non-US layouts show the
+  printed keycap that `RegisterHotKey` actually triggers on — e.g. `Ctrl+#` on
+  German keyboards for `Ctrl+/`)
   alongside one-click "Edit hotkeys" links. Each hotkey row shows bordered
   tactile `<kbd>` keycap chips ordered consistently (`⇧`, `⌃`, `⌥`, `⌘` on macOS
   with crisp vector symbols for `⇧`, `⌃`, `⌥`, muted when off), a Change button,
   and at the right edge an on/off switch.
   The switch keeps the keys, so switching back on restores them; Change is
   disabled while the hotkey is off, and records in place: "Press keys..." replaces the chips in the
-  accent color and Change turns into Cancel. Leaving the section cancels a
+  accent color and Change turns into Cancel. On Windows, capture maps physical
+  scancodes through `MapVirtualKeyW` so layout-remapped keys (such as QWERTZ
+  `Y`/`Z`, `-`, and `#`) register on the pressed key, and recognizes `AltGr`
+  (which `winit` filters out of `ModifiersChanged`) as `Ctrl+Alt` to match
+  `RegisterHotKey`. Leaving the section cancels a
   running capture. A validation or registration error is red under its row;
   at startup, the hotkeys that could not be registered are also named in one
   line, the app's last problem.
