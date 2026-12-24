@@ -534,9 +534,8 @@ fn show_search(
     );
     let resp = edit_ui.add_sized(
         edit_rect.size(),
-        egui::TextEdit::singleline(&mut state.query)
+        widgets::line_edit(&mut state.query)
             .font(egui::FontId::proportional(15.5))
-            .align(egui::Align2::LEFT_CENTER)
             .frame(egui::Frame::NONE)
             .text_color(p.text)
             .hint_text(RichText::new(i18n::t("launcher.search_hint")).color(p.muted)),

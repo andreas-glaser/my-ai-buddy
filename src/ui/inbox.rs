@@ -763,7 +763,7 @@ fn filter_and_search_bar(ui: &mut Ui, state: &mut InboxState, counts: Counts, da
             }
             let search_w = ui.available_width().clamp(140.0, 240.0);
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut state.search)
+                widgets::line_edit(&mut state.search)
                     .hint_text(i18n::t("inbox.search.placeholder"))
                     .margin(Margin::symmetric(8, 4))
                     .desired_width(search_w),
@@ -1371,7 +1371,7 @@ fn note_card(
                             if let Some(draft) = &mut state.prompting {
                                 let resp = ui.add_enabled(
                                     !voice_recording_this && !state.ai_edit_task.running(),
-                                    egui::TextEdit::singleline(&mut draft.instruction)
+                                    widgets::line_edit(&mut draft.instruction)
                                         .hint_text(i18n::t("inbox.prompt.placeholder"))
                                         .margin(Margin::symmetric(8, 5))
                                         .desired_width(field_w),
@@ -1666,7 +1666,7 @@ fn inline_editor(
     let mut cancel = false;
     if let Some(draft) = &mut state.editing {
         ui.add(
-            egui::TextEdit::singleline(&mut draft.title)
+            widgets::line_edit(&mut draft.title)
                 .hint_text(i18n::t("inbox.editor.title_placeholder"))
                 .desired_width(f32::INFINITY),
         );
@@ -1679,7 +1679,7 @@ fn inline_editor(
         );
         ui.add_space(6.0);
         ui.add(
-            egui::TextEdit::singleline(&mut draft.tags)
+            widgets::line_edit(&mut draft.tags)
                 .hint_text(i18n::t("inbox.editor.tags_placeholder"))
                 .desired_width(f32::INFINITY),
         );

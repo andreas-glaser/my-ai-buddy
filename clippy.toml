@@ -1,2 +1,6 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
+
+disallowed-methods = [
+    { path = "egui::TextEdit::singleline", reason = "use widgets::line_edit, which centres the text" },
+]

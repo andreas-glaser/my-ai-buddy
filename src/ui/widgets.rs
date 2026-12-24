@@ -410,6 +410,14 @@ pub fn error(ui: &mut Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).small().color(ERROR)).wrap());
 }
 
+// Reuse(ui, form, text field): a single-line text field with centred text
+/// A single-line text field. Build every one from this: egui's own default
+/// puts the text at the top of a field that is taller than its line.
+#[expect(clippy::disallowed_methods, reason = "the one place that centres it")]
+pub fn line_edit(value: &mut String) -> TextEdit<'_> {
+    TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER)
+}
+
 /// A single-line field of the wide control width. Returns true when the user
 /// finished editing (Enter or focus loss).
 pub fn text(ui: &mut Ui, value: &mut String, invalid: bool) -> bool {
@@ -418,7 +426,7 @@ pub fn text(ui: &mut Ui, value: &mut String, invalid: bool) -> bool {
 
 /// A single-line field of a given width, for codes and short values.
 pub fn short_text(ui: &mut Ui, value: &mut String, width: f32, invalid: bool) -> bool {
-    let response = ui.add(TextEdit::singleline(value).desired_width(width));
+    let response = ui.add(line_edit(value).desired_width(width));
     if invalid {
         outline_error(ui, response.rect);
     }
@@ -520,7 +528,7 @@ pub fn editable_combo(
             });
         }
         let edit = ui.add(
-            TextEdit::singleline(value)
+            line_edit(value)
                 .id_salt(id)
                 .desired_width(width - CONTROL_HEIGHT - 2.0),
         );
@@ -2644,6 +2652,32 @@ mod tests {
                     left_rects[idx - 1]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn text_sits_in_the_middle_of_a_single_line_field() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, crate::config::AppTheme::System);
+        for typed in ["", "typed"] {
+            let mut value = typed.to_string();
+            let mut field = egui::Rect::NOTHING;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                field = ui.add(line_edit(&mut value).hint_text("hint")).rect;
+            });
+            output.textures_delta.clear();
+            let line = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if !t.galley.is_empty() => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .expect("the field paints its text");
+            let off = line.center().y - field.center().y;
+            assert!(off.abs() <= 0.5, "{typed:?} is {off} px off the middle");
         }
     }
 

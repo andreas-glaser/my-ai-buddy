@@ -405,7 +405,7 @@ impl HistoryView {
                 ];
                 widgets::choice_width(ui, "history-kind", &mut self.kind, &kinds, 156.0);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.query)
+                    widgets::line_edit(&mut self.query)
                         .hint_text(i18n::t("history.filter.search_hint"))
                         .desired_width(ui.available_width()),
                 );

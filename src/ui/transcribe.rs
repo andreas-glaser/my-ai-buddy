@@ -869,7 +869,7 @@ fn follow_up_bar(
                         ui.available_width() - ask_width - 8.0,
                         theme::CONTROL_HEIGHT,
                     ],
-                    egui::TextEdit::singleline(&mut state.question)
+                    widgets::line_edit(&mut state.question)
                         .hint_text(i18n::t("overlays.transcribe.question_hint"))
                         .margin(Margin::symmetric(8, 5)),
                 )

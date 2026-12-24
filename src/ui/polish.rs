@@ -582,7 +582,7 @@ fn refinement_bar(
         let field_w = (ui.available_width() - btn_w - mic_w - 16.0).max(120.0);
         let response = ui.add_enabled(
             can_refine,
-            egui::TextEdit::singleline(&mut state.instruction)
+            widgets::line_edit(&mut state.instruction)
                 .hint_text(i18n::t("overlays.polish.instruction_hint"))
                 .margin(Margin::symmetric(8, 5))
                 .desired_width(field_w),

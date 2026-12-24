@@ -3072,7 +3072,7 @@ fn key_row(rows: &mut Rows<'_>, key: &mut KeyField) -> KeyAction {
             key.toggle_shown(ui.ctx());
         }
         let response = ui.add(
-            egui::TextEdit::singleline(&mut key.input)
+            widgets::line_edit(&mut key.input)
                 .password(!key.shown)
                 .hint_text(match key.stored {
                     Some(true) => i18n::t("settings.api_key.replace_hint"),

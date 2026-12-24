@@ -500,7 +500,7 @@ fn action_bar(
                         (ui.available_width() - ask_width - mic_width - 16.0).max(120.0),
                         theme::CONTROL_HEIGHT,
                     ],
-                    egui::TextEdit::singleline(&mut state.question)
+                    widgets::line_edit(&mut state.question)
                         .hint_text(i18n::t("overlays.image.question_hint"))
                         .margin(Margin::symmetric(8, 5)),
                 )
