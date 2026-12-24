@@ -48,6 +48,8 @@
     "idle_hotkey": "Idle ({key} to dictate)"
   },
   "notices": {
+    "last_text_copied": "Last text copied",
+    "no_last_text": "No text has been written yet",
     "screenshot_copied_saved": "Screenshot copied & saved",
     "screenshot_copied": "Screenshot copied",
     "screenshot_saved": "Screenshot saved",
@@ -73,6 +75,7 @@
     "voice_edit": "Voice edit: {instruction}"
   },
   "errors": {
+    "not_polished": "Not polished: {error}",
     "no_speech": "No speech was detected",
     "no_edit_instruction": "No edit instruction was detected",
     "select_text_for_voice_edit": "Select some text first, then use Voice edit.",

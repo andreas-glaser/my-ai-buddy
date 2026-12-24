@@ -51,6 +51,23 @@ fn with_clipboard<T>(
     action(clipboard).map_err(|e| format!("Clipboard error: {e}"))
 }
 
+/// The last text written into an app, in memory only: a paste that lands
+/// nowhere looks like any other, so the text must stay within reach.
+static LAST_TEXT: Mutex<Option<String>> = Mutex::new(None);
+
+fn remember_text(text: &str) {
+    *LAST_TEXT.lock().unwrap_or_else(|p| p.into_inner()) = Some(text.to_string());
+}
+
+/// Copies the last text written into an app; `false` when there is none yet.
+pub fn copy_last() -> Result<bool, String> {
+    let last = LAST_TEXT.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    match last {
+        Some(text) => copy_text(&text).map(|()| true),
+        None => Ok(false),
+    }
+}
+
 pub fn copy_text(text: &str) -> Result<(), String> {
     GENERATION.fetch_add(1, Ordering::SeqCst);
     // The user asked for this text on the clipboard: nothing is put back.
@@ -75,6 +92,7 @@ pub fn copy_image(width: usize, height: usize, rgba: &[u8]) -> Result<(), String
 /// shortcut into another one and lose the text, so it waits for their release;
 /// `cancel` ends that wait.
 pub fn deliver(text: &str, config: &OutputConfig, cancel: &AtomicBool) -> Result<Delivery, String> {
+    remember_text(text);
     if config.method != OutputMethod::Clipboard && !keys_lifted(cancel, wait_for_modifiers_release)
     {
         if cancel.load(Ordering::Relaxed) {
@@ -245,6 +263,7 @@ fn focus_is_ours(names: &[String]) -> bool {
 /// in the user's app, so the paste never lands in our own window. If focus
 /// does not come back in time the text is only copied.
 pub fn deliver_after_focus_leaves(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
+    remember_text(text);
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         // Let the closing Polish / Image / Ask viewport tear down on the next
@@ -816,6 +835,17 @@ mod tests {
             }),
             "cancelled while waiting: nothing is pasted"
         );
+    }
+
+    #[test]
+    fn a_text_that_never_arrived_is_remembered() {
+        let config = OutputConfig {
+            method: OutputMethod::Paste,
+            ..OutputConfig::default()
+        };
+        // Cancelled, so the test touches neither the clipboard nor the keyboard.
+        assert!(deliver("lost words", &config, &AtomicBool::new(true)).is_err());
+        assert_eq!(LAST_TEXT.lock().unwrap().as_deref(), Some("lost words"));
     }
 
     #[test]

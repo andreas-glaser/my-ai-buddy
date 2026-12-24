@@ -48,6 +48,8 @@
     "idle_hotkey": "Bereit ({key} zum Diktieren)"
   },
   "notices": {
+    "last_text_copied": "Letzter Text kopiert",
+    "no_last_text": "Es wurde noch kein Text geschrieben",
     "screenshot_copied_saved": "Bildschirmfoto kopiert & gespeichert",
     "screenshot_copied": "Bildschirmfoto kopiert",
     "screenshot_saved": "Bildschirmfoto gespeichert",
@@ -73,6 +75,7 @@
     "voice_edit": "Sprachbearbeitung: {instruction}"
   },
   "errors": {
+    "not_polished": "Nicht überarbeitet: {error}",
     "no_speech": "Es wurde keine Sprache erkannt",
     "no_edit_instruction": "Es wurde keine Bearbeitungsanweisung erkannt",
     "select_text_for_voice_edit": "Markiere zuerst etwas Text und nutze dann die Sprachbearbeitung.",

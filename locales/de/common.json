@@ -62,7 +62,8 @@
     "shortcuts": "Tastenkürzel-Übersicht",
     "settings": "Einstellungen",
     "quit": "Beenden",
-    "retry": "Letzte fehlgeschlagene Aufnahme erneut senden"
+    "retry": "Letzte fehlgeschlagene Aufnahme erneut senden",
+    "copy_last": "Letzten Text kopieren"
   },
   "language": {
     "follow_system": "Systemsprache ({language})"

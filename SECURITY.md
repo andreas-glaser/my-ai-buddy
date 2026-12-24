@@ -41,7 +41,8 @@ Only the latest release receives security fixes.
   your document. It records nothing.
 - **Recordings** for dictation, Ask, Translate, Voice edit, and Voice Inbox stay in memory (the last three that
   failed or were cancelled until you retry them or quit) and are never
-  written to disk.
+  written to disk. Their transcripts and the last text written into an app (for
+  **Copy last text** in the tray) are kept in memory the same way.
 - **Screenshots** taken with the screenshot hotkeys are saved as PNG files to
   `~/Pictures/Screenshots` (or the folder you choose) when "Save to file" is on,
   which is the default, and copied to the clipboard.

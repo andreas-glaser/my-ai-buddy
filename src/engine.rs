@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use crate::audio::{self, Recorder};
 use crate::audio_file;
-use crate::config::{Config, HotkeyMode};
+use crate::config::{Config, HotkeyMode, SttConfig};
 use crate::http::Timeouts;
 use crate::output::{self, Delivery};
 use crate::pick;
@@ -228,6 +228,10 @@ pub enum Command {
     },
     /// Updates the pending label on the active Polish session once speech is transcribed.
     PolishPending(u64, String),
+    /// From a job: what the recording says, kept so a retry need not transcribe again.
+    Transcribed(u64, Transcribed),
+    /// Copies the last text written into an app (tray).
+    CopyLastText,
     /// Records an archived Voice Inbox note in local stats.
     RecordInboxArchived,
     /// From the Voice Inbox window: toggle voice recording to speak edits for a specific note.
@@ -666,6 +670,10 @@ impl Shared {
 #[derive(Debug)]
 pub enum Outcome {
     Delivered(Delivery),
+    /// Dictation delivered as spoken, because the language model failed.
+    Unpolished {
+        error: String,
+    },
     Answer {
         question: String,
         answer: String,
@@ -729,6 +737,8 @@ struct Job {
     config: Config,
     keys: Keys,
     samples: Arc<[i16]>,
+    /// From an earlier try.
+    transcript: Option<Transcribed>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -1076,49 +1086,111 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn run_job(
-    job: &Job,
-    stage: &dyn Fn(Stage),
-    // Wakes the History and Stats views after a job is saved.
-    data_changed: &dyn Fn(),
-) -> Result<Outcome, JobError> {
-    let cancelled = || job.cancel.load(Ordering::Relaxed);
+/// What a recording says, with how it was sent and the settings that read it.
+#[derive(Debug, Clone)]
+pub struct Transcribed {
+    text: String,
+    upload: history::Upload,
+    took: Duration,
+    by: SttConfig,
+}
+
+impl Transcribed {
+    /// Whether `stt` would ask the same model the same thing. The upload format
+    /// does not matter: both are lossless.
+    fn still_valid(&self, stt: &SttConfig) -> bool {
+        self.by.base_url == stt.base_url
+            && self.by.model == stt.model
+            && self.by.language == stt.language
+    }
+}
+
+/// Transcribes a recording, or returns `known` when an earlier try already did.
+/// A new transcript goes to the engine at once, so it outlives a later failure.
+fn transcribe(
+    link: &JobLink,
+    config: &Config,
+    keys: &Keys,
+    samples: &[i16],
+    known: Option<&Transcribed>,
+    on_uploaded: impl FnOnce(),
+) -> Result<Transcribed, String> {
+    if let Some(known) = known.filter(|known| known.still_valid(&config.stt)) {
+        log::info!("reusing the transcript of an earlier try");
+        return Ok(known.clone());
+    }
+    link.stage(Stage::Uploading);
     let started = Instant::now();
+    let uploaded_at = std::cell::Cell::new(None::<Instant>);
+    let (text, upload) = stt::transcribe_recording(
+        &stt::Server {
+            base_url: &config.stt.base_url,
+            model: &config.stt.model,
+            language: &config.stt.language,
+            api_key: keys.stt.as_deref(),
+        },
+        samples,
+        config.stt.upload_format,
+        || {
+            uploaded_at.set(Some(Instant::now()));
+            on_uploaded();
+            link.stage(Stage::Transcribing);
+        },
+    )?;
+    let took = started.elapsed();
+    let upload_took = uploaded_at
+        .get()
+        .map(|at| at.saturating_duration_since(started))
+        .unwrap_or(Duration::ZERO);
+    log::info!(
+        "transcription finished in {took:?} (upload {upload_took:?}, server {:?}, {} chars)",
+        took.saturating_sub(upload_took),
+        text.chars().count()
+    );
+    let transcribed = Transcribed {
+        text,
+        upload,
+        took,
+        by: config.stt.clone(),
+    };
+    if !transcribed.text.trim().is_empty() {
+        link.send(Command::Transcribed(link.id, transcribed.clone()));
+    }
+    Ok(transcribed)
+}
+
+/// What to deliver when the language model fails: dictation as it was spoken,
+/// with the reason. A translation has nothing to fall back on.
+fn without_model(role: Role, transcript: &str, error: String) -> Result<(String, String), String> {
+    if role == Role::Dictation {
+        Ok((transcript.to_string(), error))
+    } else {
+        Err(error)
+    }
+}
+
+fn run_job(job: &Job, link: &JobLink) -> Result<Outcome, JobError> {
+    let cancelled = || job.cancel.load(Ordering::Relaxed);
+    let stage = |stage| link.stage(stage);
     let timings = |transcribe: Duration, llm: Option<Duration>| history::Timings {
         audio_ms: job.audio_ms,
         transcribe_ms: millis(transcribe),
         llm_ms: llm.map(millis),
         total_ms: millis(job.stopped_at.elapsed()),
     };
-    stage(Stage::Uploading);
-    let uploaded_at = std::cell::Cell::new(None::<Instant>);
-    let (transcript, upload) = stt::transcribe_recording(
-        &stt::Server {
-            base_url: &job.config.stt.base_url,
-            model: &job.config.stt.model,
-            language: &job.config.stt.language,
-            api_key: job.keys.stt.as_deref(),
-        },
+    let Transcribed {
+        text: transcript,
+        upload,
+        took: transcribe_took,
+        ..
+    } = transcribe(
+        link,
+        &job.config,
+        &job.keys,
         &job.samples,
-        job.config.stt.upload_format,
-        || {
-            uploaded_at.set(Some(Instant::now()));
-            stage(Stage::Transcribing);
-        },
+        job.transcript.as_ref(),
+        || {},
     )?;
-    let transcribe_took = started.elapsed();
-    let upload_took = uploaded_at
-        .get()
-        .map(|at| at.saturating_duration_since(started))
-        .unwrap_or(Duration::ZERO);
-    let server_took = transcribe_took.saturating_sub(upload_took);
-    log::info!(
-        "transcription finished in {:?} (upload {:?}, server {:?}, {} chars)",
-        transcribe_took,
-        upload_took,
-        server_took,
-        transcript.chars().count()
-    );
     if transcript.is_empty() {
         return Err(i18n::t("engine.errors.no_speech").to_string().into());
     }
@@ -1128,6 +1200,7 @@ fn run_job(
     let server = llm_server(&job.config, &job.keys);
     let style = job.config.polish_style();
     let mut llm_took = None;
+    let mut unpolished = None;
     let mut usage = llm::Usage::default();
     let text = match job.role {
         Role::Dictation if !job.config.polish.enabled => transcript.clone(),
@@ -1136,16 +1209,24 @@ fn run_job(
             let target = (job.role == Role::Translate)
                 .then_some(job.config.translate.target_language.as_str());
             let started = Instant::now();
-            let completion = llm::complete(
+            match llm::complete(
                 &server,
                 &llm::polish_system_prompt(style, target),
                 &llm::polish_user_message(&transcript, target),
                 Timeouts::LLM,
-            )?;
-            llm_took = Some(started.elapsed());
-            log::info!("language model finished in {:?}", started.elapsed());
-            usage = completion.usage;
-            completion.text
+            ) {
+                Ok(completion) => {
+                    llm_took = Some(started.elapsed());
+                    log::info!("language model finished in {:?}", started.elapsed());
+                    usage = completion.usage;
+                    completion.text
+                }
+                Err(error) => {
+                    let (spoken, error) = without_model(job.role, &transcript, error)?;
+                    unpolished = Some(error);
+                    spoken
+                }
+            }
         }
         Role::ReadAloud
         | Role::Transcribe
@@ -1240,7 +1321,7 @@ fn run_job(
                 let _ = history::Store::open()
                     .and_then(|s| s.append(&entry, job.config.history.max_entries as usize));
             }
-            data_changed();
+            link.data_changed();
             return Ok(Outcome::InboxSaved {
                 note_id: note.id,
                 title: note.title,
@@ -1346,7 +1427,7 @@ fn run_job(
                 },
                 completion.usage,
             );
-            data_changed();
+            link.data_changed();
             return Ok(Outcome::Answer {
                 question: transcript,
                 answer,
@@ -1376,8 +1457,12 @@ fn run_job(
         },
         usage,
     );
-    data_changed();
-    Ok(Outcome::Delivered(delivery?))
+    link.data_changed();
+    let delivery = delivery?;
+    Ok(match unpolished {
+        Some(error) => Outcome::Unpolished { error },
+        None => Outcome::Delivered(delivery),
+    })
 }
 
 enum ImageSource {
@@ -1395,6 +1480,8 @@ enum ImageAsk {
     Spoken {
         samples: Arc<[i16]>,
         audio_ms: u64,
+        /// From an earlier try.
+        transcript: Option<Box<Transcribed>>,
     },
 }
 
@@ -1494,23 +1581,27 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
     let started = Instant::now();
     let (request, audio_ms, transcribe_took, upload) = match &job.ask {
         ImageAsk::Request(request) => (request.clone(), 0, Duration::ZERO, None),
-        ImageAsk::Spoken { samples, audio_ms } => {
-            link.stage(Stage::Uploading);
-            let (question, upload) = stt::transcribe_recording(
-                &stt::Server {
-                    base_url: &job.config.stt.base_url,
-                    model: &job.config.stt.model,
-                    language: &job.config.stt.language,
-                    api_key: job.keys.stt.as_deref(),
-                },
+        ImageAsk::Spoken {
+            samples,
+            audio_ms,
+            transcript,
+        } => {
+            let Transcribed {
+                text: question,
+                upload,
+                took,
+                ..
+            } = transcribe(
+                link,
+                &job.config,
+                &job.keys,
                 samples,
-                job.config.stt.upload_format,
+                transcript.as_deref(),
                 || {
                     link.send(Command::ImagePending(
                         link.id,
                         i18n::t("engine.pending.transcribing_question").into(),
                     ));
-                    link.stage(Stage::Transcribing);
                 },
             )?;
             if question.is_empty() {
@@ -1519,7 +1610,7 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
             (
                 llm::ImageRequest::Question(question),
                 *audio_ms,
-                started.elapsed(),
+                took,
                 Some(upload),
             )
         }
@@ -1730,6 +1821,8 @@ fn run_polish_job(job: &PolishJob, link: &JobLink) -> Result<Outcome, JobError> 
 struct VoiceEditJob {
     selected: String,
     samples: Arc<[i16]>,
+    /// From an earlier try.
+    transcript: Option<Transcribed>,
     audio_ms: u64,
     stopped_at: Instant,
     config: Config,
@@ -1750,20 +1843,19 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
     if cancelled() {
         return Err("Cancelled".to_string().into());
     }
-    let started = Instant::now();
-    link.stage(Stage::Uploading);
-    let (instruction, upload) = stt::transcribe_recording(
-        &stt::Server {
-            base_url: &job.config.stt.base_url,
-            model: &job.config.stt.model,
-            language: &job.config.stt.language,
-            api_key: job.keys.stt.as_deref(),
-        },
+    let Transcribed {
+        text: instruction,
+        upload,
+        took: transcribe_took,
+        ..
+    } = transcribe(
+        link,
+        &job.config,
+        &job.keys,
         &job.samples,
-        job.config.stt.upload_format,
-        || link.stage(Stage::Transcribing),
+        job.transcript.as_ref(),
+        || {},
     )?;
-    let transcribe_took = started.elapsed();
     if instruction.trim().is_empty() {
         return Err(i18n::t("engine.errors.no_edit_instruction")
             .to_string()
@@ -1845,6 +1937,8 @@ struct PolishVoiceRefineJob {
     revisions: Vec<PolishRevision>,
     current_text: Option<String>,
     samples: Arc<[i16]>,
+    /// From an earlier try.
+    transcript: Option<Transcribed>,
     audio_ms: u64,
     stopped_at: Instant,
     config: Config,
@@ -1861,20 +1955,19 @@ fn run_polish_voice_refine_job(
     if cancelled() {
         return Err("Cancelled".to_string().into());
     }
-    let started = Instant::now();
-    link.stage(Stage::Uploading);
-    let (instruction, upload) = stt::transcribe_recording(
-        &stt::Server {
-            base_url: &job.config.stt.base_url,
-            model: &job.config.stt.model,
-            language: &job.config.stt.language,
-            api_key: job.keys.stt.as_deref(),
-        },
+    let Transcribed {
+        text: instruction,
+        upload,
+        took: transcribe_took,
+        ..
+    } = transcribe(
+        link,
+        &job.config,
+        &job.keys,
         &job.samples,
-        job.config.stt.upload_format,
-        || link.stage(Stage::Transcribing),
+        job.transcript.as_ref(),
+        || {},
     )?;
-    let transcribe_took = started.elapsed();
     let instruction = instruction.trim().to_string();
     if instruction.is_empty() {
         return Err(i18n::t("engine.errors.no_edit_instruction")
@@ -1940,6 +2033,8 @@ fn run_polish_voice_refine_job(
 struct InboxVoiceEditJob {
     note_id: String,
     samples: Arc<[i16]>,
+    /// From an earlier try.
+    transcript: Option<Transcribed>,
     audio_ms: u64,
     stopped_at: Instant,
     config: Config,
@@ -1953,20 +2048,19 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
     if cancelled() {
         return Err("Cancelled".to_string().into());
     }
-    let started = Instant::now();
-    link.stage(Stage::Uploading);
-    let (instruction, upload) = stt::transcribe_recording(
-        &stt::Server {
-            base_url: &job.config.stt.base_url,
-            model: &job.config.stt.model,
-            language: &job.config.stt.language,
-            api_key: job.keys.stt.as_deref(),
-        },
+    let Transcribed {
+        text: instruction,
+        upload,
+        took: transcribe_took,
+        ..
+    } = transcribe(
+        link,
+        &job.config,
+        &job.keys,
         &job.samples,
-        job.config.stt.upload_format,
-        || link.stage(Stage::Transcribing),
+        job.transcript.as_ref(),
+        || {},
     )?;
-    let transcribe_took = started.elapsed();
     let instruction = instruction.trim().to_string();
     if instruction.is_empty() {
         return Err(i18n::t("engine.errors.no_edit_instruction")
@@ -2138,6 +2232,8 @@ const KEEP_CANCELLED_MS: u64 = 5000;
 struct Take {
     role: Role,
     samples: Arc<[i16]>,
+    /// What it says, once a try got that far.
+    transcript: Option<Transcribed>,
     /// The hand-edited draft a spoken Polish refinement works on.
     draft: Option<String>,
     /// The text a voice edit changes.
@@ -2349,6 +2445,14 @@ impl Engine {
                 }
             }
             Command::RetryRecording => self.retry_recording(),
+            Command::Transcribed(id, transcript) => {
+                if matches!(self.state, State::Busy { id: current, .. } if current == id)
+                    && let Some(take) = &mut self.in_flight
+                {
+                    take.transcript = Some(transcript);
+                }
+            }
+            Command::CopyLastText => self.copy_last_text(),
             Command::Config(config) => {
                 let need_keys = (self.config.llm_shares_stt_server()
                     && !config.llm_shares_stt_server())
@@ -2737,9 +2841,17 @@ impl Engine {
             draft,
             selection,
             note,
+            transcript,
             ..
         } = take;
-        let stopped_at = Instant::now();
+        // A reused transcript still took its time: without it the totals, and the
+        // fastest turnaround in the stats, would be too short.
+        let reused = transcript
+            .as_ref()
+            .filter(|t| t.still_valid(&self.config.stt))
+            .map_or(Duration::ZERO, |t| t.took);
+        let now = Instant::now();
+        let stopped_at = now.checked_sub(reused).unwrap_or(now);
         let since = Instant::now();
         // While the image window shows a picture, Ask is about that picture.
         if role == Role::Ask
@@ -2751,7 +2863,11 @@ impl Engine {
             });
             self.start_image_job(
                 ImageSource::Picture(Arc::clone(&session.picture)),
-                ImageAsk::Spoken { samples, audio_ms },
+                ImageAsk::Spoken {
+                    samples,
+                    audio_ms,
+                    transcript: transcript.map(Box::new),
+                },
                 session,
                 Phase::Uploading {
                     role: Role::Image,
@@ -2783,6 +2899,7 @@ impl Engine {
                             revisions: session.revisions,
                             current_text: draft,
                             samples,
+                            transcript,
                             audio_ms,
                             stopped_at,
                             config,
@@ -2811,6 +2928,7 @@ impl Engine {
                     let job = VoiceEditJob {
                         selected,
                         samples,
+                        transcript,
                         audio_ms,
                         stopped_at,
                         config,
@@ -2838,6 +2956,7 @@ impl Engine {
                     let job = InboxVoiceEditJob {
                         note_id,
                         samples,
+                        transcript,
                         audio_ms,
                         stopped_at,
                         config,
@@ -2862,9 +2981,10 @@ impl Engine {
                     config,
                     keys,
                     samples,
+                    transcript,
                     cancel,
                 };
-                run_job(&job, &|stage| link.stage(stage), &|| link.data_changed())
+                run_job(&job, link)
             },
         );
     }
@@ -3578,6 +3698,7 @@ impl Engine {
         Take {
             role,
             samples: samples.into(),
+            transcript: None,
             draft: self.voice_edit_polish_draft.take(),
             selection: self.voice_edit_selection.take(),
             note: self.inbox_edit_note.take(),
@@ -3625,6 +3746,23 @@ impl Engine {
             }
             self.send_take(take);
         }
+    }
+
+    /// The way back to a text that was pasted into nothing: an app cannot see
+    /// whether its paste arrived.
+    fn copy_last_text(&mut self) {
+        let text = match output::copy_last() {
+            Ok(true) => i18n::t("engine.notices.last_text_copied"),
+            Ok(false) => i18n::t("engine.notices.no_last_text"),
+            Err(e) => return self.fail(e),
+        };
+        self.shared.update(|s| {
+            s.notice = Some(Notice {
+                text: text.into(),
+                at: Instant::now(),
+                kind: NoticeKind::Info,
+            });
+        });
     }
 
     /// Stops whatever runs and drops its recording.
@@ -3779,6 +3917,9 @@ impl Engine {
                 if let Some(text) = read {
                     self.start_reading(Some(text), None);
                 }
+            }
+            Ok(Outcome::Unpolished { error }) => {
+                self.fail(i18n::tf("engine.errors.not_polished", &[("error", &error)]));
             }
             Ok(Outcome::InboxSaved { note_id, title }) => {
                 self.shared.update(|s| {
@@ -5019,6 +5160,71 @@ mod tests {
             Some(audio::TARGET_RATE as usize),
             "kept again, whole"
         );
+    }
+
+    #[test]
+    fn retry_reuses_the_transcript_until_the_speech_settings_change() {
+        let (mut engine, rx) = engine();
+        // Nothing listens there: which server fails tells how far the job got.
+        engine.config.stt.base_url = "http://127.0.0.1:1/v1".into();
+        engine.config.stt.model = "whisper".into();
+        engine.config.llm.same_server = false;
+        engine.config.llm.base_url = "http://127.0.0.1:1/v1".into();
+        engine.config.llm.model = "qwen".into();
+        busy_with_take(&mut engine, 1, Role::Translate, 1);
+        engine.next_job = 2;
+        let transcript = Transcribed {
+            text: "good morning".into(),
+            upload: UPLOAD,
+            took: Duration::from_millis(500),
+            by: engine.config.stt.clone(),
+        };
+        engine.handle(Command::Transcribed(9, transcript.clone()));
+        assert!(
+            engine.in_flight.as_ref().unwrap().transcript.is_none(),
+            "another job's transcript"
+        );
+        engine.handle(Command::Transcribed(1, transcript));
+        engine.on_done(1, Err("model down".to_string().into()));
+
+        let retry = |engine: &mut Engine| {
+            engine.handle(Command::RetryRecording);
+            while matches!(engine.state, State::Busy { .. }) {
+                let command = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+                engine.handle(command);
+            }
+            engine.shared.status().last_error.unwrap()
+        };
+        let error = retry(&mut engine);
+        assert!(error.contains(llm::SERVICE), "{error}");
+        engine.config.stt.language = "de".into();
+        let error = retry(&mut engine);
+        assert!(error.contains(stt::SERVICE), "{error}");
+        assert_eq!(engine.kept.len(), 1, "still kept");
+    }
+
+    #[test]
+    fn dictation_falls_back_to_the_spoken_words_but_a_translation_fails() {
+        assert_eq!(
+            without_model(Role::Dictation, "um hello", "down".into()),
+            Ok(("um hello".into(), "down".into()))
+        );
+        assert_eq!(
+            without_model(Role::Translate, "um hello", "down".into()),
+            Err("down".into())
+        );
+        let (mut engine, _rx) = engine();
+        busy_with_take(&mut engine, 1, Role::Dictation, 6);
+        engine.on_done(
+            1,
+            Ok(Outcome::Unpolished {
+                error: "down".into(),
+            }),
+        );
+        assert!(engine.kept.is_empty(), "the text arrived");
+        let status = engine.shared.status();
+        assert_eq!(status.last_error.as_deref(), Some("Not polished: down"));
+        assert_eq!(status.notice.map(|n| n.kind), Some(NoticeKind::Error));
     }
 
     #[test]

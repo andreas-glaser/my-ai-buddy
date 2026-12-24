@@ -251,13 +251,23 @@ paste as another shortcut and lose the text. If the keys stay down, the text is
 copied and an error says so. The history entry is written whether or not the
 paste worked.
 
+An app cannot see whether its paste arrived, so the last text written into an
+app is remembered in memory until quit; "Copy last text" in the tray copies it
+(`output::copy_last`).
+
+When the language model fails, dictation is delivered as it was spoken and the
+pill says that it was not polished. Translate and the other uses fail instead,
+as they have nothing to fall back on.
+
 A recording whose job fails (no answer from a server, a refused request, a
 failed paste) is kept in memory, as is one of 5 seconds or more that the user
 cancels. After 15 seconds in one stage the pill says that Cancel keeps the recording,
 when it does. The newest three are kept until they succeed or the app quits. Retry
 in the pill, the tray ("Retry last failed recording"), or Settings → General
 sends the newest again with the current settings, so a changed server, model,
-or format applies. A spoken Polish refinement goes with its window. A second launch of the
+or format applies. If the failed try got as far as a transcript, the retry reuses
+it and does not send the audio again, unless the speech server, model, or
+language changed. A spoken Polish refinement goes with its window. A second launch of the
 app opens the running instance's Settings window instead of starting again.
 In `auto` mode the hold is measured from the moment the engine receives the
 press, so the time the microphone takes to open counts toward it.
@@ -692,7 +702,8 @@ The tray menu is grouped by separators: Launcher, Voice command, Dictation
 (start or stop), Ask, Translate, Polish selected text, Voice edit selection,
 Capture voice note, Voice Inbox; Read a screen area, Read full screen, Image
 window, Screenshot area, Full screen screenshot; Transcribe audio file; Read
-aloud (start or stop), Read aloud window; Cancel (which also stops reading);
+aloud (start or stop), Read aloud window; Cancel (which also stops
+reading), Retry last failed recording, Copy last text;
 Keyboard shortcuts, Settings; Quit. Left click opens Settings where the platform reports clicks (macOS; the
 Linux AppIndicator protocol does not). The icon is the dark logo; while
 recording, busy, or after an error (for about 3 seconds) a red, blue, or amber

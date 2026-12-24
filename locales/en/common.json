@@ -62,7 +62,8 @@
     "shortcuts": "Shortcuts cheat sheet",
     "settings": "Settings",
     "quit": "Quit",
-    "retry": "Retry last failed recording"
+    "retry": "Retry last failed recording",
+    "copy_last": "Copy last text"
   },
   "language": {
     "follow_system": "Follow system ({language})"

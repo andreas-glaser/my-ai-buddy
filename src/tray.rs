@@ -33,6 +33,7 @@ const ID_READ: &str = "read";
 const ID_READER: &str = "reader";
 const ID_CANCEL: &str = "cancel";
 const ID_RETRY: &str = "retry";
+const ID_COPY_LAST: &str = "copy-last";
 const ID_SHORTCUTS: &str = "shortcuts";
 const ID_SETTINGS: &str = "settings";
 const ID_QUIT: &str = "quit";
@@ -95,6 +96,7 @@ fn menu() -> Result<Menu, String> {
     let reader = item(ID_READER, i18n::t("common.tray.reader"));
     let cancel = item(ID_CANCEL, i18n::t("common.tray.cancel"));
     let retry = item(ID_RETRY, i18n::t("common.tray.retry"));
+    let copy_last = item(ID_COPY_LAST, i18n::t("common.tray.copy_last"));
     let shortcuts = item(ID_SHORTCUTS, i18n::t("common.tray.shortcuts"));
     let settings = item(ID_SETTINGS, i18n::t("common.tray.settings"));
     let quit = item(ID_QUIT, i18n::t("common.tray.quit"));
@@ -127,6 +129,7 @@ fn menu() -> Result<Menu, String> {
         &sep_cancel,
         &cancel,
         &retry,
+        &copy_last,
         &sep_settings,
         &shortcuts,
         &settings,
@@ -163,6 +166,7 @@ fn handle_menu(shared: &Shared, id: &str) {
         ID_READER => shared.request_ui(UiRequest::ShowReader),
         ID_CANCEL => shared.send(Command::Cancel),
         ID_RETRY => shared.send(Command::RetryRecording),
+        ID_COPY_LAST => shared.send(Command::CopyLastText),
         ID_SHORTCUTS => shared.request_ui(UiRequest::ToggleShortcuts),
         ID_SETTINGS => shared.request_ui(UiRequest::ShowSettings),
         ID_QUIT => shared.request_ui(UiRequest::Quit),
