@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-24
+
 - Recordings are no longer lost:
   - When a server does not answer, a request fails, or you cancel a recording of 5 seconds or more, the recording is kept in memory (the last three, until you quit). **Retry** in the status pill, the tray, or **Settings → General** sends it again with your current settings.
   - When a server takes longer than 15 seconds, the pill says that Cancel keeps the recording.

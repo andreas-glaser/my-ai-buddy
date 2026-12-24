@@ -1,6 +1,6 @@
 [package]
 name = "my-ai-buddy"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2024"
 rust-version = "1.100"
 description = "Native desktop AI assistant: app launcher, voice commands, voice typing, Voice Inbox, Ask, Translate, Polish & voice edits, images, and read aloud on the AI servers you choose"
