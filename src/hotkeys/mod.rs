@@ -22,6 +22,8 @@ pub use x11::{Capture, Hotkeys};
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod global;
+#[cfg(target_os = "windows")]
+mod held_key;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use global::{Capture, Hotkeys};
 

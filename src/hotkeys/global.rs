@@ -158,6 +158,32 @@ pub(super) fn windows_oem_vk(raw: u32) -> Option<u16> {
     })
 }
 
+/// The Windows virtual-key code of a hotkey's key, for every key `code_for` knows.
+#[cfg(any(target_os = "windows", test))]
+fn windows_vk(raw: u32) -> Option<u16> {
+    Some(match raw {
+        0x61..=0x7a => (raw - 0x20) as u16,              // VK_A..=VK_Z
+        0x30..=0x39 => raw as u16,                       // VK_0..=VK_9
+        0xffbe..=0xffd1 => (raw - 0xffbe) as u16 + 0x70, // VK_F1..=VK_F20
+        0x20 => 0x20,                                    // VK_SPACE
+        0xff0d => 0x0D,                                  // VK_RETURN
+        0xff09 => 0x09,                                  // VK_TAB
+        0xff1b => 0x1B,                                  // VK_ESCAPE
+        0xff08 => 0x08,                                  // VK_BACK
+        0xffff => 0x2E,                                  // VK_DELETE
+        0xff63 => 0x2D,                                  // VK_INSERT
+        0xff50 => 0x24,                                  // VK_HOME
+        0xff57 => 0x23,                                  // VK_END
+        0xff55 => 0x21,                                  // VK_PRIOR
+        0xff56 => 0x22,                                  // VK_NEXT
+        0xff51 => 0x25,                                  // VK_LEFT
+        0xff52 => 0x26,                                  // VK_UP
+        0xff53 => 0x27,                                  // VK_RIGHT
+        0xff54 => 0x28,                                  // VK_DOWN
+        _ => return windows_oem_vk(raw),
+    })
+}
+
 /// Converts a `MapVirtualKeyW(..., MAPVK_VK_TO_CHAR)` result into a printable
 /// keycap label for the active keyboard layout.
 #[cfg(any(target_os = "windows", test))]
@@ -200,6 +226,9 @@ pub struct Hotkeys {
     registered: Vec<HotKey>,
     wanted: Vec<(Role, HotKey)>,
     roles: Arc<Mutex<HashMap<u32, Role>>>,
+    /// The virtual key of each hotkey id, to hold back its repeats.
+    #[cfg(target_os = "windows")]
+    keys: Arc<Mutex<HashMap<u32, u16>>>,
 }
 
 impl Hotkeys {
@@ -208,6 +237,10 @@ impl Hotkeys {
             .map_err(|e| format!("Global hotkeys are unavailable: {e}"))?;
         let roles: Arc<Mutex<HashMap<u32, Role>>> = Arc::default();
         let thread_roles = Arc::clone(&roles);
+        #[cfg(target_os = "windows")]
+        let keys: Arc<Mutex<HashMap<u32, u16>>> = Arc::default();
+        #[cfg(target_os = "windows")]
+        let thread_keys = Arc::clone(&keys);
         std::thread::Builder::new()
             .name("hotkeys".into())
             .spawn(move || {
@@ -217,6 +250,15 @@ impl Hotkeys {
                         .ok()
                         .and_then(|map| map.get(&event.id).copied());
                     let Some(role) = role else { continue };
+                    #[cfg(target_os = "windows")]
+                    if event.state == HotKeyState::Pressed
+                        && let Some(vk) = thread_keys
+                            .lock()
+                            .ok()
+                            .and_then(|map| map.get(&event.id).copied())
+                    {
+                        super::held_key::swallow_until_released(vk);
+                    }
                     let command = match event.state {
                         HotKeyState::Pressed => Command::Press(role),
                         HotKeyState::Released => Command::Release(role),
@@ -232,6 +274,8 @@ impl Hotkeys {
             registered: Vec::new(),
             wanted: Vec::new(),
             roles,
+            #[cfg(target_os = "windows")]
+            keys,
         })
     }
 
@@ -268,8 +312,18 @@ impl Hotkeys {
             if text.is_empty() {
                 continue;
             }
-            match super::parse(text).and_then(|spec| to_global_hotkey(&spec)) {
-                Ok(hotkey) => self.wanted.push((role, hotkey)),
+            let spec = super::parse(text);
+            match spec.and_then(|spec| Ok((to_global_hotkey(&spec)?, spec))) {
+                Ok((hotkey, _spec)) => {
+                    #[cfg(target_os = "windows")]
+                    if let KeySpec::Sym(raw) = _spec.key
+                        && let Some(vk) = windows_vk(raw)
+                        && let Ok(mut keys) = self.keys.lock()
+                    {
+                        keys.insert(hotkey.id(), vk);
+                    }
+                    self.wanted.push((role, hotkey));
+                }
                 Err(e) => errors.push((role, e)),
             }
         }
@@ -372,6 +426,19 @@ mod tests {
         assert!(super::super::parse("keycode:201").is_err());
         assert!(super::super::parse("Shift+Super+XF86TouchpadOff").is_err());
         assert!(super::super::parse("Super+F23").is_err());
+    }
+
+    #[test]
+    fn every_hotkey_key_has_a_windows_virtual_key() {
+        let keys: Vec<(u32, u16)> = (0..=0xffff)
+            .filter(|raw| code_for(*raw).is_some())
+            .map(|raw| (raw, windows_vk(raw).unwrap_or_else(|| panic!("{raw:#x}"))))
+            .collect();
+        let distinct: std::collections::HashSet<u16> = keys.iter().map(|(_, vk)| *vk).collect();
+        assert_eq!(distinct.len(), keys.len(), "no two keys share a code");
+        assert_eq!(windows_vk(' ' as u32), Some(0x20));
+        assert_eq!(windows_vk('a' as u32), Some(0x41));
+        assert_eq!(windows_vk(0xffd1), Some(0x83)); // F20
     }
 
     #[test]
