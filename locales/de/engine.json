@@ -53,7 +53,10 @@
     "screenshot_saved": "Bildschirmfoto gespeichert",
     "screenshot_captured": "Bildschirmfoto aufgenommen",
     "edit_applied": "Änderung angewendet",
-    "note_updated": "Aktualisiert: {title}"
+    "note_updated": "Aktualisiert: {title}",
+    "cancelled_kept": "Die Aufnahme bleibt bis zum Beenden erhalten",
+    "nothing_to_retry": "Es gibt keine Aufnahme zum erneuten Senden",
+    "limit_reached": "Zeitlimit erreicht ({length}); änderbar in den Einstellungen"
   },
   "pending": {
     "uploading_question": "Deine Frage wird hochgeladen…",

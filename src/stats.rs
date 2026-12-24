@@ -64,6 +64,8 @@ pub struct Stats {
     /// Total recording length.
     pub audio_ms: u64,
     pub longest_recording_ms: u64,
+    /// Size of the recordings sent to the speech-to-text server, as sent.
+    pub uploaded_bytes: u64,
     pub transcribe_ms: u64,
     /// Requests that ran speech-to-text (including spoken image questions).
     pub voice_jobs: u64,
@@ -146,6 +148,7 @@ pub struct VoiceCommandEvent<'a> {
     pub llm_model: Option<&'a str>,
     pub used_llm: bool,
     pub spoken_words: u64,
+    pub uploaded_bytes: u64,
 }
 
 /// Counts-only details of one inline `?` AI question answered in the Launcher.
@@ -161,6 +164,8 @@ pub struct InboxNoteEvent<'a> {
     pub voice: bool,
     pub note_words: u64,
     pub spoken_words: u64,
+    /// Size of the recording that was sent; 0 for a typed note.
+    pub uploaded_bytes: u64,
     pub timings: Timings,
     pub usage: Usage,
     pub stt_model: Option<&'a str>,
@@ -201,6 +206,8 @@ pub struct Job<'a> {
     pub role: Role,
     pub transcript: &'a str,
     pub output: &'a str,
+    /// Size of the recording that was sent; 0 without speech.
+    pub uploaded_bytes: u64,
     pub timings: Timings,
     pub usage: Usage,
     /// The speech-to-text model, when speech was transcribed.
@@ -259,6 +266,7 @@ impl Stats {
         let spoken = if job.stt_model.is_some() {
             self.voice_jobs += 1;
             self.audio_ms += t.audio_ms;
+            self.uploaded_bytes += job.uploaded_bytes;
             self.longest_recording_ms = self.longest_recording_ms.max(t.audio_ms);
             self.transcribe_ms += t.transcribe_ms;
             if self.fastest_ms == 0 || t.total_ms < self.fastest_ms {
@@ -430,6 +438,7 @@ impl Stats {
         let t = event.timings;
         self.voice_jobs += 1;
         self.audio_ms += t.audio_ms;
+        self.uploaded_bytes += event.uploaded_bytes;
         self.longest_recording_ms = self.longest_recording_ms.max(t.audio_ms);
         self.transcribe_ms += t.transcribe_ms;
         if self.fastest_ms == 0 || t.total_ms < self.fastest_ms {
@@ -477,6 +486,7 @@ impl Stats {
             self.voice_jobs += 1;
             let t = event.timings;
             self.audio_ms += t.audio_ms;
+            self.uploaded_bytes += event.uploaded_bytes;
             self.longest_recording_ms = self.longest_recording_ms.max(t.audio_ms);
             self.transcribe_ms += t.transcribe_ms;
             if t.total_ms > 0 && (self.fastest_ms == 0 || t.total_ms < self.fastest_ms) {
@@ -745,6 +755,7 @@ mod tests {
             role: Role::Dictation,
             transcript,
             output,
+            uploaded_bytes: 192_044,
             timings: timings(6_000, polished.then_some(700), 1_200),
             usage: Usage {
                 input: 300,
@@ -755,6 +766,39 @@ mod tests {
             target_language: None,
             image: None,
         }
+    }
+
+    #[test]
+    fn every_kind_of_recording_adds_to_the_size_sent() {
+        let mut stats: Stats = serde_json::from_str(r#"{"dictations": 3}"#).unwrap();
+        assert_eq!(stats.uploaded_bytes, 0, "older files have no size");
+        stats.add(&dictation("hello", "Hello.", false), 1);
+        stats.add_voice_command(
+            &VoiceCommandEvent {
+                timings: timings(1_200, None, 1_500),
+                usage: Usage::default(),
+                stt_model: "whisper",
+                llm_model: None,
+                used_llm: false,
+                spoken_words: 2,
+                uploaded_bytes: 1_000,
+            },
+            2,
+        );
+        stats.add_inbox_note(
+            &InboxNoteEvent {
+                voice: true,
+                note_words: 2,
+                spoken_words: 2,
+                uploaded_bytes: 500,
+                timings: timings(1_000, None, 1_100),
+                usage: Usage::default(),
+                stt_model: Some("whisper"),
+                llm_model: None,
+            },
+            3,
+        );
+        assert_eq!(stats.uploaded_bytes, 192_044 + 1_000 + 500);
     }
 
     #[test]
@@ -790,6 +834,7 @@ mod tests {
         assert_eq!(stats.voice_jobs, 3);
         assert_eq!(stats.active_features(), 3);
         assert_eq!(stats.audio_ms, 14_000);
+        assert_eq!(stats.uploaded_bytes, 3 * 192_044);
         assert_eq!(stats.longest_recording_ms, 6_000);
         assert_eq!(stats.fastest_ms, 900);
         assert_eq!(stats.words_spoken, 7 + 2 + 3);
@@ -811,6 +856,7 @@ mod tests {
         let read = Job {
             role: Role::Image,
             stt_model: None,
+            uploaded_bytes: 0,
             timings: Timings {
                 audio_ms: 0,
                 transcribe_ms: 0,
@@ -878,6 +924,7 @@ mod tests {
         let translated = Job {
             role: Role::Image,
             stt_model: None,
+            uploaded_bytes: 0,
             target_language: Some("Spanish"),
             timings: Timings {
                 audio_ms: 0,
@@ -1072,6 +1119,7 @@ mod tests {
                 llm_model: None,
                 used_llm: false,
                 spoken_words: 2,
+                uploaded_bytes: 38_444,
             },
             12,
         );
@@ -1092,6 +1140,7 @@ mod tests {
                 llm_model: Some("qwen"),
                 used_llm: true,
                 spoken_words: 5,
+                uploaded_bytes: 64_044,
             },
             13,
         );

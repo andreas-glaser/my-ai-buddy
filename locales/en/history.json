@@ -92,6 +92,7 @@
   "timing": {
     "step": "{label} {duration}",
     "step_with_model": "{label} {duration} ({model})",
+    "recording_with_file": "{label} {duration} ({format}, {size})",
     "recording": "Recording",
     "transcription": "Transcription",
     "polish": "Polish",
@@ -254,6 +255,8 @@
       "command_split_value": "{voice}% by voice · {keyboard}% by keyboard",
       "coffee_breaks_earned": "Coffee breaks earned",
       "coffee_breaks_value": "{breaks} (15 min each)",
+      "recordings_sent": "Recordings sent",
+      "recordings_sent_value": "{size}, about {floppies}",
       "cheat_sheet_peeks": "Cheat sheet peeks"
     },
     "inbox": {
@@ -349,6 +352,10 @@
       "clicks": {
         "one": "{count} click",
         "other": "{count} clicks"
+      },
+      "floppies": {
+        "one": "{count} floppy disk",
+        "other": "{count} floppy disks"
       },
       "breaks": {
         "one": "{count} break",

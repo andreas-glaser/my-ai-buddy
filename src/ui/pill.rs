@@ -23,6 +23,7 @@ pub enum PillAction {
     OpenPath(PathBuf),
     RevealPath(PathBuf),
     OpenInbox(String),
+    Retry,
 }
 
 pub struct PillResponse {
@@ -255,6 +256,20 @@ fn describe(phase: &Phase, accent: Color32) -> Option<(String, Color32)> {
     }
 }
 
+/// A stage running this long may be a server that hangs.
+const SLOW_AFTER: Duration = Duration::from_secs(15);
+
+/// Whether to say that Cancel is safe: a stage takes long, and its recording
+/// would be kept.
+fn offers_safe_cancel(status: &Status) -> bool {
+    match status.phase {
+        Phase::Uploading { since, .. }
+        | Phase::Transcribing { since, .. }
+        | Phase::Working { since, .. } => status.cancel_keeps && since.elapsed() >= SLOW_AFTER,
+        Phase::Idle | Phase::Capturing { .. } | Phase::Recording { .. } => false,
+    }
+}
+
 /// Draws the pill; returns any clicked action and whether the pointer is over the pill.
 pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool) -> PillResponse {
     let mut action = None;
@@ -283,6 +298,11 @@ pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool
                         }
                         match describe(&status.phase, p.accent) {
                             Some((text, dot)) => {
+                                let text = if offers_safe_cancel(status) {
+                                    i18n::t("overlays.pill.slow").into()
+                                } else {
+                                    text
+                                };
                                 if busy_row(ui, &text, dot, &status.phase, waveform, &p) {
                                     action = Some(PillAction::Cancel);
                                 }
@@ -474,7 +494,15 @@ fn busy_row(
             BadgeLead::Spinner(badge_color),
             p,
         );
-        ui.label(RichText::new(text).color(p.text).size(13.0));
+        let mut clicked = false;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = pill_button(ui, cancel_label, 64.0, p);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).color(p.text).size(13.0)).truncate())
+                    .on_hover_text(text);
+            });
+        });
+        return clicked;
     }
     action_button(ui, cancel_label, p)
 }
@@ -603,7 +631,12 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
     let notice = status.notice.as_ref()?;
     let mut action = None;
     let (badge_label, badge_color, text_color) = match &notice.kind {
-        NoticeKind::Error => (i18n::t("overlays.pill.badge.error"), ERROR, p.error_text),
+        NoticeKind::Error | NoticeKind::Kept { failed: true } => {
+            (i18n::t("overlays.pill.badge.error"), ERROR, p.error_text)
+        }
+        NoticeKind::Kept { failed: false } => {
+            (i18n::t("overlays.pill.badge.cancelled"), p.muted, p.text)
+        }
         NoticeKind::Info => (i18n::t("common.actions.done"), OK, p.text),
         NoticeKind::Screenshot { .. } => (
             i18n::t("overlays.pill.badge.screenshot"),
@@ -651,6 +684,21 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
                 });
             });
         }
+        NoticeKind::Kept { .. } => {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                if pill_button(ui, i18n::t("common.actions.retry"), 56.0, p) {
+                    action = Some(PillAction::Retry);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
+                            .truncate(),
+                    )
+                    .on_hover_text(&notice.text);
+                });
+            });
+        }
         _ => {
             ui.add(
                 egui::Label::new(RichText::new(&notice.text).color(text_color).size(13.0))
@@ -680,6 +728,26 @@ mod tests {
         assert_eq!(format_elapsed(Duration::from_secs(7)), "0:07");
         assert_eq!(format_elapsed(Duration::from_secs(75)), "1:15");
         assert_eq!(format_elapsed(Duration::from_millis(59_999)), "0:59");
+    }
+
+    #[test]
+    fn a_slow_job_says_cancel_is_safe_only_when_the_recording_is_kept() {
+        let Some(long_ago) = Instant::now().checked_sub(SLOW_AFTER) else {
+            return;
+        };
+        let role = Role::Dictation;
+        let waiting = |since, cancel_keeps| {
+            let mut status = status(Phase::Transcribing { role, since }, None);
+            status.cancel_keeps = cancel_keeps;
+            status
+        };
+        assert!(offers_safe_cancel(&waiting(long_ago, true)));
+        assert!(!offers_safe_cancel(&waiting(long_ago, false)));
+        assert!(!offers_safe_cancel(&waiting(Instant::now(), true)));
+        let since = long_ago;
+        let mut recording = status(Phase::Recording { role, since }, None);
+        recording.cancel_keeps = true;
+        assert!(!offers_safe_cancel(&recording));
     }
 
     #[test]

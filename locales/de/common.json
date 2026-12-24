@@ -61,7 +61,8 @@
     "cancel": "Abbrechen",
     "shortcuts": "Tastenkürzel-Übersicht",
     "settings": "Einstellungen",
-    "quit": "Beenden"
+    "quit": "Beenden",
+    "retry": "Letzte fehlgeschlagene Aufnahme erneut senden"
   },
   "language": {
     "follow_system": "Systemsprache ({language})"

@@ -43,6 +43,25 @@ pub enum SttProvider {
     Whisper,
 }
 
+/// How recordings are packed for the speech model; both are lossless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UploadFormat {
+    /// Read by every server.
+    Wav,
+    /// About a third smaller.
+    Flac,
+}
+
+impl UploadFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            UploadFormat::Wav => "WAV",
+            UploadFormat::Flac => "FLAC",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SttConfig {
@@ -51,6 +70,7 @@ pub struct SttConfig {
     pub model: String,
     /// ISO 639-1 code; empty lets the server detect the language.
     pub language: String,
+    pub upload_format: UploadFormat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -575,6 +595,7 @@ impl Default for SttConfig {
             base_url: "http://localhost:8000/v1".into(),
             model: "whisper-large-v3-turbo".into(),
             language: "en".into(),
+            upload_format: UploadFormat::Wav,
         }
     }
 }
@@ -646,7 +667,7 @@ impl Default for OutputConfig {
 
 impl Default for RecordingConfig {
     fn default() -> Self {
-        Self { max_seconds: 120 }
+        Self { max_seconds: 300 }
     }
 }
 
@@ -1387,7 +1408,8 @@ mod tests {
         assert_eq!(c.output.method, OutputMethod::Paste);
         assert_eq!(c.output.paste_shortcut, PasteShortcut::Auto);
         assert!(c.output.restore_clipboard);
-        assert_eq!(c.recording.max_seconds, 120);
+        assert_eq!(c.recording.max_seconds, 300);
+        assert_eq!(c.stt.upload_format, UploadFormat::Wav);
         assert!(c.app.autostart);
         assert!(c.validate().is_empty());
     }

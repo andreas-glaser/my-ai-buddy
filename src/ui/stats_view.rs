@@ -9,6 +9,7 @@ use super::languages;
 use super::task::Task;
 use super::theme::{self, Tint};
 use super::widgets;
+use crate::audio_file;
 use crate::engine::Shared;
 use crate::history::unix_now;
 use crate::i18n;
@@ -819,6 +820,9 @@ fn launcher_facts(s: &Stats) -> Vec<Fact> {
     facts
 }
 
+/// What a 3.5-inch "1.44 MB" floppy disk holds.
+const FLOPPY_BYTES: u64 = 1_474_560;
+
 fn fun_facts(s: &Stats) -> Vec<Fact> {
     let mut facts = Vec::new();
     if s.jobs() >= 5 {
@@ -906,6 +910,20 @@ fn fun_facts(s: &Stats) -> Vec<Fact> {
                 &[("breaks", &breaks)],
             ),
         ));
+    }
+    if s.uploaded_bytes > 0 {
+        let size = audio_file::format_size(s.uploaded_bytes);
+        let floppies = s.uploaded_bytes / FLOPPY_BYTES;
+        let value = if floppies > 0 {
+            let floppies = i18n::tp("history.stats.units.floppies", floppies, &[]);
+            i18n::tf(
+                "history.stats.fun.recordings_sent_value",
+                &[("size", &size), ("floppies", &floppies)],
+            )
+        } else {
+            size
+        };
+        facts.push((i18n::t("history.stats.fun.recordings_sent"), value));
     }
     if s.shortcuts_opened > 0 {
         facts.push((
@@ -1531,6 +1549,7 @@ mod tests {
             voice_commands_llm: 2,
             voice_commands_confirmed: 1,
             shortcuts_opened: 4,
+            uploaded_bytes: 4_400_000,
             words_written: 1_500,
             characters_written: 9_000,
             launcher_apps: BTreeMap::from([
@@ -1563,6 +1582,12 @@ mod tests {
         assert!(fun.contains(&("Menu hunts skipped", "20 clicks".into())));
         assert!(fun.contains(&("Command split", "50% by voice · 50% by keyboard".into())));
         assert!(fun.contains(&("Cheat sheet peeks", "4 times".into())));
+        assert!(fun.contains(&("Recordings sent", "4.2 MB, about 2 floppy disks".into())));
+        let small = fun_facts(&Stats {
+            uploaded_bytes: 64_044,
+            ..Stats::default()
+        });
+        assert_eq!(small, [("Recordings sent", "63 KB".into())]);
     }
 
     #[test]

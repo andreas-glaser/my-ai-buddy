@@ -579,6 +579,10 @@ impl eframe::App for App {
                     hovered = resp.hovered;
                     match resp.action {
                         Some(pill::PillAction::Cancel) => shared.send(Command::Cancel),
+                        Some(pill::PillAction::Retry) => {
+                            dismissed = true;
+                            shared.send(Command::RetryRecording);
+                        }
                         Some(pill::PillAction::PauseResume) => {
                             shared.send(Command::TogglePauseReading)
                         }

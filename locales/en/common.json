@@ -61,7 +61,8 @@
     "cancel": "Cancel",
     "shortcuts": "Shortcuts cheat sheet",
     "settings": "Settings",
-    "quit": "Quit"
+    "quit": "Quit",
+    "retry": "Retry last failed recording"
   },
   "language": {
     "follow_system": "Follow system ({language})"

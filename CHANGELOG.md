@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Recordings are no longer lost:
+  - When a server does not answer, a request fails, or you cancel a recording of 5 seconds or more, the recording is kept in memory (the last three, until you quit). **Retry** in the status pill, the tray, or **Settings → General** sends it again with your current settings.
+  - When a server takes longer than 15 seconds, the pill says that Cancel keeps the recording.
+  - Text is pasted only after you let go of the hotkey. Before, a recording that reached the time limit while the keys were still held could paste into nothing, without an error.
+  - The pill says when the time limit ended a recording, and the default limit is now 5 minutes instead of 2. A limit already saved in your settings stays as it is.
+  - **Last problem** in Settings shows how long ago it happened and is no longer cleared by the next success.
+  - With history on, a finished text is saved there even when pasting it fails.
+- Windows: holding a hotkey no longer types its key into the document when you let go of the modifier first (such as a row of spaces with `AltGr+Space`).
+- History shows the format and size of the recording that was sent, such as "Recording 2.0 s (WAV, 63 KB)". Older entries stay as they are. Fun facts in Stats add up the size of the recordings sent, counted from this version on.
+- New **Recording format** setting for the speech-to-text server: WAV (default) or FLAC, which is lossless and sends about a third less data.
+
 ## [0.7.2] - 2026-12-23
 
 - Better Windows keyboard layout & `AltGr` hotkey support:

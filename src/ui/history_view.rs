@@ -13,6 +13,7 @@ use super::languages;
 use super::task::Task;
 use super::theme::{self, Tint};
 use super::widgets::{self, HintPart};
+use crate::audio_file;
 use crate::config::HistoryConfig;
 use crate::engine::Shared;
 use crate::folder;
@@ -778,7 +779,7 @@ pub fn meta_text(timings: &Timings) -> String {
     )
 }
 
-/// "Recording 7.0 s · Transcription 0.30 s (whisper) · Polish 0.62 s (qwen) ·
+/// "Recording 7.0 s (WAV, 219 KB) · Transcription 0.30 s (whisper) · Polish 0.62 s (qwen) ·
 /// Total 0.95 s", naming each step's model when the entry recorded it.
 pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
     let step = |label: &str, ms: u64, model: &Option<String>| {
@@ -799,13 +800,22 @@ pub fn timing_breakdown(entry: &Entry, timings: &Timings) -> String {
         // A transcribed file has no recording: only the request's time.
         if timings.audio_ms > 0 {
             let duration = format_duration(timings.audio_ms, 1);
-            parts.push(i18n::tf(
-                "history.timing.step",
-                &[
-                    ("label", i18n::t("history.timing.recording")),
-                    ("duration", &duration),
-                ],
-            ));
+            let label = i18n::t("history.timing.recording");
+            parts.push(match &entry.upload {
+                Some(upload) => i18n::tf(
+                    "history.timing.recording_with_file",
+                    &[
+                        ("label", label),
+                        ("duration", &duration),
+                        ("format", upload.format.label()),
+                        ("size", &audio_file::format_size(upload.bytes)),
+                    ],
+                ),
+                None => i18n::tf(
+                    "history.timing.step",
+                    &[("label", label), ("duration", &duration)],
+                ),
+            });
         }
         parts.push(step(
             i18n::t("history.timing.transcription"),
@@ -1509,6 +1519,14 @@ mod tests {
         assert_eq!(
             timing_breakdown(&with_models, &timings),
             "Recording 7.0 s \u{b7} Transcription 0.30 s (whisper) \u{b7} Polish 0.62 s (qwen) \u{b7} Total 0.95 s"
+        );
+        let sent = entry(Kind::Dictation).with_upload(Some(crate::history::Upload {
+            format: crate::config::UploadFormat::Flac,
+            bytes: 143_360,
+        }));
+        assert!(
+            timing_breakdown(&sent, &timings)
+                .starts_with("Recording 7.0 s (FLAC, 140 KB) \u{b7} Transcription"),
         );
         let no_llm = Timings {
             llm_ms: None,

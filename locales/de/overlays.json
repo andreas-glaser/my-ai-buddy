@@ -25,7 +25,8 @@
       "screen": "Bildschirm",
       "screenshot": "Bildschirmfoto",
       "transcribe": "Transkribieren",
-      "error": "Fehler"
+      "error": "Fehler",
+      "cancelled": "Abgebrochen"
     },
     "working": {
       "polishing": "Feinschliff…",
@@ -42,7 +43,8 @@
       "voice_command": "Verstehe…",
       "settings": "Einstellungen öffnen…",
       "shortcuts": "Tastenkürzel öffnen…"
-    }
+    },
+    "slow": "Dauert. Abbrechen behält Aufnahme"
   },
   "ask": {
     "you_asked": "Deine Frage"

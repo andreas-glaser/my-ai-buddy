@@ -7,6 +7,8 @@
 use std::io::Read;
 use std::path::Path;
 
+use crate::i18n;
+
 /// The most a file may hold to be transcribed.
 pub const TRANSCRIBE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -61,15 +63,18 @@ pub fn is_audio_path(path: &Path) -> bool {
         .is_some_and(|e| content_type_for_extension(e).is_some())
 }
 
-/// "4.2 MB", "310 KB", "12 B".
+/// "1.3 GB", "4.2 MB", "310 KB", "12 B", with the language's decimal mark.
 pub fn format_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
     let value = bytes as f64;
-    if value >= 100.0 * MB {
+    if value >= GB {
+        format!("{} GB", i18n::format_decimal(value / GB, 1))
+    } else if value >= 100.0 * MB {
         format!("{:.0} MB", value / MB)
     } else if value >= MB {
-        format!("{:.1} MB", value / MB)
+        format!("{} MB", i18n::format_decimal(value / MB, 1))
     } else if value >= KB {
         format!("{:.0} KB", value / KB)
     } else {
@@ -239,5 +244,6 @@ mod tests {
         assert_eq!(format_size(310 * 1024), "310 KB");
         assert_eq!(format_size(4_400_000), "4.2 MB");
         assert_eq!(format_size(TRANSCRIBE_MAX_BYTES), "100 MB");
+        assert_eq!(format_size(1_400_000_000), "1.3 GB");
     }
 }

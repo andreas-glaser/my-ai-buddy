@@ -154,6 +154,8 @@ pub enum Command {
     /// Start or stop from a menu: ignores the hotkey mode.
     Toggle(Role),
     Cancel,
+    /// Sends the newest recording that gave no result again.
+    RetryRecording,
     Config(Box<Config>),
     /// API keys changed in the keychain: read them again.
     ReloadKeys,
@@ -348,8 +350,22 @@ impl Phase {
 pub enum NoticeKind {
     Error,
     Info,
-    Screenshot { saved: Option<PathBuf> },
-    Inbox { note_id: String },
+    Screenshot {
+        saved: Option<PathBuf>,
+    },
+    Inbox {
+        note_id: String,
+    },
+    /// A recording gave no result but is kept, so the notice offers Retry.
+    Kept {
+        failed: bool,
+    },
+}
+
+impl NoticeKind {
+    pub fn is_error(&self) -> bool {
+        matches!(self, NoticeKind::Error | NoticeKind::Kept { failed: true })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -439,8 +455,15 @@ pub struct Status {
     pub phase: Phase,
     /// The latest error, shown in the pill for a few seconds.
     pub notice: Option<Notice>,
-    /// The latest error until the next job succeeds, shown in Settings.
+    /// The latest error, shown in Settings with its age. A later success keeps
+    /// it: a problem that comes and goes must stay findable.
     pub last_error: Option<String>,
+    /// When `last_error` happened (Unix seconds).
+    pub last_error_at: u64,
+    /// Recordings without a result that Retry can send again.
+    pub kept_recordings: usize,
+    /// Cancelling the running job would keep its recording for Retry.
+    pub cancel_keeps: bool,
     pub ask: Option<AskContent>,
     /// Bumped for every new Ask result so the window can reopen.
     pub ask_seq: u64,
@@ -462,6 +485,13 @@ pub struct Status {
     pub capturing_screenshot: bool,
     /// Note id currently being voice-edited inside the Voice Inbox window.
     pub inbox_editing_note: Option<String>,
+}
+
+impl Status {
+    pub fn set_last_error(&mut self, message: String) {
+        self.last_error = Some(message);
+        self.last_error_at = history::unix_now();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -541,6 +571,9 @@ impl Shared {
                 phase: Phase::Idle,
                 notice: None,
                 last_error: None,
+                last_error_at: 0,
+                kept_recordings: 0,
+                cancel_keeps: false,
                 ask: None,
                 ask_seq: 0,
                 image: None,
@@ -664,6 +697,7 @@ pub enum Outcome {
         spoken: String,
         resolution: launcher::VoiceResolution,
         timings: history::Timings,
+        upload: history::Upload,
         usage: llm::Usage,
         stt_model: String,
         llm_model: Option<String>,
@@ -694,7 +728,7 @@ struct Job {
     role: Role,
     config: Config,
     keys: Keys,
-    wav: Vec<u8>,
+    samples: Arc<[i16]>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -760,8 +794,9 @@ struct Record<'a> {
     transcript: &'a str,
     output: &'a str,
     timings: history::Timings,
-    /// Whether speech-to-text ran: an image request from a button did not.
-    spoken: bool,
+    /// The recording as it was sent; `None` when nothing was spoken, such as
+    /// an image request from a button.
+    upload: Option<history::Upload>,
     /// Explicit translation target (used by image translations; voice
     /// translations default to `config.translate.target_language`).
     target_language: Option<&'a str>,
@@ -771,7 +806,7 @@ struct Record<'a> {
 
 impl<'a> Record<'a> {
     fn stt_model<'c>(&self, config: &'c Config) -> Option<&'c str> {
-        self.spoken.then_some(config.stt.model.as_str())
+        self.upload.is_some().then_some(config.stt.model.as_str())
     }
 
     fn target_language<'c>(&'a self, config: &'c Config) -> Option<&'c str>
@@ -801,6 +836,7 @@ fn record_job(config: &Config, record: &Record, usage: llm::Usage) {
         role,
         transcript,
         output,
+        uploaded_bytes: record.upload.map_or(0, |u| u.bytes),
         timings,
         usage,
         stt_model: record.stt_model(config),
@@ -832,6 +868,7 @@ fn history_entry(config: &Config, record: &Record) -> Option<history::Entry> {
         output.to_string(),
     )
     .with_timings(timings)
+    .with_upload(record.upload)
     .with_models(
         record.stt_model(config).unwrap_or(""),
         llm_model_used(config, timings),
@@ -925,6 +962,7 @@ fn record_screenshot_history(
 struct VoiceExecution {
     spoken: String,
     timings: Option<history::Timings>,
+    upload: Option<history::Upload>,
     stt_model: Option<String>,
     llm_model: Option<String>,
     confirmed: bool,
@@ -970,6 +1008,7 @@ fn launcher_history_entry(
             if let Some(timings) = v.timings {
                 entry = entry.with_timings(timings);
             }
+            entry = entry.with_upload(v.upload);
             entry = entry.with_models(v.stt_model.as_deref().unwrap_or(""), v.llm_model.as_deref());
             entry
         }
@@ -1053,15 +1092,15 @@ fn run_job(
     };
     stage(Stage::Uploading);
     let uploaded_at = std::cell::Cell::new(None::<Instant>);
-    let transcript = stt::transcribe_with_progress(
+    let (transcript, upload) = stt::transcribe_recording(
         &stt::Server {
             base_url: &job.config.stt.base_url,
             model: &job.config.stt.model,
             language: &job.config.stt.language,
             api_key: job.keys.stt.as_deref(),
         },
-        &job.wav,
-        stt::timeouts_for_wav(job.wav.len()),
+        &job.samples,
+        job.config.stt.upload_format,
         || {
             uploaded_at.set(Some(Instant::now()));
             stage(Stage::Transcribing);
@@ -1176,6 +1215,7 @@ fn run_job(
                 voice: true,
                 note_words,
                 spoken_words,
+                uploaded_bytes: upload.bytes,
                 timings: job_timings,
                 usage,
                 stt_model: Some(job.config.stt.model.as_str()),
@@ -1195,6 +1235,7 @@ fn run_job(
                 )
                 .with_models(&job.config.stt.model, llm_model)
                 .with_timings(job_timings)
+                .with_upload(Some(upload))
                 .with_file(&note.file);
                 let _ = history::Store::open()
                     .and_then(|s| s.append(&entry, job.config.history.max_entries as usize));
@@ -1216,6 +1257,7 @@ fn run_job(
                     spoken: transcript,
                     resolution,
                     timings: timings(transcribe_took, None),
+                    upload,
                     usage: llm::Usage::default(),
                     stt_model: job.config.stt.model.clone(),
                     llm_model: None,
@@ -1233,6 +1275,7 @@ fn run_job(
                         i18n::t("engine.errors.no_matching_command").into(),
                     ),
                     timings: timings(transcribe_took, None),
+                    upload,
                     usage: llm::Usage::default(),
                     stt_model: job.config.stt.model.clone(),
                     llm_model: None,
@@ -1262,6 +1305,7 @@ fn run_job(
                 spoken: transcript,
                 resolution,
                 timings: timings(transcribe_took, Some(llm_took)),
+                upload,
                 usage: completion.usage,
                 stt_model: job.config.stt.model.clone(),
                 llm_model: Some(job.config.llm.model.clone()),
@@ -1295,7 +1339,7 @@ fn run_job(
                     transcript: &transcript,
                     output: &answer,
                     timings: timings(transcribe_took, Some(started.elapsed())),
-                    spoken: true,
+                    upload: Some(upload),
                     target_language: None,
                     image: None,
                     history_image: None,
@@ -1312,7 +1356,12 @@ fn run_job(
     if cancelled() {
         return Err("Cancelled".to_string().into());
     }
-    let delivery = output::deliver(&text, &job.config.output).map_err(JobError::from)?;
+    let delivery = output::deliver(&text, &job.config.output, &job.cancel);
+    if cancelled() {
+        return Err("Cancelled".to_string().into());
+    }
+    // Before the paste's outcome counts: when it failed, the history is where
+    // the finished text can still be found.
     record_job(
         &job.config,
         &Record {
@@ -1320,7 +1369,7 @@ fn run_job(
             transcript: &transcript,
             output: &text,
             timings: timings(transcribe_took, llm_took),
-            spoken: true,
+            upload: Some(upload),
             target_language: None,
             image: None,
             history_image: None,
@@ -1328,7 +1377,7 @@ fn run_job(
         usage,
     );
     data_changed();
-    Ok(Outcome::Delivered(delivery))
+    Ok(Outcome::Delivered(delivery?))
 }
 
 enum ImageSource {
@@ -1344,7 +1393,7 @@ enum ImageAsk {
     Request(llm::ImageRequest),
     /// The user spoke a question about the picture.
     Spoken {
-        wav: Vec<u8>,
+        samples: Arc<[i16]>,
         audio_ms: u64,
     },
 }
@@ -1443,19 +1492,19 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
         return Err("Cancelled".to_string().into());
     }
     let started = Instant::now();
-    let (request, audio_ms, transcribe_took) = match &job.ask {
-        ImageAsk::Request(request) => (request.clone(), 0, Duration::ZERO),
-        ImageAsk::Spoken { wav, audio_ms } => {
+    let (request, audio_ms, transcribe_took, upload) = match &job.ask {
+        ImageAsk::Request(request) => (request.clone(), 0, Duration::ZERO, None),
+        ImageAsk::Spoken { samples, audio_ms } => {
             link.stage(Stage::Uploading);
-            let question = stt::transcribe_with_progress(
+            let (question, upload) = stt::transcribe_recording(
                 &stt::Server {
                     base_url: &job.config.stt.base_url,
                     model: &job.config.stt.model,
                     language: &job.config.stt.language,
                     api_key: job.keys.stt.as_deref(),
                 },
-                wav,
-                stt::timeouts_for_wav(wav.len()),
+                samples,
+                job.config.stt.upload_format,
                 || {
                     link.send(Command::ImagePending(
                         link.id,
@@ -1471,6 +1520,7 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
                 llm::ImageRequest::Question(question),
                 *audio_ms,
                 started.elapsed(),
+                Some(upload),
             )
         }
     };
@@ -1548,7 +1598,7 @@ fn run_image_job(job: &ImageJob, link: &JobLink) -> Result<Outcome, JobError> {
                 llm_ms: Some(millis(llm_took)),
                 total_ms: millis(started.elapsed()),
             },
-            spoken,
+            upload,
             target_language,
             image: Some(stats::ImageInfo {
                 first_turn: job.turns.is_empty(),
@@ -1652,6 +1702,7 @@ fn run_polish_job(job: &PolishJob, link: &JobLink) -> Result<Outcome, JobError> 
         role: Role::Polish,
         transcript: &job.original,
         output: &completion.text,
+        uploaded_bytes: 0,
         timings,
         usage: completion.usage,
         stt_model: None,
@@ -1678,7 +1729,7 @@ fn run_polish_job(job: &PolishJob, link: &JobLink) -> Result<Outcome, JobError> 
 
 struct VoiceEditJob {
     selected: String,
-    wav: Vec<u8>,
+    samples: Arc<[i16]>,
     audio_ms: u64,
     stopped_at: Instant,
     config: Config,
@@ -1701,15 +1752,15 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
     }
     let started = Instant::now();
     link.stage(Stage::Uploading);
-    let instruction = stt::transcribe_with_progress(
+    let (instruction, upload) = stt::transcribe_recording(
         &stt::Server {
             base_url: &job.config.stt.base_url,
             model: &job.config.stt.model,
             language: &job.config.stt.language,
             api_key: job.keys.stt.as_deref(),
         },
-        &job.wav,
-        stt::timeouts_for_wav(job.wav.len()),
+        &job.samples,
+        job.config.stt.upload_format,
         || link.stage(Stage::Transcribing),
     )?;
     let transcribe_took = started.elapsed();
@@ -1743,6 +1794,7 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
         role: Role::VoiceEdit,
         transcript: &instruction,
         output: &completion.text,
+        uploaded_bytes: upload.bytes,
         timings,
         usage: completion.usage,
         stt_model: Some(job.config.stt.model.as_str()),
@@ -1757,13 +1809,17 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
         log::warn!("stats write failed");
     }
     if job.config.polish.voice_edit_instant {
-        let delivery = output::deliver(&completion.text, &job.config.output)?;
+        let delivery = output::deliver(&completion.text, &job.config.output, &job.cancel);
+        if cancelled() {
+            return Err("Cancelled".to_string().into());
+        }
         if job.config.history.enabled {
             let mut entry =
                 history::Entry::now(history::Kind::Polish, selected, completion.text.clone());
             entry = entry
                 .with_models(&job.config.stt.model, Some(job.config.llm.model.as_str()))
-                .with_timings(timings);
+                .with_timings(timings)
+                .with_upload(Some(upload));
             if history::Store::open()
                 .and_then(|store| store.append(&entry, job.config.history.max_entries as usize))
                 .is_err()
@@ -1772,7 +1828,7 @@ fn run_voice_edit_job(job: &VoiceEditJob, link: &JobLink) -> Result<Outcome, Job
             }
         }
         link.data_changed();
-        return Ok(Outcome::Delivered(delivery));
+        return Ok(Outcome::Delivered(delivery?));
     }
     link.data_changed();
     Ok(Outcome::VoiceEditReview {
@@ -1788,7 +1844,7 @@ struct PolishVoiceRefineJob {
     original: String,
     revisions: Vec<PolishRevision>,
     current_text: Option<String>,
-    wav: Vec<u8>,
+    samples: Arc<[i16]>,
     audio_ms: u64,
     stopped_at: Instant,
     config: Config,
@@ -1807,15 +1863,15 @@ fn run_polish_voice_refine_job(
     }
     let started = Instant::now();
     link.stage(Stage::Uploading);
-    let instruction = stt::transcribe_with_progress(
+    let (instruction, upload) = stt::transcribe_recording(
         &stt::Server {
             base_url: &job.config.stt.base_url,
             model: &job.config.stt.model,
             language: &job.config.stt.language,
             api_key: job.keys.stt.as_deref(),
         },
-        &job.wav,
-        stt::timeouts_for_wav(job.wav.len()),
+        &job.samples,
+        job.config.stt.upload_format,
         || link.stage(Stage::Transcribing),
     )?;
     let transcribe_took = started.elapsed();
@@ -1856,6 +1912,7 @@ fn run_polish_voice_refine_job(
         role: Role::VoiceEdit,
         transcript: &instruction,
         output: &completion.text,
+        uploaded_bytes: upload.bytes,
         timings,
         usage: completion.usage,
         stt_model: Some(job.config.stt.model.as_str()),
@@ -1882,7 +1939,7 @@ fn run_polish_voice_refine_job(
 
 struct InboxVoiceEditJob {
     note_id: String,
-    wav: Vec<u8>,
+    samples: Arc<[i16]>,
     audio_ms: u64,
     stopped_at: Instant,
     config: Config,
@@ -1898,15 +1955,15 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
     }
     let started = Instant::now();
     link.stage(Stage::Uploading);
-    let instruction = stt::transcribe_with_progress(
+    let (instruction, upload) = stt::transcribe_recording(
         &stt::Server {
             base_url: &job.config.stt.base_url,
             model: &job.config.stt.model,
             language: &job.config.stt.language,
             api_key: job.keys.stt.as_deref(),
         },
-        &job.wav,
-        stt::timeouts_for_wav(job.wav.len()),
+        &job.samples,
+        job.config.stt.upload_format,
         || link.stage(Stage::Transcribing),
     )?;
     let transcribe_took = started.elapsed();
@@ -1989,6 +2046,7 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
         role: Role::VoiceEdit,
         transcript: &instruction,
         output: &note.body,
+        uploaded_bytes: upload.bytes,
         timings,
         usage,
         stt_model: Some(job.config.stt.model.as_str()),
@@ -2009,6 +2067,7 @@ fn run_inbox_voice_edit_job(job: &InboxVoiceEditJob, link: &JobLink) -> Result<O
         )
         .with_models(&job.config.stt.model, llm_model)
         .with_timings(timings)
+        .with_upload(Some(upload))
         .with_file(&note.file);
         let _ = history::Store::open()
             .and_then(|s| s.append(&entry, job.config.history.max_entries as usize));
@@ -2066,6 +2125,44 @@ enum State {
 
 const NOTICE_SHOWN: Duration = Duration::from_secs(4);
 const ERROR_TINT: Duration = Duration::from_secs(3);
+/// Longer than other notices: there is a button to reach for.
+const KEPT_NOTICE_SHOWN: Duration = Duration::from_secs(12);
+/// Recordings without a result kept for Retry; the oldest goes first.
+const MAX_KEPT: usize = 3;
+/// A cancelled recording shorter than this is quicker to say again.
+const KEEP_CANCELLED_MS: u64 = 5000;
+
+/// A finished recording and what it was for, so it can be sent again. In
+/// memory only: it goes with its result, or when the app quits.
+#[derive(Clone)]
+struct Take {
+    role: Role,
+    samples: Arc<[i16]>,
+    /// The hand-edited draft a spoken Polish refinement works on.
+    draft: Option<String>,
+    /// The text a voice edit changes.
+    selection: Option<String>,
+    /// The Voice Inbox note a spoken edit changes.
+    note: Option<String>,
+    /// The time limit ended it, perhaps in the middle of a sentence.
+    hit_limit: bool,
+}
+
+impl Take {
+    fn audio_ms(&self) -> u64 {
+        self.samples.len() as u64 * 1000 / u64::from(audio::TARGET_RATE)
+    }
+
+    /// Whether Cancel keeps it.
+    fn worth_keeping(&self) -> bool {
+        self.audio_ms() >= KEEP_CANCELLED_MS
+    }
+
+    /// A spoken refinement means nothing once its Polish session is gone.
+    fn needs_polish_session(&self) -> bool {
+        self.role == Role::VoiceEdit && self.selection.is_none()
+    }
+}
 
 struct Engine {
     shared: Arc<Shared>,
@@ -2093,6 +2190,10 @@ struct Engine {
     voice_edit_pending: Option<(u64, bool)>,
     /// Note id currently targeted by a Voice Inbox spoken edit.
     inbox_edit_note: Option<String>,
+    /// The recording the running job works on, until its result is in.
+    in_flight: Option<Take>,
+    /// Recordings that failed or were cancelled, newest last.
+    kept: Vec<Take>,
 }
 
 /// Starts the engine thread and returns its command channel.
@@ -2116,6 +2217,8 @@ pub fn spawn(shared: &Arc<Shared>, config: Config) -> Result<Sender<Command>, St
         voice_edit_selection: None,
         voice_edit_pending: None,
         inbox_edit_note: None,
+        in_flight: None,
+        kept: Vec::new(),
     };
     engine.load_keys();
     engine.publish_indicator();
@@ -2146,8 +2249,16 @@ impl Engine {
                 Ok(false) => return,
                 Err(_) => {
                     log::error!("engine recovered from an internal error");
-                    self.state = State::Idle;
-                    self.fail(i18n::t("engine.errors.internal_job_dropped").into());
+                    let take = catch_unwind(AssertUnwindSafe(|| self.take_back()))
+                        .ok()
+                        .flatten();
+                    self.cancel();
+                    self.set_phase(Phase::Idle);
+                    let message = i18n::t("engine.errors.internal_job_dropped");
+                    self.fail(message.into());
+                    if let Some(take) = take {
+                        self.keep(take, message.into(), true);
+                    }
                 }
             }
         }
@@ -2223,13 +2334,21 @@ impl Engine {
             Command::Release(role) => self.on_release(role),
             Command::Toggle(role) => match &self.state {
                 State::Idle => self.begin_voice_role(role, Instant::now()),
-                State::Recording { role: active, .. } if *active == role => self.stop_recording(),
+                State::Recording { role: active, .. } if *active == role => {
+                    self.stop_recording(false)
+                }
                 _ => {}
             },
             Command::Cancel => {
+                let take = self.take_back().filter(Take::worth_keeping);
                 self.cancel();
                 self.stop_reading();
+                if let Some(take) = take {
+                    let text = i18n::t("engine.notices.cancelled_kept");
+                    self.keep(take, text.into(), false);
+                }
             }
+            Command::RetryRecording => self.retry_recording(),
             Command::Config(config) => {
                 let need_keys = (self.config.llm_shares_stt_server()
                     && !config.llm_shares_stt_server())
@@ -2262,6 +2381,7 @@ impl Engine {
                     Some(VoiceExecution {
                         spoken,
                         timings: None,
+                        upload: None,
                         stt_model: None,
                         llm_model: None,
                         confirmed: true,
@@ -2283,7 +2403,6 @@ impl Engine {
             }
             Command::OpenAskAnswer { question, answer } => {
                 self.shared.update(|s| {
-                    s.last_error = None;
                     s.ask = Some(AskContent {
                         question: Some(question),
                         answer: Ok(answer),
@@ -2343,7 +2462,7 @@ impl Engine {
                 State::Recording {
                     role: Role::VoiceEdit,
                     ..
-                } => self.stop_recording(),
+                } => self.stop_recording(false),
                 _ => {}
             },
             Command::PolishPending(id, request) => {
@@ -2373,12 +2492,11 @@ impl Engine {
                 State::Recording {
                     role: Role::InboxCapture,
                     ..
-                } => self.stop_recording(),
+                } => self.stop_recording(false),
                 _ => {}
             },
             Command::InboxNotice { note_id, title } => {
                 self.shared.update(|s| {
-                    s.last_error = None;
                     s.notice = Some(Notice {
                         text: title,
                         at: Instant::now(),
@@ -2400,7 +2518,12 @@ impl Engine {
                 ) {
                     self.cancel();
                 }
-                self.shared.update(|s| s.polish = None);
+                self.kept.retain(|take| !take.needs_polish_session());
+                let kept = self.kept.len();
+                self.shared.update(|s| {
+                    s.polish = None;
+                    s.kept_recordings = kept;
+                });
             }
             Command::Read(text) => self.start_reading(Some(text), None),
             Command::ReadWithVoice { text, voice } => self.start_reading(Some(text), Some(voice)),
@@ -2445,7 +2568,7 @@ impl Engine {
                 if *active == role
                     && hotkeys::on_press(mode, true) == hotkeys::PressAction::Stop =>
             {
-                self.stop_recording();
+                self.stop_recording(false);
             }
             _ => {}
         }
@@ -2467,7 +2590,7 @@ impl Engine {
             && hotkeys::on_release(self.config.hotkeys.mode, held_for(*since, Instant::now()))
                 == hotkeys::ReleaseAction::Stop
         {
-            self.stop_recording();
+            self.stop_recording(false);
         }
     }
 
@@ -2540,14 +2663,14 @@ impl Engine {
         match recording {
             Some((Some(failure), _)) => {
                 // What was said before the microphone went away still counts.
-                self.stop_recording();
+                self.stop_recording(false);
                 if !matches!(self.state, State::Idle) {
                     self.fail(failure);
                 }
             }
             Some((None, true)) => {
                 log::info!("recording stopped at the time limit");
-                self.stop_recording();
+                self.stop_recording(true);
             }
             _ => {}
         }
@@ -2582,7 +2705,7 @@ impl Engine {
         }
     }
 
-    fn stop_recording(&mut self) {
+    fn stop_recording(&mut self, hit_limit: bool) {
         let State::Recording { role, recorder, .. } =
             std::mem::replace(&mut self.state, State::Idle)
         else {
@@ -2600,9 +2723,23 @@ impl Engine {
             "recorded {:.1}s",
             samples.len() as f32 / audio::TARGET_RATE as f32
         );
+        let take = self.new_take(role, samples, hit_limit);
+        self.send_take(take);
+    }
+
+    /// Starts the job a recording was made for, with the settings of now.
+    fn send_take(&mut self, take: Take) {
+        self.in_flight = Some(take.clone());
+        let audio_ms = take.audio_ms();
+        let Take {
+            role,
+            samples,
+            draft,
+            selection,
+            note,
+            ..
+        } = take;
         let stopped_at = Instant::now();
-        let audio_ms = samples.len() as u64 * 1000 / u64::from(audio::TARGET_RATE);
-        let wav = audio::encode_wav(&samples, audio::TARGET_RATE);
         let since = Instant::now();
         // While the image window shows a picture, Ask is about that picture.
         if role == Role::Ask
@@ -2614,7 +2751,7 @@ impl Engine {
             });
             self.start_image_job(
                 ImageSource::Picture(Arc::clone(&session.picture)),
-                ImageAsk::Spoken { wav, audio_ms },
+                ImageAsk::Spoken { samples, audio_ms },
                 session,
                 Phase::Uploading {
                     role: Role::Image,
@@ -2625,9 +2762,10 @@ impl Engine {
         }
         // Voice edit: refine the active Polish session if one is open, else edit selected text.
         if role == Role::VoiceEdit {
-            let current_text = self.voice_edit_polish_draft.take();
             let config = self.config.clone();
-            if let Some(session) = self.shared.status().polish {
+            if selection.is_none()
+                && let Some(session) = self.shared.status().polish
+            {
                 self.update_polish_session(session.id, |s| {
                     s.pending = Some(i18n::t("engine.pending.listening_edit").into());
                     s.error = None;
@@ -2643,8 +2781,8 @@ impl Engine {
                         let job = PolishVoiceRefineJob {
                             original: session.original,
                             revisions: session.revisions,
-                            current_text,
-                            wav,
+                            current_text: draft,
+                            samples,
                             audio_ms,
                             stopped_at,
                             config,
@@ -2656,7 +2794,8 @@ impl Engine {
                 );
                 return;
             }
-            let Some(selected) = self.voice_edit_selection.take() else {
+            let Some(selected) = selection else {
+                self.in_flight = None;
                 self.set_phase(Phase::Idle);
                 self.fail(i18n::t("engine.errors.select_text_for_voice_edit").into());
                 return;
@@ -2671,7 +2810,7 @@ impl Engine {
                 move |keys, cancel, link| {
                     let job = VoiceEditJob {
                         selected,
-                        wav,
+                        samples,
                         audio_ms,
                         stopped_at,
                         config,
@@ -2685,7 +2824,7 @@ impl Engine {
         }
         // Voice Inbox spoken edit targeting a specific existing note.
         if role == Role::InboxCapture
-            && let Some(note_id) = self.inbox_edit_note.take()
+            && let Some(note_id) = note
         {
             let config = self.config.clone();
             self.spawn_job(
@@ -2698,7 +2837,7 @@ impl Engine {
                 move |keys, cancel, link| {
                     let job = InboxVoiceEditJob {
                         note_id,
-                        wav,
+                        samples,
                         audio_ms,
                         stopped_at,
                         config,
@@ -2722,7 +2861,7 @@ impl Engine {
                     role,
                     config,
                     keys,
-                    wav,
+                    samples,
                     cancel,
                 };
                 run_job(&job, &|stage| link.stage(stage), &|| link.data_changed())
@@ -2778,10 +2917,11 @@ impl Engine {
             }
             Err(e) => {
                 self.set_phase(Phase::Idle);
-                self.fail(i18n::tf(
-                    "engine.errors.start_job",
-                    &[("error", &e.to_string())],
-                ));
+                let message = i18n::tf("engine.errors.start_job", &[("error", &e.to_string())]);
+                self.fail(message.clone());
+                if let Some(take) = self.in_flight.take() {
+                    self.keep(take, message, true);
+                }
             }
         }
     }
@@ -3368,6 +3508,7 @@ impl Engine {
                             voice: false,
                             note_words: note.body.split_whitespace().count() as u64,
                             spoken_words: 0,
+                            uploaded_bytes: 0,
                             timings: history::Timings {
                                 audio_ms: 0,
                                 transcribe_ms: 0,
@@ -3415,7 +3556,80 @@ impl Engine {
         }
     }
 
+    /// Takes the recording back out of the microphone or the running job before
+    /// `cancel` drops it.
+    fn take_back(&mut self) -> Option<Take> {
+        if !matches!(self.state, State::Recording { .. }) {
+            return self.in_flight.take();
+        }
+        let State::Recording { role, recorder, .. } =
+            std::mem::replace(&mut self.state, State::Idle)
+        else {
+            return None;
+        };
+        log::info!("recording cancelled");
+        self.set_phase(Phase::Idle);
+        let samples = recorder.finish().ok()?;
+        Some(self.new_take(role, samples, false))
+    }
+
+    /// A recording with what it was started for.
+    fn new_take(&mut self, role: Role, samples: Vec<i16>, hit_limit: bool) -> Take {
+        Take {
+            role,
+            samples: samples.into(),
+            draft: self.voice_edit_polish_draft.take(),
+            selection: self.voice_edit_selection.take(),
+            note: self.inbox_edit_note.take(),
+            hit_limit,
+        }
+    }
+
+    /// Keeps a recording that gave no result and offers to send it again.
+    fn keep(&mut self, take: Take, text: String, failed: bool) {
+        self.kept.push(take);
+        if self.kept.len() > MAX_KEPT {
+            self.kept.remove(0);
+        }
+        let kept = self.kept.len();
+        self.shared.update(|s| {
+            s.kept_recordings = kept;
+            s.notice = Some(Notice {
+                text,
+                at: Instant::now(),
+                kind: NoticeKind::Kept { failed },
+            });
+        });
+    }
+
+    fn retry_recording(&mut self) {
+        if !matches!(self.state, State::Idle) {
+            return;
+        }
+        let take = self.kept.pop();
+        let kept = self.kept.len();
+        let notice = take.is_none().then(|| Notice {
+            text: i18n::t("engine.notices.nothing_to_retry").into(),
+            at: Instant::now(),
+            kind: NoticeKind::Info,
+        });
+        self.shared.update(|s| {
+            s.kept_recordings = kept;
+            s.notice = notice;
+        });
+        if let Some(take) = take {
+            output::remember_frontmost_app();
+            if take.note.is_some() {
+                let note = take.note.clone();
+                self.shared.update(|s| s.inbox_editing_note = note);
+            }
+            self.send_take(take);
+        }
+    }
+
+    /// Stops whatever runs and drops its recording.
     fn cancel(&mut self) {
+        self.in_flight = None;
         self.voice_edit_polish_draft = None;
         self.voice_edit_selection = None;
         self.voice_edit_pending = None;
@@ -3483,6 +3697,30 @@ impl Engine {
             self.inbox_edit_note = None;
             self.shared.update(|s| s.inbox_editing_note = None);
         }
+        let take = self.in_flight.take();
+        let failure = result.as_ref().err().map(|error| error.message.clone());
+        self.show_result(role, session, result);
+        match (take, failure) {
+            (Some(take), Some(message)) => self.keep(take, message, true),
+            (Some(take), None) if take.hit_limit => self.tell_limit(take.audio_ms()),
+            _ => {}
+        }
+    }
+
+    /// Says why a recording ended by itself, unless a result needs the pill.
+    fn tell_limit(&self, audio_ms: u64) {
+        let secs = (audio_ms + 500) / 1000;
+        let length = format!("{}:{:02}", secs / 60, secs % 60);
+        self.shared.update(|s| {
+            s.notice.get_or_insert_with(|| Notice {
+                text: i18n::tf("engine.notices.limit_reached", &[("length", &length)]),
+                at: Instant::now(),
+                kind: NoticeKind::Info,
+            });
+        });
+    }
+
+    fn show_result(&mut self, role: Role, session: Option<u64>, result: Result<Outcome, JobError>) {
         if role == Role::Image {
             self.on_image_done(session, result);
             return;
@@ -3495,7 +3733,6 @@ impl Engine {
             Ok(Outcome::Delivered(delivery)) => {
                 log::info!("delivered: {delivery:?}");
                 self.shared.update(|s| {
-                    s.last_error = None;
                     if role == Role::VoiceEdit {
                         s.notice = Some(Notice {
                             text: i18n::t("engine.notices.edit_applied").into(),
@@ -3535,7 +3772,6 @@ impl Engine {
                     last_recorded: None,
                 };
                 self.shared.update(|s| {
-                    s.last_error = None;
                     s.polish = Some(session);
                     s.polish_seq += 1;
                     s.notice = None;
@@ -3546,7 +3782,6 @@ impl Engine {
             }
             Ok(Outcome::InboxSaved { note_id, title }) => {
                 self.shared.update(|s| {
-                    s.last_error = None;
                     s.notice = Some(Notice {
                         text: title,
                         at: Instant::now(),
@@ -3557,7 +3792,6 @@ impl Engine {
             Ok(Outcome::Answer { question, answer }) => {
                 let read = self.config.tts.read_answers.then(|| answer.clone());
                 self.shared.update(|s| {
-                    s.last_error = None;
                     s.ask = Some(AskContent {
                         question: Some(question),
                         answer: Ok(answer),
@@ -3572,6 +3806,7 @@ impl Engine {
                 spoken,
                 resolution,
                 timings,
+                upload,
                 usage,
                 stt_model,
                 llm_model,
@@ -3593,6 +3828,7 @@ impl Engine {
                                     llm_model: llm_for_stats.as_deref(),
                                     used_llm,
                                     spoken_words,
+                                    uploaded_bytes: upload.bytes,
                                 };
                                 if stats::Store::open()
                                     .and_then(|s| {
@@ -3618,6 +3854,7 @@ impl Engine {
                                 Some(VoiceExecution {
                                     spoken,
                                     timings: Some(timings),
+                                    upload: Some(upload),
                                     stt_model: Some(stt_model),
                                     llm_model,
                                     confirmed: false,
@@ -3686,7 +3923,6 @@ impl Engine {
                     .read_polish_results
                     .then(|| revision.text.clone())
                     .filter(|t| !t.trim().is_empty());
-                self.shared.update(|s| s.last_error = None);
                 self.update_polish_session(id, |s| {
                     s.pending = None;
                     s.error = None;
@@ -3701,7 +3937,7 @@ impl Engine {
             (Err(error), Some(id)) if shown => {
                 log::error!("polish failed: {}", error_category(&error.message));
                 let message = error.message;
-                self.shared.update(|s| s.last_error = Some(message.clone()));
+                self.shared.update(|s| s.set_last_error(message.clone()));
                 self.update_polish_session(id, |s| {
                     s.pending = None;
                     s.error = Some(message);
@@ -3727,7 +3963,6 @@ impl Engine {
                     .read_image_results
                     .then(|| turn.reply.text.clone())
                     .filter(|t| !t.trim().is_empty());
-                self.shared.update(|s| s.last_error = None);
                 self.update_session(id, |s| {
                     s.pending = None;
                     s.error = None;
@@ -3858,7 +4093,7 @@ impl Engine {
     fn report(&mut self, message: String, notice: bool) {
         log::warn!("error: {}", error_category(&message));
         self.shared.update(|s| {
-            s.last_error = Some(message.clone());
+            s.set_last_error(message.clone());
             s.notice = notice.then(|| Notice {
                 text: message,
                 at: Instant::now(),
@@ -3987,7 +4222,11 @@ impl Engine {
     }
 
     fn set_phase(&mut self, phase: Phase) {
-        self.shared.update(|s| s.phase = phase);
+        let cancel_keeps = self.in_flight.as_ref().is_some_and(Take::worth_keeping);
+        self.shared.update(|s| {
+            s.phase = phase;
+            s.cancel_keeps = cancel_keeps;
+        });
         self.publish_indicator();
     }
 
@@ -4158,7 +4397,11 @@ fn record_reading(config: &Config, summary: &reader::Summary, shared: &Shared) {
 }
 
 pub fn notice_is_fresh(notice: &Notice) -> bool {
-    notice.at.elapsed() < NOTICE_SHOWN
+    let shown = match notice.kind {
+        NoticeKind::Kept { .. } => KEPT_NOTICE_SHOWN,
+        _ => NOTICE_SHOWN,
+    };
+    notice.at.elapsed() < shown
 }
 
 #[cfg(test)]
@@ -4200,6 +4443,11 @@ mod tests {
         assert!(shared.take_ui_requests().is_empty());
     }
 
+    const UPLOAD: history::Upload = history::Upload {
+        format: crate::config::UploadFormat::Wav,
+        bytes: 64_044,
+    };
+
     fn engine() -> (Engine, Receiver<Command>) {
         let shared = Shared::new();
         let (tx, rx) = mpsc::channel();
@@ -4220,6 +4468,8 @@ mod tests {
             voice_edit_selection: None,
             voice_edit_pending: None,
             inbox_edit_note: None,
+            in_flight: None,
+            kept: Vec::new(),
         };
         (engine, rx)
     }
@@ -4723,6 +4973,143 @@ mod tests {
         assert!(matches!(status.ask, Some(AskContent { answer: Ok(ref a), .. }) if a == "a"));
     }
 
+    /// Marks the engine busy with a recording of `secs` seconds.
+    fn busy_with_take(engine: &mut Engine, id: u64, role: Role, secs: usize) {
+        engine.state = State::Busy {
+            id,
+            role,
+            cancel: Arc::new(AtomicBool::new(false)),
+            session: None,
+        };
+        let samples = vec![100; secs * audio::TARGET_RATE as usize];
+        engine.in_flight = Some(engine.new_take(role, samples, false));
+    }
+
+    #[test]
+    fn a_failed_recording_is_kept_and_retry_sends_it_again() {
+        let (mut engine, rx) = engine();
+        // Nothing listens there, so the retry fails too, without a network.
+        engine.config.stt.base_url = "http://127.0.0.1:1/v1".into();
+        busy_with_take(&mut engine, 1, Role::Dictation, 1);
+        engine.next_job = 2;
+        engine.on_done(1, Err("server down".to_string().into()));
+        let status = engine.shared.status();
+        assert_eq!(status.kept_recordings, 1);
+        assert_eq!(status.last_error.as_deref(), Some("server down"));
+        assert_eq!(
+            status.notice.map(|n| n.kind),
+            Some(NoticeKind::Kept { failed: true })
+        );
+
+        engine.handle(Command::RetryRecording);
+        assert!(matches!(
+            engine.state,
+            State::Busy {
+                role: Role::Dictation,
+                ..
+            }
+        ));
+        assert_eq!(engine.shared.status().kept_recordings, 0);
+        while matches!(engine.state, State::Busy { .. }) {
+            let command = rx.recv_timeout(Duration::from_secs(20)).unwrap();
+            engine.handle(command);
+        }
+        assert_eq!(
+            engine.kept.first().map(|take| take.samples.len()),
+            Some(audio::TARGET_RATE as usize),
+            "kept again, whole"
+        );
+    }
+
+    #[test]
+    fn a_delivered_recording_is_dropped_and_the_last_problem_stays() {
+        let (mut engine, _rx) = engine();
+        engine.fail("earlier".into());
+        engine.shared.update(|s| s.notice = None);
+        busy_with_take(&mut engine, 1, Role::Dictation, 6);
+        engine.on_done(1, Ok(Outcome::Delivered(Delivery::Pasted)));
+        assert!(engine.in_flight.is_none() && engine.kept.is_empty());
+        let status = engine.shared.status();
+        assert_eq!(status.last_error.as_deref(), Some("earlier"));
+        assert!(status.notice.is_none());
+    }
+
+    #[test]
+    fn cancel_keeps_a_long_recording_but_not_a_short_one() {
+        let (mut engine, _rx) = engine();
+        busy_with_take(&mut engine, 1, Role::Dictation, 2);
+        engine.handle(Command::Cancel);
+        assert!(engine.kept.is_empty());
+        busy_with_take(&mut engine, 2, Role::Dictation, 6);
+        engine.handle(Command::Cancel);
+        assert_eq!(engine.kept.len(), 1);
+        assert_eq!(
+            engine.shared.status().notice.map(|n| n.kind),
+            Some(NoticeKind::Kept { failed: false })
+        );
+        // The cancelled job finishing late changes nothing.
+        engine.on_done(2, Err("late".to_string().into()));
+        assert_eq!(engine.kept.len(), 1);
+    }
+
+    #[test]
+    fn the_status_says_whether_cancel_keeps_the_recording() {
+        let (mut engine, _rx) = engine();
+        for (secs, keeps) in [(6, true), (2, false)] {
+            busy_with_take(&mut engine, 1, Role::Dictation, secs);
+            engine.on_stage(1, Stage::Transcribing);
+            assert_eq!(engine.shared.status().cancel_keeps, keeps, "{secs} s");
+            engine.handle(Command::Cancel);
+        }
+        busy_image_job(&mut engine, 2);
+        engine.on_stage(2, Stage::Working);
+        assert!(!engine.shared.status().cancel_keeps, "no recording");
+    }
+
+    #[test]
+    fn only_the_newest_recordings_are_kept() {
+        let (mut engine, _rx) = engine();
+        for secs in 1..=MAX_KEPT + 2 {
+            busy_with_take(&mut engine, 1, Role::Dictation, secs);
+            engine.on_done(1, Err("down".to_string().into()));
+        }
+        let lengths: Vec<u64> = engine.kept.iter().map(Take::audio_ms).collect();
+        assert_eq!(lengths, [3000, 4000, 5000]);
+        assert_eq!(engine.shared.status().kept_recordings, MAX_KEPT);
+    }
+
+    #[test]
+    fn retry_with_nothing_kept_says_so_and_leaves_the_engine_idle() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::RetryRecording);
+        assert!(matches!(engine.state, State::Idle));
+        assert_eq!(
+            engine.shared.status().notice.map(|n| n.kind),
+            Some(NoticeKind::Info)
+        );
+    }
+
+    #[test]
+    fn a_spoken_refinement_goes_with_its_polish_window() {
+        let (mut engine, _rx) = engine();
+        busy_with_take(&mut engine, 1, Role::VoiceEdit, 6);
+        engine.on_done(1, Err("down".to_string().into()));
+        assert_eq!(engine.kept.len(), 1);
+        engine.handle(Command::PolishClosed);
+        assert!(engine.kept.is_empty());
+        assert_eq!(engine.shared.status().kept_recordings, 0);
+    }
+
+    #[test]
+    fn a_recording_ended_by_the_time_limit_says_so() {
+        let (mut engine, _rx) = engine();
+        busy_with_take(&mut engine, 1, Role::Dictation, 65);
+        engine.in_flight.as_mut().unwrap().hit_limit = true;
+        engine.on_done(1, Ok(Outcome::Delivered(Delivery::Pasted)));
+        let notice = engine.shared.status().notice.unwrap();
+        assert!(notice.text.contains("1:05"), "{}", notice.text);
+    }
+
     #[test]
     fn failed_ask_jobs_show_the_error_in_the_ask_window() {
         let (mut engine, _rx) = engine();
@@ -4816,12 +5203,12 @@ mod tests {
             llm_ms: Some(620),
             total_ms: 950,
         };
-        let record = |role, transcript, output, timings, spoken| Record {
+        let record = |role, transcript, output, timings, spoken: bool| Record {
             role,
             transcript,
             output,
             timings,
-            spoken,
+            upload: spoken.then_some(UPLOAD),
             target_language: None,
             image: None,
             history_image: None,
@@ -4837,6 +5224,7 @@ mod tests {
         );
         assert_eq!(entry.target_language.as_deref(), Some("English"));
         assert_eq!(entry.timings, Some(timings));
+        assert_eq!(entry.upload, Some(UPLOAD));
         assert_eq!(entry.stt_model.as_deref(), Some("whisper-large-v3-turbo"));
         assert_eq!(entry.llm_model.as_deref(), Some("Qwen/Qwen3.8-27B"));
 
@@ -4858,7 +5246,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(entry.kind, history::Kind::Image);
-        assert_eq!(entry.stt_model, None);
+        assert_eq!((entry.stt_model, entry.upload), (None, None));
         assert_eq!(entry.llm_model.as_deref(), Some("Qwen/Qwen3.8-27B"));
 
         let entry = history_entry(
@@ -4902,7 +5290,7 @@ mod tests {
                     llm_ms: None,
                     total_ms: 0
                 },
-                spoken: true,
+                upload: Some(UPLOAD),
                 target_language: None,
                 image: None,
                 history_image: None,

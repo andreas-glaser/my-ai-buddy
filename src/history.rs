@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::UploadFormat;
+
 use crate::engine::Role;
 use crate::private_file;
 
@@ -91,6 +93,9 @@ pub struct Entry {
     /// How long the job took; absent in entries written before timings were kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timings: Option<Timings>,
+    /// The recording as it was sent; absent without one and in older entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<Upload>,
     /// The speech-to-text model that transcribed it; absent in older entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stt_model: Option<String>,
@@ -104,6 +109,13 @@ pub struct Entry {
     /// Saved file path on disk (for Screenshot entries when Save to file was on).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+}
+
+/// The audio file a recording was sent to the speech model as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upload {
+    pub format: UploadFormat,
+    pub bytes: u64,
 }
 
 /// Durations in milliseconds.
@@ -143,6 +155,7 @@ impl Entry {
             output,
             target_language: None,
             timings: None,
+            upload: None,
             stt_model: None,
             llm_model: None,
             image: None,
@@ -152,6 +165,11 @@ impl Entry {
 
     pub fn with_timings(mut self, timings: Timings) -> Self {
         self.timings = Some(timings);
+        self
+    }
+
+    pub fn with_upload(mut self, upload: Option<Upload>) -> Self {
+        self.upload = upload;
         self
     }
 
@@ -343,11 +361,30 @@ mod tests {
             output: format!("synthetic output {n}"),
             target_language: None,
             timings: None,
+            upload: None,
             stt_model: None,
             llm_model: None,
             image: None,
             file: None,
         }
+    }
+
+    #[test]
+    fn the_upload_is_stored_and_older_entries_load_without_one() {
+        let upload = Upload {
+            format: UploadFormat::Flac,
+            bytes: 41_000,
+        };
+        let json = serde_json::to_string(&entry(1).with_upload(Some(upload))).unwrap();
+        assert!(
+            json.contains(r#""upload":{"format":"flac","bytes":41000}"#),
+            "{json}"
+        );
+        let back: Entry = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.upload, Some(upload));
+        let older = serde_json::to_string(&entry(1)).unwrap();
+        assert!(!older.contains("upload"));
+        assert_eq!(serde_json::from_str::<Entry>(&older).unwrap().upload, None);
     }
 
     #[test]

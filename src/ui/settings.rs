@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin, RichText, Ui};
 
-use super::history_view::HistoryView;
+use super::history_view::{self, HistoryView};
 use super::languages::{self, LANGUAGES};
 use super::stats_view::StatsView;
 use super::task::Task;
@@ -18,13 +18,13 @@ use super::widgets::{self, HintPart, Rows, Tone};
 use crate::config::{
     self, AfterScreenshot, AppLanguage, AppTheme, Config, DEFAULT_INBOX_PROMPT,
     DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem,
-    problem_for,
+    UploadFormat, problem_for,
 };
-use crate::engine::{Command, NoticeKind, Phase, Role, Shared, UiRequest, notice_is_fresh};
+use crate::engine::{Command, Phase, Role, Shared, UiRequest, notice_is_fresh};
 use crate::hotkeys::{Capture, CaptureOutcome, Hotkeys};
 use crate::i18n;
 use crate::secrets::{self, Account};
-use crate::{autostart, folder, llm, pick, stt};
+use crate::{autostart, folder, history, llm, pick, stt};
 
 mod voice;
 
@@ -1451,12 +1451,34 @@ impl Settings {
         if let Some(error) = &self.keychain_error {
             widgets::error(ui, error);
         }
-        if let Some(error) = shared.status().last_error {
+        let status = shared.status();
+        if let Some(error) = &status.last_error {
             ui.add_space(4.0);
+            let when = history_view::relative_time(history::unix_now(), status.last_error_at);
             widgets::error(
                 ui,
-                &i18n::tf("settings.general.last_problem", &[("error", &error)]),
+                &i18n::tf(
+                    "settings.general.last_problem",
+                    &[("when", &when), ("error", error)],
+                ),
             );
+        }
+        if status.kept_recordings > 0 {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(i18n::tp(
+                    "settings.general.kept_recordings",
+                    status.kept_recordings as u64,
+                    &[],
+                ));
+                let idle = status.phase.is_idle();
+                if ui
+                    .add_enabled(idle, egui::Button::new(i18n::t("common.actions.retry")))
+                    .clicked()
+                {
+                    shared.send(Command::RetryRecording);
+                }
+            });
         }
     }
 
@@ -1595,6 +1617,18 @@ impl Settings {
                 self.stt_models.note(rows, &self.draft.stt.model);
             }
             rows.note(i18n::t("settings.models.stt_note"), false);
+            rows.row(
+                i18n::t("settings.models.upload_format"),
+                Some(i18n::t("settings.models.upload_format_desc")),
+                |ui| {
+                    let options = widgets::options(&[
+                        (UploadFormat::Wav, UploadFormat::Wav.label()),
+                        (UploadFormat::Flac, UploadFormat::Flac.label()),
+                    ]);
+                    let format = &mut self.draft.stt.upload_format;
+                    self.commit |= widgets::choice(ui, "stt-upload-format", format, &options);
+                },
+            );
         });
         if fetch {
             let target = self.stt_target();
@@ -2926,7 +2960,7 @@ fn sidebar_header(ui: &mut Ui, status: &crate::engine::Status) {
         status
             .notice
             .as_ref()
-            .is_some_and(|n| matches!(n.kind, NoticeKind::Error) && notice_is_fresh(n)),
+            .is_some_and(|n| n.kind.is_error() && notice_is_fresh(n)),
         status.reading.is_some(),
     );
     ui.horizontal(|ui| {

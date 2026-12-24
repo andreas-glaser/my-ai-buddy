@@ -18,6 +18,7 @@ mod autostart;
 mod capture;
 mod config;
 mod engine;
+mod flac;
 mod folder;
 mod history;
 mod hotkeys;
@@ -127,10 +128,11 @@ fn record_startup_problems(shared: &Arc<Shared>, problems: &[String]) {
         let text = first.clone();
         let joined = problems.join("; ");
         shared.update(|s| {
-            s.last_error = Some(match &s.last_error {
+            let message = match &s.last_error {
                 Some(existing) if !existing.is_empty() => format!("{existing}; {joined}"),
                 _ => joined,
-            });
+            };
+            s.set_last_error(message);
             if s.notice.is_none() {
                 s.notice = Some(engine::Notice {
                     text,

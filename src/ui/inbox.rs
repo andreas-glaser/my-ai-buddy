@@ -970,6 +970,7 @@ fn quick_composer(
                         voice: false,
                         note_words: note.body.split_whitespace().count() as u64,
                         spoken_words: 0,
+                        uploaded_bytes: 0,
                         timings: crate::history::Timings {
                             audio_ms: 0,
                             transcribe_ms: 0,

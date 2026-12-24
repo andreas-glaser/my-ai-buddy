@@ -25,7 +25,8 @@
       "screen": "Screen",
       "screenshot": "Screenshot",
       "transcribe": "Transcribe",
-      "error": "Error"
+      "error": "Error",
+      "cancelled": "Cancelled"
     },
     "working": {
       "polishing": "Polishing…",
@@ -42,7 +43,8 @@
       "voice_command": "Understanding…",
       "settings": "Opening settings…",
       "shortcuts": "Opening shortcuts…"
-    }
+    },
+    "slow": "Slow. Cancel keeps the recording"
   },
   "ask": {
     "you_asked": "You asked"

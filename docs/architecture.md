@@ -244,7 +244,20 @@ and a text field before that.
 Hotkeys default to `auto`: a tap (under half a second) starts recording and the
 next press stops it, while holding the key records until release. `toggle` and
 `hold` force one behavior. The status pill and the tray both offer Cancel.
-Recording stops by itself at `recording.max_seconds`. A second launch of the
+Recording stops by itself at `recording.max_seconds`, and the pill then says so.
+Pasting and typing wait up to about half a minute for held modifier keys: a
+recording that ends at its limit while the hotkey is still down would otherwise
+paste as another shortcut and lose the text. If the keys stay down, the text is
+copied and an error says so. The history entry is written whether or not the
+paste worked.
+
+A recording whose job fails (no answer from a server, a refused request, a
+failed paste) is kept in memory, as is one of 5 seconds or more that the user
+cancels. After 15 seconds in one stage the pill says that Cancel keeps the recording,
+when it does. The newest three are kept until they succeed or the app quits. Retry
+in the pill, the tray ("Retry last failed recording"), or Settings → General
+sends the newest again with the current settings, so a changed server, model,
+or format applies. A spoken Polish refinement goes with its window. A second launch of the
 app opens the running instance's Settings window instead of starting again.
 In `auto` mode the hold is measured from the moment the engine receives the
 press, so the time the microphone takes to open counts toward it.
@@ -258,10 +271,11 @@ translated, polished, the answer, or the image result), for Translate the
 target language, for Image and Screenshot the preview's file name in
 `history-images/`, for a saved screenshot its path, and the job's timings (recording length,
 speech-to-text time, language model time when one ran, total time from the end
-of recording to delivery, all in milliseconds), and the model names that ran
+of recording to delivery, all in milliseconds), the format and size in bytes of
+the recording that was sent (`upload`), and the model names that ran
 (`stt_model`, and `llm_model` only when the language model ran) to
 `history.jsonl` in the data directory, capped at `history.max_entries`. Older
-entries have no timings or models. A failed history write is logged as a
+entries have no timings, uploads, or models. A failed history write is logged as a
 category only and never fails the job.
 
 Stats are always on and hold counts only, never text: every successful job,
@@ -275,7 +289,7 @@ most launched app names, local vs AI-routed voice command counts, cheat sheet
 peeks, words transcribed from files, distinct pictures
 and image results by kind (text, table, description, answer), spoken image
 questions and auto-copies, recording, transcription, text and image language
-model time, the longest recording, the fastest turnaround, words spoken,
+model time, the longest recording, the size of the recordings sent, the fastest turnaround, words spoken,
 written, tidied, answered, read from images, and read aloud, listening and saved
 audio time, the tokens the server reported (`usage.prompt_tokens`/`completion_tokens`,
 or Anthropic's `input_tokens`/`output_tokens`; zero when a server sends none,
@@ -299,7 +313,7 @@ the [version policy](development.md#version-policy)).
 | Logo | `resvg` 0.51, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
 | Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
 | Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS & Windows: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
-| Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV is written in-house (no codec crate). See [Audio streams](#audio-streams) |
+| Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV or FLAC (`stt.upload_format`) is written in-house (no codec crate). See [Audio streams](#audio-streams) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
 | HTTP | `ureq` 3 (rustls on aws-lc-rs, ureq's default since 3.6, with hybrid post-quantum key exchange; statically linked) | Blocking calls on worker threads: no async runtime. Every request has explicit connect and total timeouts |
 | Output & macOS desktop | `arboard` 3 (feature `image-data`) + `enigo` 0.6; macOS: `objc2` 0.6, `objc2-foundation` 0.3, `objc2-app-kit` 0.3 (`NSRunningApplication`, `NSWorkspace`, `NSImage`, `NSBitmapImageRep`, `NSGraphicsContext`) | Put text on the clipboard (`image-data` also reads a pasted image; `file_list` reads copied Finder / file-manager files), send the paste shortcut, restore the previous clipboard; on macOS, remember the previously frontmost external app and reactivate it before pasting after closing a window, list/switch/close running apps, and rasterize native `.app` bundle icons for the Launcher |
@@ -347,6 +361,11 @@ ordinary apps. Linux support targets X11 desktops.
   every window is hidden. Nothing slow sits on the press path: the engine holds
   the config and the API keys in memory (read once, refreshed on save), and a
   debug log line records how long the microphone stream took to open.
+- **Held key thread (Windows only):** one per hotkey press, until that key is
+  up. `RegisterHotKey` hides a key only while its modifiers are down, so a Space
+  held after `AltGr` is let go would type into the document. The thread
+  (`src/hotkeys/held_key.rs`) runs a low-level keyboard hook that drops the
+  physical repeats of that one key and passes everything else on.
 - **Reader threads:** one per reading, owning the audio output (a `cpal`
   stream must stay on the thread that made it), and a renderer beside it that
   sends one request at a time. A stopped reading's late results go nowhere.
@@ -473,7 +492,8 @@ Alt-Tab MRU ordering intact.
   `RegisterHotKey`. Leaving the section cancels a
   running capture. A validation or registration error is red under its row;
   at startup, the hotkeys that could not be registered are also named in one
-  line, the app's last problem.
+  line, the app's last problem with its age (a later success keeps it), and Retry
+  for recordings without a result.
   **General** holds App (Start at login), Output (Method, Paste shortcut on
   Linux, Restore clipboard), and Files (Settings and History and stats, each
   with its folder path, "(created on first use)" until it exists, and an Open
@@ -559,7 +579,7 @@ Alt-Tab MRU ordering intact.
   two lines of the result (without an overlapping hover tooltip). A click expands the card into labeled, selectable
   blocks ("You said" and "Polished", "Translation (German)", "Question" and
   "Answer", "Original" and "Polished", or "Request" and "Result"; screenshots
-  have none), each with its own Copy, and a timing line such as "Recording 7.0 s
+  have none), each with its own Copy, and a timing line such as "Recording 7.0 s (WAV, 219 KB)
   · Transcription 0.30 s (whisper-large-v3-turbo) · Polish 0.62 s
   (Qwen/Qwen3.8-27B) · Total 0.95 s" (the language model part is labeled
   Polish, Translation, or Answer by kind and left out when it did not run; a
@@ -584,7 +604,7 @@ Alt-Tab MRU ordering intact.
   average text language model time, fastest turnaround), Words and tokens,
   Favorites (top translation languages and models), and Fun facts (usage style,
   writing equivalent in book pages, keystrokes spared, menu hunts skipped,
-  voice/keyboard split, coffee breaks earned, and cheat sheet peeks); detail rows appear only once
+  voice/keyboard split, coffee breaks earned, size of the recordings sent, and cheat sheet peeks); detail rows appear only once
   there is something to show. The footer says how long it has been counting and that it
   stores counts only, wrapping beside Reset stats (shown once something was
   counted) and its inline "Reset all stats?" confirmation. It reads
@@ -689,7 +709,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
 ```json
 {
   "version": 1,
-  "stt": { "provider": "whisper", "base_url": "http://localhost:8000/v1", "model": "whisper-large-v3-turbo", "language": "en" },
+  "stt": { "provider": "whisper", "base_url": "http://localhost:8000/v1", "model": "whisper-large-v3-turbo", "language": "en", "upload_format": "wav" },
   "llm": { "api": "openai", "base_url": "http://localhost:11434/v1", "model": "", "same_server": false },
   "polish": { "enabled": true, "prompt": "<default polish prompt>", "voice_edit_instant": false },
   "inbox": { "dir": "", "organize": true, "prompt": "<default inbox prompt>" },
@@ -701,7 +721,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "launcher": { "allow_ai": true, "ai_routing": true, "volume_step": 10, "allow_apps": true, "allow_close_apps": true, "allow_volume": true, "allow_lock_screen": true, "allow_power_actions": true },
   "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "voice_edit": "Ctrl+Alt+E", "inbox_capture": "Ctrl+Alt+N", "inbox": "Ctrl+Alt+I", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "launcher": "Ctrl+Space", "voice_command": "Ctrl+Shift+Space", "settings": "Ctrl+Alt+,", "shortcuts": "Ctrl+Alt+/", "mode": "auto", "off": [] },
   "output": { "method": "paste", "paste_shortcut": "auto", "restore_clipboard": true },
-  "recording": { "max_seconds": 120 },
+  "recording": { "max_seconds": 300 },
   "history": { "enabled": false, "max_entries": 1000 },
   "app": { "autostart": true, "theme": "system", "language": "system" }
 }
@@ -725,6 +745,8 @@ Settings window and replaced only when the user saves. It holds no secrets.
   `~` expansion), `organize` (default true; cleans up spoken notes into titled
   Markdown/tasks with tags when an LLM is configured), and `prompt` (custom
   organization instructions).
+- `stt.upload_format`: how recordings are sent, `wav` (the default, read by every
+  server) or `flac` (lossless, about a third smaller).
 - `hotkeys.mode`: `auto` (tap to toggle, hold to talk; the default), `toggle`, or `hold`.
 - `hotkeys.polish`, `hotkeys.voice_edit`, `hotkeys.inbox_capture`,
   `hotkeys.inbox`, `hotkeys.image` (read a screen area), `hotkeys.image_full`
@@ -871,7 +893,8 @@ AppKit for this.
 
 The app contacts only the servers in its config: speech-to-text, the
 language model, and for Read aloud the voice model and the voice library. Recorded audio stays in memory
-and is dropped after the transcription request. Pictures for the image window
+and is dropped once its job succeeds; the last three recordings that failed or
+were cancelled stay in memory until they are retried or the app quits. Pictures for the image window
 stay in memory and are dropped when the window closes; the Linux capture reads
 the X11 screen directly, and macOS `screencapture` writes a file in a
 user-only temporary folder that is read and deleted at once. What does reach
@@ -950,6 +973,7 @@ src/config.rs        Config, defaults, load and save, validation
 src/secrets.rs       keychain access
 src/engine.rs        the state machine, shared status, jobs (Role)
 src/audio.rs         recording, resampling, WAV encoding
+src/flac.rs          lossless FLAC encoding of recordings
 src/audio_decode.rs  decoding a long audio file, resampling to 16 kHz, cutting it into pieces
 src/http.rs          timeouts, error text, a fake server for tests
 src/stt.rs           Whisper client
@@ -964,7 +988,7 @@ src/folder.rs        opening and revealing files and folders in the file manager
 src/picture.rs       decoding, scaling, and encoding pictures for the model
 src/pick.rs          the desktop's open-file dialog, pasted file references
 src/audio_file.rs    accepted audio extensions and content types, reading an audio file within a limit
-src/hotkeys/         spec format, press and capture logic; x11.rs, global.rs (macOS & Windows)
+src/hotkeys/         spec format, press and capture logic; x11.rs, global.rs (macOS & Windows), held_key.rs (Windows)
 src/i18n/            localization engine (BCP 47 tags, OS locale detection, CLDR plurals, fallback, parity tests)
 src/icon.rs          logo rasterizing (assets/logo/) and the badge shape helpers
 src/tray.rs          tray icon states and menu

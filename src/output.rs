@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicI32;
 #[cfg(target_os = "windows")]
 use std::sync::atomic::AtomicIsize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -70,7 +70,19 @@ pub fn copy_image(width: usize, height: usize, rgba: &[u8]) -> Result<(), String
     with_clipboard(|c| c.set_image(image))
 }
 
-pub fn deliver(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
+/// Delivers text to the focused app. Keys the user still holds, such as the
+/// hotkey of a recording that stopped at its time limit, would turn the paste
+/// shortcut into another one and lose the text, so it waits for their release;
+/// `cancel` ends that wait.
+pub fn deliver(text: &str, config: &OutputConfig, cancel: &AtomicBool) -> Result<Delivery, String> {
+    if config.method != OutputMethod::Clipboard && !keys_lifted(cancel, wait_for_modifiers_release)
+    {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        copy_text(text)?;
+        return Err("Keys were still held, so the text was copied instead of pasted".into());
+    }
     match config.method {
         OutputMethod::Clipboard => {
             copy_text(text)?;
@@ -83,6 +95,18 @@ pub fn deliver(text: &str, config: &OutputConfig) -> Result<Delivery, String> {
         }
         OutputMethod::Paste => paste(text, config),
     }
+}
+
+/// How many waits of about half a second a held key gets before the text is
+/// only copied.
+const HELD_KEY_WAITS: u32 = 60;
+
+/// Whether `released` came true before the waits ran out or `cancel` was set.
+fn keys_lifted(cancel: &AtomicBool, released: impl Fn() -> bool) -> bool {
+    (0..HELD_KEY_WAITS)
+        .take_while(|_| !cancel.load(Ordering::Relaxed))
+        .any(|_| released())
+        && !cancel.load(Ordering::Relaxed)
 }
 
 /// How long the window manager gets to move focus back to the user's app.
@@ -248,7 +272,7 @@ pub fn deliver_after_focus_leaves(text: &str, config: &OutputConfig) -> Result<D
     // and give the newly focused app a moment before it takes keys.
     let _ = wait_for_modifiers_release();
     thread::sleep(Duration::from_millis(120));
-    deliver(text, config)
+    deliver(text, config, &AtomicBool::new(false))
 }
 
 /// The lines to type, with a soft line break between them. A plain Return could
@@ -769,6 +793,30 @@ fn send_chord(modifiers: &[Key], key: Key, name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_waits_for_held_keys_but_not_forever_or_after_cancel() {
+        use std::cell::Cell;
+        let cancel = AtomicBool::new(false);
+        let polls = Cell::new(0);
+        let after = |n: u32| {
+            polls.set(polls.get() + 1);
+            polls.get() >= n
+        };
+        assert!(
+            keys_lifted(&cancel, || after(5)),
+            "released on the fifth look"
+        );
+        assert_eq!(polls.get(), 5);
+        assert!(!keys_lifted(&cancel, || false), "never released");
+        assert!(
+            !keys_lifted(&cancel, || {
+                cancel.store(true, Ordering::Relaxed);
+                true
+            }),
+            "cancelled while waiting: nothing is pasted"
+        );
+    }
 
     #[test]
     fn the_selection_wins_and_blank_text_falls_through() {

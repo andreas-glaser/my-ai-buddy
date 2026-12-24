@@ -67,7 +67,11 @@
     "folder_settings": "Settings",
     "folder_data": "History and stats",
     "folder_created_on_use": "{path} (created on first use)",
-    "last_problem": "Last problem: {error}"
+    "last_problem": "Last problem ({when}): {error}",
+    "kept_recordings": {
+      "one": "{count} recording without a result",
+      "other": "{count} recordings without a result"
+    }
   },
   "output": {
     "group": "Output",
@@ -119,7 +123,9 @@
     "group_connection": "Connection",
     "shared_both": "Language and voice models share this server and key.",
     "shared_llm": "The language model shares this server and key.",
-    "shared_tts": "The voice model shares this server and key."
+    "shared_tts": "The voice model shares this server and key.",
+    "upload_format": "Recording format",
+    "upload_format_desc": "FLAC sends about a third less data at the same quality. Use WAV if the server refuses it."
   },
   "api_key": {
     "label": "API key",

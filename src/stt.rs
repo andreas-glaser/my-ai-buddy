@@ -1,11 +1,14 @@
 //! Speech-to-text through any OpenAI-compatible `/audio/transcriptions` server.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::config::UploadFormat;
+use crate::history::Upload;
 use crate::http::{self, Timeouts};
-use crate::{audio, audio_decode};
+use crate::{audio, audio_decode, flac};
 
 /// How errors name this server; the UI calls it the speech model.
 pub const SERVICE: &str = "Speech model server";
@@ -73,34 +76,43 @@ fn send_with_progress(
 /// The total timeout for a clip of this many WAV bytes.
 pub fn timeouts_for_wav(wav_len: usize) -> Timeouts {
     let bytes_per_second = audio::TARGET_RATE as usize * 2;
-    Timeouts::stt_for_audio(std::time::Duration::from_secs(
-        (wav_len / bytes_per_second) as u64,
-    ))
+    Timeouts::stt_for_audio(Duration::from_secs((wav_len / bytes_per_second) as u64))
 }
 
-/// Returns the transcript, which may be empty when nothing was said.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn transcribe(server: &Server, wav: &[u8], timeouts: Timeouts) -> Result<String, String> {
-    transcribe_with_progress(server, wav, timeouts, || {})
-}
-
-/// Like [`transcribe`], calling `on_uploaded` once the audio request body has
-/// been sent to the server and we are waiting for the transcript.
-pub fn transcribe_with_progress(
+/// Sends a recording (16 kHz mono) in the chosen format, calling `on_uploaded`
+/// once the server has it and works on the transcript, which may be empty when
+/// nothing was said. Also returns what was sent.
+pub fn transcribe_recording(
     server: &Server,
-    wav: &[u8],
-    timeouts: Timeouts,
+    samples: &[i16],
+    format: UploadFormat,
     on_uploaded: impl FnOnce(),
-) -> Result<String, String> {
-    let audio = AudioFile {
-        filename: "audio.wav",
-        content_type: "audio/wav",
-        bytes: wav,
+) -> Result<(String, Upload), String> {
+    let (filename, content_type, bytes) = match format {
+        UploadFormat::Wav => (
+            "audio.wav",
+            "audio/wav",
+            audio::encode_wav(samples, audio::TARGET_RATE),
+        ),
+        UploadFormat::Flac => ("audio.flac", "audio/flac", flac::encode(samples)),
     };
-    transcribe_file_with_progress(server, &audio, timeouts, on_uploaded)
+    let file = AudioFile {
+        filename,
+        content_type,
+        bytes: &bytes,
+    };
+    // From the length of the sound: compressed bytes do not tell it.
+    let length = Duration::from_secs(samples.len() as u64 / u64::from(audio::TARGET_RATE));
+    let timeouts = Timeouts::stt_for_audio(length);
+    let upload = Upload {
+        format,
+        bytes: bytes.len() as u64,
+    };
+    let text = transcribe_file_with_progress(server, &file, timeouts, on_uploaded)?;
+    Ok((text, upload))
 }
 
-/// Like `transcribe`, for audio in any format the server reads.
+/// Transcribes audio in any format the server reads.
 pub fn transcribe_file(
     server: &Server,
     audio: &AudioFile,
@@ -345,7 +357,6 @@ pub fn test(server: &Server) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::http::testing::{Behavior, request_text, serve, serve_sequence};
-    use std::time::Duration;
 
     fn server<'a>(base_url: &'a str, key: Option<&'a str>) -> Server<'a> {
         Server {
@@ -358,6 +369,48 @@ mod tests {
 
     fn wav() -> Vec<u8> {
         audio::encode_wav(&[1, 2, 3, 4], 16_000)
+    }
+
+    fn transcribe(server: &Server, wav: &[u8], timeouts: Timeouts) -> Result<String, String> {
+        let audio = AudioFile {
+            filename: "audio.wav",
+            content_type: "audio/wav",
+            bytes: wav,
+        };
+        transcribe_file(server, &audio, timeouts)
+    }
+
+    #[test]
+    fn recordings_go_out_in_the_chosen_format() {
+        for (format, part, magic) in [
+            (
+                UploadFormat::Wav,
+                "filename=\"audio.wav\"\r\nContent-Type: audio/wav",
+                "RIFF",
+            ),
+            (
+                UploadFormat::Flac,
+                "filename=\"audio.flac\"\r\nContent-Type: audio/flac",
+                "fLaC",
+            ),
+        ] {
+            let fake = serve(Behavior::Respond {
+                status: 200,
+                body: r#"{"text":"x"}"#.into(),
+            });
+            let mut uploaded = false;
+            let (_, upload) =
+                transcribe_recording(&server(&fake.base_url, None), &[1, 2, 3, 4], format, || {
+                    uploaded = true;
+                })
+                .unwrap();
+            assert!(uploaded);
+            assert_eq!(upload.format, format);
+            assert!(upload.bytes > 40, "the file, not the samples");
+            let request = request_text(&fake);
+            assert!(request.contains(part), "{request}");
+            assert!(request.contains(magic));
+        }
     }
 
     #[test]

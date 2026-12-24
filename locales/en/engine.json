@@ -53,7 +53,10 @@
     "screenshot_saved": "Screenshot saved",
     "screenshot_captured": "Screenshot captured",
     "edit_applied": "Edit applied",
-    "note_updated": "Updated {title}"
+    "note_updated": "Updated {title}",
+    "cancelled_kept": "The recording is kept until you quit",
+    "nothing_to_retry": "There is no recording to send again",
+    "limit_reached": "Stopped at the time limit ({length}); change it in Settings"
   },
   "pending": {
     "uploading_question": "Uploading your question…",

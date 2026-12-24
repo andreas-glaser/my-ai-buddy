@@ -36,7 +36,11 @@ Only the latest release receives security fixes.
   transcripts and per-note revision snapshots are kept inside hidden HTML
   comments within each note's `.md` file so edits can be restored. Deleting a
   note removes its file from disk.
-- **Recordings** for dictation, Ask, Translate, Voice edit, and Voice Inbox stay in memory and are never
+- **Keys**: on Windows, a keyboard hook runs only while you hold one of the
+  app's hotkeys and drops the repeats of that one key, so it does not type into
+  your document. It records nothing.
+- **Recordings** for dictation, Ask, Translate, Voice edit, and Voice Inbox stay in memory (the last three that
+  failed or were cancelled until you retry them or quit) and are never
   written to disk.
 - **Screenshots** taken with the screenshot hotkeys are saved as PNG files to
   `~/Pictures/Screenshots` (or the folder you choose) when "Save to file" is on,

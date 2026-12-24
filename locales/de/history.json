@@ -92,6 +92,7 @@
   "timing": {
     "step": "{label} {duration}",
     "step_with_model": "{label} {duration} ({model})",
+    "recording_with_file": "{label} {duration} ({format}, {size})",
     "recording": "Aufnahme",
     "transcription": "Transkription",
     "polish": "Feinschliff",
@@ -254,6 +255,8 @@
       "command_split_value": "{voice} % per Sprache · {keyboard} % per Tastatur",
       "coffee_breaks_earned": "Verdiente Kaffeepausen",
       "coffee_breaks_value": "{breaks} (je 15 Min.)",
+      "recordings_sent": "Gesendete Aufnahmen",
+      "recordings_sent_value": "{size}, etwa {floppies}",
       "cheat_sheet_peeks": "Blicke in die Kürzel-Übersicht"
     },
     "inbox": {
@@ -349,6 +352,10 @@
       "clicks": {
         "one": "{count} Klick",
         "other": "{count} Klicks"
+      },
+      "floppies": {
+        "one": "{count} Diskette",
+        "other": "{count} Disketten"
       },
       "breaks": {
         "one": "{count} Pause",
