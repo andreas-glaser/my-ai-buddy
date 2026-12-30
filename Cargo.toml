@@ -17,7 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11"] }
-tray-icon = "0.28"
+tray-icon = "0.29"
 xkeysym = "0.2"
 cpal = "0.18"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
