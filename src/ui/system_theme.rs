@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use eframe::egui::{self, ThemePreference};
-use zbus::blocking::{Connection, Proxy, connection};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::export::ordered_stream::OrderedStreamExt;
+use zbus::{Connection, OwnedVariant, Proxy, Variant, connection};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 const DEST: &str = "org.freedesktop.portal.Desktop";
@@ -53,14 +53,14 @@ fn apply(ctx: &egui::Context, portal: Option<u32>) {
 
 /// The portal wraps the setting in a variant (`ReadOne` returns `v` holding `v`
 /// holding `u`), so unwrap nested variants down to the number.
-fn value_to_scheme(value: OwnedValue) -> Option<u32> {
+fn value_to_scheme(value: OwnedVariant) -> Option<u32> {
     scheme_from_value(&value)
 }
 
-fn scheme_from_value(value: &Value<'_>) -> Option<u32> {
+fn scheme_from_value(value: &Variant<'_>) -> Option<u32> {
     match value {
-        Value::U32(n) => Some(*n),
-        Value::Value(inner) => scheme_from_value(inner),
+        Variant::U32(n) => Some(*n),
+        Variant::Variant(inner) => scheme_from_value(inner),
         _ => None,
     }
 }
@@ -76,39 +76,49 @@ pub fn start(ctx: &egui::Context) {
 }
 
 fn watch(ctx: &egui::Context) {
-    let proxy = connect().and_then(|conn| {
-        Proxy::new(&conn, DEST, PATH, IFACE).map_err(|e| log::debug!("system theme portal: {e}"))
-    });
-    let Ok(proxy) = proxy else {
-        apply(ctx, None);
-        return;
-    };
-    // Subscribe before reading so a change in between is not lost.
-    let signals = proxy.receive_signal("SettingChanged");
-    apply(ctx, read_scheme(&proxy));
-    let Ok(signals) = signals else {
-        return;
-    };
-    for message in signals {
-        let Ok((namespace, key, value)) =
-            message.body().deserialize::<(String, String, OwnedValue)>()
-        else {
-            continue;
+    zbus::block_on(async {
+        let Some(proxy) = portal().await else {
+            apply(ctx, None);
+            return;
         };
-        if namespace == NAMESPACE && key == KEY {
-            apply(ctx, value_to_scheme(value));
+        // Subscribe before reading so a change in between is not lost.
+        let signals = proxy.receive_signal("SettingChanged").await;
+        apply(ctx, read_scheme(&proxy).await);
+        let Ok(mut signals) = signals else {
+            return;
+        };
+        while let Some(message) = signals.next().await {
+            let Ok((namespace, key, value)) = message
+                .body()
+                .deserialize::<(String, String, OwnedVariant)>()
+            else {
+                continue;
+            };
+            if namespace == NAMESPACE && key == KEY {
+                apply(ctx, value_to_scheme(value));
+            }
         }
-    }
+    });
 }
 
-fn connect() -> Result<Connection, ()> {
-    connection::Builder::session()
-        .and_then(|b| b.method_timeout(CALL_TIMEOUT).build())
+async fn portal() -> Option<Proxy<'static>> {
+    let conn: Connection = connection::Builder::session()
+        .method_timeout(CALL_TIMEOUT)
+        .build()
+        .await
         .map_err(|e| log::debug!("system theme bus: {e}"))
+        .ok()?;
+    Proxy::new(&conn, DEST, PATH, IFACE)
+        .await
+        .map_err(|e| log::debug!("system theme portal: {e}"))
+        .ok()
 }
 
-fn read_scheme(proxy: &Proxy<'_>) -> Option<u32> {
-    match proxy.call::<_, _, OwnedValue>("ReadOne", &(NAMESPACE, KEY)) {
+async fn read_scheme(proxy: &Proxy<'_>) -> Option<u32> {
+    match proxy
+        .call::<_, _, OwnedVariant>("ReadOne", &(NAMESPACE, KEY))
+        .await
+    {
         Ok(v) => value_to_scheme(v),
         Err(e) => {
             log::debug!("system theme read: {e}");
@@ -123,10 +133,10 @@ mod tests {
 
     #[test]
     fn nested_variants_unwrap_to_the_scheme() {
-        let nested = Value::Value(Box::new(Value::Value(Box::new(Value::U32(1)))));
+        let nested = Variant::Variant(Box::new(Variant::Variant(Box::new(Variant::U32(1)))));
         assert_eq!(scheme_from_value(&nested), Some(1));
-        assert_eq!(scheme_from_value(&Value::U32(2)), Some(2));
-        assert_eq!(scheme_from_value(&Value::from("dark")), None);
+        assert_eq!(scheme_from_value(&Variant::U32(2)), Some(2));
+        assert_eq!(scheme_from_value(&Variant::from("dark")), None);
     }
 
     #[test]

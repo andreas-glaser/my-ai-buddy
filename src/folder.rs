@@ -280,25 +280,27 @@ fn reveal_platform(file: &Path) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn dbus_show_items(file: &Path) -> bool {
     use std::time::Duration;
-    use zbus::blocking::connection;
 
     const TIMEOUT: Duration = Duration::from_secs(1);
 
     let Some(uri) = path_to_file_uri(file) else {
         return false;
     };
-    let Ok(conn) = connection::Builder::session().and_then(|b| b.method_timeout(TIMEOUT).build())
-    else {
-        return false;
-    };
     let uris = [uri.as_str()];
-    conn.call_method(
-        Some(FM_DEST),
-        FM_PATH,
-        Some(FM_DEST),
-        "ShowItems",
-        &(&uris[..], ""),
-    )
+    zbus::block_on(async {
+        zbus::connection::Builder::session()
+            .method_timeout(TIMEOUT)
+            .build()
+            .await?
+            .call_method(
+                Some(FM_DEST),
+                FM_PATH,
+                Some(FM_DEST),
+                "ShowItems",
+                &(&uris[..], ""),
+            )
+            .await
+    })
     .is_ok()
 }
 
@@ -320,7 +322,7 @@ fn is_open_platform(dir: &Path) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn extract_locations(value: zbus::zvariant::OwnedValue) -> Option<Vec<String>> {
+fn extract_locations(value: zbus::OwnedVariant) -> Option<Vec<String>> {
     Vec::<String>::try_from(value).ok()
 }
 
@@ -330,37 +332,41 @@ fn extract_locations(value: zbus::zvariant::OwnedValue) -> Option<Vec<String>> {
 #[cfg(target_os = "linux")]
 fn dbus_is_open(dir: &Path) -> Option<bool> {
     use std::time::Duration;
-    use zbus::blocking::connection;
-    use zbus::zvariant::OwnedValue;
 
     const TIMEOUT: Duration = Duration::from_millis(500);
 
-    let conn = connection::Builder::session()
-        .and_then(|b| b.method_timeout(TIMEOUT).build())
-        .ok()?;
-    let owner_reply = conn
-        .call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &(FM_DEST,),
-        )
-        .ok()?;
-    let has_owner: bool = owner_reply.body().deserialize().ok()?;
-    if !has_owner {
-        return None;
-    }
-    let reply = conn
-        .call_method(
-            Some(FM_DEST),
-            FM_PATH,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(FM_DEST, "OpenLocations"),
-        )
-        .ok()?;
-    let value: OwnedValue = reply.body().deserialize().ok()?;
+    let value: zbus::OwnedVariant = zbus::block_on(async {
+        let conn = zbus::connection::Builder::session()
+            .method_timeout(TIMEOUT)
+            .build()
+            .await
+            .ok()?;
+        let owner_reply = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &(FM_DEST,),
+            )
+            .await
+            .ok()?;
+        let has_owner: bool = owner_reply.body().deserialize().ok()?;
+        if !has_owner {
+            return None;
+        }
+        let reply = conn
+            .call_method(
+                Some(FM_DEST),
+                FM_PATH,
+                Some("org.freedesktop.DBus.Properties"),
+                "Get",
+                &(FM_DEST, "OpenLocations"),
+            )
+            .await
+            .ok()?;
+        reply.body().deserialize().ok()
+    })?;
     let locations = extract_locations(value)?;
     Some(
         locations
@@ -675,12 +681,12 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn extracts_open_locations_from_dbus_variant() {
-        use zbus::zvariant::{OwnedValue, Value};
-        let raw = Value::from(vec![
+        use zbus::{OwnedVariant, Variant};
+        let raw = Variant::from(vec![
             "file:///home/user/Pictures/Screenshots",
             "file:///tmp",
         ]);
-        let owned = OwnedValue::try_from(raw).unwrap();
+        let owned = OwnedVariant::try_from(raw).unwrap();
         assert_eq!(
             extract_locations(owned),
             Some(vec![
