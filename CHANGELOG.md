@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
 - Switch the language you speak with one hotkey:
   - Add your languages in **Settings → Dictation & writing → Switch languages**, then press `Ctrl+Alt+K` to step through them. It applies to everything you say: dictation, Ask, Translate, voice edits, voice notes, and voice commands.
   - It works while you are recording too: the whole recording is transcribed in the language set when it ends.
