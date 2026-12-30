@@ -50,6 +50,8 @@
     "voice_edit": "Voice edit selection",
     "inbox_capture": "Capture voice note",
     "inbox": "Voice Inbox",
+    "spoken_language": "Spoken language: {language}",
+    "add_language": "Add or remove languages…",
     "capture": "Read a screen area",
     "capture_full": "Read full screen",
     "image": "Image window",

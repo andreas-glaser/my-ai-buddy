@@ -55,9 +55,9 @@ binary with no account, no cloud service of its own, and no telemetry.
 8. **Linux and macOS.** Linux (X11) as an AppImage for x86_64 and arm64, and
    macOS as a `.dmg`, each with a native code path rather than a web wrapper.
    Windows may follow once macOS ships.
-9. **Fully configurable, English UI.** Every server, model, prompt, hotkey, and
-   output option is a setting. The UI is English only; the speech language is a
-   setting, English by default.
+9. **Fully configurable.** Every server, model, prompt, hotkey, and output
+   option is a setting. The UI is in English, German, and French; the speech language is
+   separate, English by default, and one hotkey switches it.
 
 ## Features
 
@@ -68,6 +68,7 @@ binary with no account, no cloud service of its own, and no telemetry.
 | Voice typing | Hotkey (`Ctrl+/`) → speech-to-text → LLM polish with your own prompt (optional) → text typed into the active app |
 | Ask | Hotkey (`Ctrl+.`): speak a question to the LLM and see the answer in a small window |
 | Translate | Hotkey (`Ctrl+Shift+/`): dictate, then translate into the target language (English by default) and type the result |
+| Switch language | Hotkey (`Ctrl+Alt+K`), the status pill, or the tray: step through the languages you speak, even while recording, for everything you say |
 | Polish & voice edits | Select text in any app and press `Ctrl+Alt+P` to polish it in a before/after window with a word-level diff, tone chips, and spoken or typed follow-ups; press `Ctrl+Alt+E` to speak an editing instruction directly for the selection (reviewing in Polish or replacing in place) |
 | Voice Inbox | Hotkey (`Ctrl+Alt+N`) captures a quick voice note anywhere without stealing focus into plain Obsidian-compatible `.md` files in `~/Documents/MyAIBuddy`; `Ctrl+Alt+I` opens the floating triage window with live folder sync, Tasks tab and checkboxes, voice edit & AI prompt per note, per-note revision history & restore, pinning, archiving with Undo, and AI inbox digest |
 | Read screen and images | Hotkeys capture a screen area (`Ctrl+Alt+4`) or the full screen (`Ctrl+Alt+3`) with the built-in capture, or you paste, drop, or open a picture; the language model returns its text, a table, or a description, and answers typed or spoken questions about it. Needs a model that reads images |
@@ -105,7 +106,7 @@ Connections:
 - Auto-updater, deep links, telemetry, anything from Google
 - Scenes, a custom dictionary, context adaptation, and per-app behavior beyond
   choosing the right paste keys
-- Non-English UI translations
+- UI translations beyond English, German, and French
 - Web views, JavaScript, and Tauri
 - Wayland: it gives ordinary apps no global hotkeys or synthetic input
 
@@ -165,7 +166,7 @@ app's default, and any OpenAI-compatible server works.
    embedded domain-split JSON catalogs (`locales/`), OS language auto-detection
    and live switching (`Settings → General → Language`), German Launcher search
    and voice commands, and instant live refresh for newly installed apps across
-   macOS, Linux, and Windows.
+   macOS, Linux, and Windows. French (`fr`) followed in `v0.8.0`.
 
 ## Open questions
 

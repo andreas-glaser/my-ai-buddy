@@ -1,0 +1,402 @@
+{
+  "limit_entries": {
+    "one": "{count} entrée",
+    "other": "{count} entrées"
+  },
+  "loading": "Chargement…",
+  "settings": {
+    "keep": "Conserver un historique",
+    "local_only": "Stocké uniquement sur cet ordinateur.",
+    "max_entries": "Conserver au maximum"
+  },
+  "filter": {
+    "all_kinds": "Tous les types",
+    "search_hint": "Rechercher un texte ou un modèle"
+  },
+  "kinds": {
+    "launcher": "Lanceur",
+    "voice_command": "Commande vocale",
+    "dictation": "Dictée",
+    "translate": "Traduire",
+    "ask": "Demander",
+    "polish": "Peaufinage",
+    "inbox": "Notes vocales",
+    "image": "Image",
+    "screenshot": "Capture d’écran",
+    "transcribe": "Transcrire"
+  },
+  "badge": {
+    "translate_to": "Traduire : {language}"
+  },
+  "empty": {
+    "no_hotkey": "Rien pour l’instant. Les actions du Lanceur, commandes vocales, dictées, peaufinages, traductions, réponses, images et captures d’écran s’affichent ici.",
+    "with_hotkey_prefix": "Rien pour l’instant. Appuyez sur",
+    "with_hotkey_suffix": "pour dicter, ou lancez une action du Lanceur ou une commande vocale, et le résultat s’affichera ici.",
+    "no_matches": "Aucune entrée ne correspond."
+  },
+  "pagination": {
+    "page_of": "Page {current} sur {total}",
+    "prev": "Préc.",
+    "next": "Suiv."
+  },
+  "confirm": {
+    "no": "Non",
+    "yes_clear": "Oui, effacer",
+    "clear_all": "Tout effacer ?"
+  },
+  "actions": {
+    "clear_history": "Effacer l’historique",
+    "hide": "Masquer",
+    "folder": "Dossier",
+    "ask_ai": "Demander à l’IA",
+    "reopen": "Rouvrir",
+    "open_in_inbox": "Ouvrir dans les notes"
+  },
+  "preview": {
+    "loading": "Chargement de l’image…",
+    "shrink_hint": "Cliquer pour réduire",
+    "expand_hint": "Cliquer pour afficher en entier"
+  },
+  "summary": {
+    "total": {
+      "one": "{count} entrée",
+      "other": "{count} entrées"
+    },
+    "showing_range": {
+      "one": "{start}–{end} sur {count} entrée",
+      "other": "{start}–{end} sur {count} entrées"
+    },
+    "filtered_count": {
+      "one": "{shown} sur {count} entrée",
+      "other": "{shown} sur {count} entrées"
+    },
+    "showing_filtered_range": "{start}–{end} sur {shown} résultats ({total} au total)"
+  },
+  "blocks": {
+    "text": "Texte",
+    "you_said": "Vous avez dit",
+    "polished": "Texte peaufiné",
+    "translation_lang": "Traduction ({language})",
+    "translation": "Traduction",
+    "question": "Question",
+    "answer": "Réponse",
+    "original": "Original",
+    "saved_note": "Note enregistrée",
+    "request": "Demande",
+    "result": "Résultat",
+    "file": "Fichier",
+    "transcript": "Transcription",
+    "command": "Commande",
+    "action": "Action"
+  },
+  "timing": {
+    "step": "{label} {duration}",
+    "step_with_model": "{label} {duration} ({model})",
+    "recording_with_file": "{label} {duration} ({format}, {size})",
+    "recording": "Enregistrement",
+    "transcription": "Transcription",
+    "polish": "Peaufinage",
+    "organize": "Organisation",
+    "translation": "Traduction",
+    "answer": "Réponse",
+    "reading": "Lecture",
+    "screenshot": "Capture",
+    "result": "Résultat",
+    "action": "Action",
+    "intent": "Intention",
+    "total": "Total"
+  },
+  "time": {
+    "just_now": "à l’instant",
+    "minutes_ago": {
+      "one": "il y a {count} min",
+      "other": "il y a {count} min"
+    },
+    "hours_ago": {
+      "one": "il y a {count} h",
+      "other": "il y a {count} h"
+    },
+    "days_ago": {
+      "one": "il y a {count} j",
+      "other": "il y a {count} j"
+    }
+  },
+  "units": {
+    "seconds": "{value} s",
+    "minutes": "{value} min",
+    "hours_minutes": "{hours} h {minutes} min",
+    "compact_k": "{value} k",
+    "compact_m": "{value} M"
+  },
+  "errors": {
+    "load_stopped": "Le chargement de l’historique s’est arrêté de façon inattendue",
+    "clear_stopped": "L’effacement de l’historique s’est arrêté de façon inattendue",
+    "load_image_stopped": "Le chargement de l’image s’est arrêté de façon inattendue",
+    "copy_screenshot_stopped": "La copie de la capture d’écran s’est arrêtée de façon inattendue",
+    "invalid_image_name": "Nom d’image non valide dans l’historique",
+    "no_screenshot_to_copy": "Aucune capture d’écran enregistrée à copier",
+    "read_screenshot_failed": "Impossible de lire la capture d’écran enregistrée"
+  },
+  "stats": {
+    "counting": "Calcul en cours…",
+    "empty": "Rien n’a encore été compté. Lancez une application, prononcez une commande vocale, dictez, peaufinez ou modifiez un texte à la voix, enregistrez une note vocale, posez une question, lisez une image, faites une capture d’écran, écoutez un texte à voix haute ou transcrivez un fichier, puis revenez.",
+    "share_lt_one": "<1 %",
+    "share_pct": "{pct} %",
+    "per_day": "{rate}/jour",
+    "wpm_label": "{wpm} mots par minute",
+    "tokens_in_out": "{input} en entrée · {output} en sortie",
+    "name_with_detail": "{name} ({detail})",
+    "bar_tooltip": "{label} : {count} ({share})",
+    "errors": {
+      "load_stopped": "Le chargement des statistiques s’est arrêté de façon inattendue",
+      "reset_stopped": "La réinitialisation des statistiques s’est arrêtée de façon inattendue"
+    },
+    "confirm": {
+      "yes_reset": "Oui, réinitialiser",
+      "reset_all": "Tout réinitialiser ?"
+    },
+    "actions": {
+      "reset_stats": "Réinitialiser"
+    },
+    "footer": {
+      "from_next_job": "Comptage à partir de votre prochaine tâche",
+      "since_today": "Comptage depuis aujourd’hui",
+      "counting_for": {
+        "one": "Comptage depuis {count} jour",
+        "other": "Comptage depuis {count} jours"
+      },
+      "privacy": "{since} · uniquement des chiffres, jamais de texte · stocké uniquement sur cet ordinateur"
+    },
+    "sections": {
+      "by_feature": "Par fonction",
+      "launcher_and_commands": "Lanceur et commandes",
+      "images": "Images",
+      "screenshots": "Captures d’écran",
+      "read_aloud": "Lecture à voix haute",
+      "speed": "Vitesse",
+      "words_and_tokens": "Mots et tokens",
+      "favorites": "Favoris",
+      "fun_facts": "Le saviez-vous ?"
+    },
+    "hero": {
+      "words_written_label": "Mots écrits pour vous",
+      "characters": "{count} caractères",
+      "written_fallback": "par dictée et traduction",
+      "time_saved_label": "Temps gagné",
+      "speedup": "{speedup}× la frappe ({wpm} mots/min)",
+      "vs_typing": "par rapport à la frappe à {wpm} mots/min",
+      "talked_label": "Temps de parole",
+      "longest": "record : {duration}",
+      "no_recordings": "aucun enregistrement",
+      "jobs_done_label": "Tâches réalisées",
+      "jobs_with_rate": "{rate} · {used} fonctions sur 11",
+      "jobs_features_only": "{used} fonctions utilisées sur 11"
+    },
+    "feature": {
+      "not_used": "Pas encore utilisé",
+      "closed": "Fermetures : {count}",
+      "volume": "Volume : {count}",
+      "quick_ai": "IA rapide : {count}",
+      "launcher_fallback": "Lanceur rapide",
+      "instant": "Instantané : {count}",
+      "ai_routed": "Via l’IA : {count}",
+      "voice_cmd_fallback": "Commandes parlées",
+      "words_compact": "{count} mots",
+      "tidied_compact": "Nettoyés : {count}",
+      "dictation_fallback": "Saisie vocale",
+      "top_lang": "favorite : {language}",
+      "translate_fallback": "Traduction vocale",
+      "words_in_answers": "{count} mots en réponses",
+      "from_launcher": "{count} via le Lanceur",
+      "ask_fallback": "Questions parlées",
+      "words_polished": "Mots peaufinés : {count}",
+      "by_voice": "{count} à la voix",
+      "polish_fallback": "Texte sélectionné",
+      "voice_count": "Vocales : {count}",
+      "done_count": "Terminées : {count}",
+      "inbox_fallback": "Notes vocales",
+      "images_fallback": "Demandes sur images",
+      "area": "Zone : {count}",
+      "full": "Plein écran : {count}",
+      "saved": "Sauvegardes : {count}",
+      "screenshots_fallback": "Captures d’écran",
+      "played": "{count} d’écoute",
+      "read_aloud_fallback": "Synthèse vocale",
+      "transcribe_fallback": "Fichiers audio"
+    },
+    "launcher": {
+      "apps_controlled": "Applications pilotées",
+      "launched": "Lancements : {count}",
+      "switched": "Bascules : {count}",
+      "system_controls": "Commandes système",
+      "most_launched_app": "Application la plus lancée",
+      "most_launched_apps": "Applications les plus lancées",
+      "voice_routing": "Routage des commandes vocales",
+      "routing_all_local": "{pct} % en local instantané (zéro token IA)",
+      "routing_split": "{local} % en local instantané · {llm} % via l’IA",
+      "confirmed_safely": "Confirmées au préalable",
+      "quick_ai": "IA rapide depuis le Lanceur"
+    },
+    "fun": {
+      "your_style": "Votre style",
+      "style_fast_talker": "Parle {speedup}× plus vite qu’au clavier",
+      "style_commander": "As du clavier et de la voix",
+      "style_polyglot": "Polyglotte ({languages})",
+      "style_all_rounder": "Touche-à-tout ({used} outils sur 11)",
+      "style_hands_free": "Écriture mains libres",
+      "style_groove": "En train de prendre le rythme",
+      "writing_equivalent": "Équivalent écrit",
+      "equiv_novels": "Environ {novels} romans ({pages})",
+      "equiv_pages": "Environ {pages} d’un livre",
+      "keystrokes_spared": "Frappes économisées",
+      "keystrokes": "{count} frappes",
+      "menu_hunts_skipped": "Fouilles de menus évitées",
+      "command_split": "Répartition des commandes",
+      "command_split_value": "{voice} % à la voix · {keyboard} % au clavier",
+      "coffee_breaks_earned": "Pauses café gagnées",
+      "coffee_breaks_value": "{breaks} (15 min chacune)",
+      "recordings_sent": "Enregistrements envoyés",
+      "recordings_sent_value": "{size}, soit environ {floppies}",
+      "cheat_sheet_peeks": "Coups d’œil à l’aide-mémoire"
+    },
+    "inbox": {
+      "notes_captured": "Notes enregistrées",
+      "capture_source": "Mode de saisie",
+      "typed": "{count} au clavier",
+      "words_saved": "Mots enregistrés",
+      "triaged_to_done": "Triées et terminées"
+    },
+    "screenshots": {
+      "taken": "Captures effectuées",
+      "capture_mode": "Mode de capture",
+      "full_screen": "{count} en plein écran",
+      "saved_to_disk": "Enregistrées sur le disque"
+    },
+    "images": {
+      "pictures": "Images",
+      "pictures_with_requests": "{count} ({requests})",
+      "requests": "Demandes sur images",
+      "results": "Résultats",
+      "words_read": "Mots lus dans les images",
+      "asked_by_voice": "Demandes vocales",
+      "copied_automatically": "Copies automatiques",
+      "avg_model_time": "Temps moyen du modèle d’image",
+      "tokens": "Tokens d’image"
+    },
+    "read_aloud": {
+      "texts_read": "Textes lus à voix haute",
+      "time_listened": "Temps d’écoute",
+      "time_with_avg": "{span} (moy. {avg})",
+      "words_read": "Mots lus à voix haute",
+      "listening_pace": "Rythme d’écoute",
+      "audio_files_saved": "Fichiers audio enregistrés",
+      "files_with_span": "{files} ({span})"
+    },
+    "speed": {
+      "speaking_pace": "Votre débit de parole",
+      "pace_with_speedup": "{wpm} mots par minute ({speedup}× la frappe)",
+      "transcription_speed": "Vitesse de transcription",
+      "transcription_with_avg": "{speed}× le temps réel · moy. {avg}",
+      "transcription_only": "{speed}× le temps réel",
+      "avg_llm_time_text": "Temps moyen du modèle de langage (texte)",
+      "avg_llm_time": "Temps moyen du modèle de langage",
+      "fastest_turnaround": "Traitement le plus rapide"
+    },
+    "words": {
+      "spoken": "Mots prononcés",
+      "spoken_with_avg": "{count} (moy. {avg}/enregistrement)",
+      "tidied": "Hésitations et répétitions nettoyées",
+      "in_answers": "Mots dans les réponses",
+      "total_tokens": "Total des tokens"
+    },
+    "favorites": {
+      "top_language": "Langue de traduction favorite",
+      "languages": "Langues de traduction",
+      "speech_model": "Modèle de reconnaissance vocale",
+      "language_model": "Modèle de langage",
+      "voice_model": "Modèle vocal"
+    },
+    "units": {
+      "apps": {
+        "one": "{count} application",
+        "other": "{count} applications"
+      },
+      "volume_tweaks": {
+        "one": "{count} réglage du volume",
+        "other": "{count} réglages du volume"
+      },
+      "system_actions": {
+        "one": "{count} action système",
+        "other": "{count} actions système"
+      },
+      "times": {
+        "one": "{count} fois",
+        "other": "{count} fois"
+      },
+      "guarded_commands": {
+        "one": "{count} commande protégée",
+        "other": "{count} commandes protégées"
+      },
+      "questions": {
+        "one": "{count} question",
+        "other": "{count} questions"
+      },
+      "languages": {
+        "one": "{count} langue",
+        "other": "{count} langues"
+      },
+      "pages": {
+        "one": "{count} page",
+        "other": "{count} pages"
+      },
+      "clicks": {
+        "one": "{count} clic",
+        "other": "{count} clics"
+      },
+      "floppies": {
+        "one": "{count} disquette",
+        "other": "{count} disquettes"
+      },
+      "breaks": {
+        "one": "{count} pause",
+        "other": "{count} pauses"
+      },
+      "notes": {
+        "one": "{count} note",
+        "other": "{count} notes"
+      },
+      "files": {
+        "one": "{count} fichier",
+        "other": "{count} fichiers"
+      },
+      "pictures": {
+        "one": "{count} image",
+        "other": "{count} images"
+      },
+      "tables": {
+        "one": "{count} tableau",
+        "other": "{count} tableaux"
+      },
+      "requests": {
+        "one": "{count} demande",
+        "other": "{count} demandes"
+      },
+      "texts": {
+        "one": "{count} texte",
+        "other": "{count} textes"
+      },
+      "descriptions": {
+        "one": "{count} description",
+        "other": "{count} descriptions"
+      },
+      "answers": {
+        "one": "{count} réponse",
+        "other": "{count} réponses"
+      },
+      "words": {
+        "one": "{count} mot",
+        "other": "{count} mots"
+      }
+    }
+  }
+}

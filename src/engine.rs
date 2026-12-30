@@ -25,7 +25,7 @@ use crate::picture::Picture;
 use crate::reader::{self, Progress};
 use crate::secrets::{self, Account};
 use crate::stats;
-use crate::{capture, history, hotkeys, i18n, inbox, launcher, llm, stt};
+use crate::{capture, history, hotkeys, i18n, inbox, languages, launcher, llm, stt};
 
 /// What a hotkey does. New kinds of job slot in here and in `run_job`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -33,6 +33,8 @@ pub enum Role {
     Dictation,
     Ask,
     Translate,
+    /// Switches to the next spoken language, also while recording. Runs no job.
+    SwitchLanguage,
     /// Captures a screen area and reads/describes it with a vision model.
     Image,
     /// Captures the full desktop and reads/describes it with a vision model.
@@ -65,12 +67,13 @@ pub enum Role {
 
 impl Role {
     /// Every role with a hotkey, in the order Settings lists them.
-    pub const ALL: [Role; 17] = [
+    pub const ALL: [Role; 18] = [
         Role::Launcher,
         Role::VoiceCommand,
         Role::Dictation,
         Role::Ask,
         Role::Translate,
+        Role::SwitchLanguage,
         Role::Polish,
         Role::VoiceEdit,
         Role::InboxCapture,
@@ -90,6 +93,7 @@ impl Role {
             Role::Dictation => i18n::t("engine.roles.dictation"),
             Role::Ask => i18n::t("engine.roles.ask"),
             Role::Translate => i18n::t("engine.roles.translate"),
+            Role::SwitchLanguage => i18n::t("engine.roles.switch_language"),
             Role::Polish => i18n::t("engine.roles.polish"),
             Role::VoiceEdit => i18n::t("engine.roles.voice_edit"),
             Role::InboxCapture => i18n::t("engine.roles.inbox_capture"),
@@ -119,6 +123,7 @@ impl Role {
             Role::InboxCapture => i18n::t("engine.working.saving_note"),
             Role::Inbox => i18n::t("engine.working.opening_inbox"),
             Role::Translate => i18n::t("engine.working.translating"),
+            Role::SwitchLanguage => i18n::t("engine.working.switching_language"),
             Role::Ask => i18n::t("engine.working.thinking"),
             Role::Image | Role::ImageFull => i18n::t("engine.working.reading_image"),
             Role::ScreenshotArea | Role::ScreenshotFull => {
@@ -157,6 +162,8 @@ pub enum Command {
     /// Sends the newest recording that gave no result again.
     RetryRecording,
     Config(Box<Config>),
+    /// Speak this language from now on (a code, or empty to detect it).
+    SpeakLanguage(String),
     /// API keys changed in the keychain: read them again.
     ReloadKeys,
     Keys(Keys),
@@ -354,6 +361,8 @@ impl Phase {
 pub enum NoticeKind {
     Error,
     Info,
+    /// The spoken language changed; the pill shows the ones to switch between.
+    Language,
     Screenshot {
         saved: Option<PathBuf>,
     },
@@ -377,6 +386,27 @@ pub struct Notice {
     pub text: String,
     pub at: Instant,
     pub kind: NoticeKind,
+}
+
+/// The languages the user switches between and the one spoken now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpokenLanguages {
+    pub list: Vec<String>,
+    pub current: String,
+}
+
+impl SpokenLanguages {
+    fn of(stt: &SttConfig) -> Self {
+        Self {
+            list: stt.spoken_languages(),
+            current: stt.spoken_language(),
+        }
+    }
+
+    /// Whether there is more than one, so that showing the current one helps.
+    pub fn can_switch(&self) -> bool {
+        self.list.len() > 1
+    }
 }
 
 /// What an Ask job produced, shown in the Ask window.
@@ -457,6 +487,8 @@ pub struct PolishSession {
 #[derive(Debug, Clone)]
 pub struct Status {
     pub phase: Phase,
+    /// The language the next (or running) recording is heard in.
+    pub spoken: SpokenLanguages,
     /// The latest error, shown in the pill for a few seconds.
     pub notice: Option<Notice>,
     /// The latest error, shown in Settings with its age. A later success keeps
@@ -517,6 +549,10 @@ pub enum UiRequest {
     ShowSettings,
     /// Open Settings directly on the Hotkeys page.
     ShowHotkeysSettings,
+    /// Open Settings where the spoken languages are chosen.
+    ShowLanguageSettings,
+    /// The engine switched the spoken language: save it.
+    SaveSpokenLanguage(String),
     /// Toggle the floating keyboard shortcuts cheat sheet overlay.
     ToggleShortcuts,
     /// Open the image window without a picture, to paste, drop, or open one.
@@ -573,6 +609,7 @@ impl Shared {
         Arc::new(Self {
             status: Mutex::new(Status {
                 phase: Phase::Idle,
+                spoken: SpokenLanguages::default(),
                 notice: None,
                 last_error: None,
                 last_error_at: 0,
@@ -1233,6 +1270,7 @@ fn run_job(job: &Job, link: &JobLink) -> Result<Outcome, JobError> {
         | Role::Launcher
         | Role::Settings
         | Role::Shortcuts
+        | Role::SwitchLanguage
         | Role::ScreenshotArea
         | Role::ScreenshotFull
         | Role::Polish
@@ -2317,6 +2355,7 @@ pub fn spawn(shared: &Arc<Shared>, config: Config) -> Result<Sender<Command>, St
         kept: Vec::new(),
     };
     engine.load_keys();
+    engine.publish_languages();
     engine.publish_indicator();
     thread::Builder::new()
         .name("engine".into())
@@ -2402,8 +2441,13 @@ impl Engine {
                 | Role::Transcribe
                 | Role::Launcher
                 | Role::Settings
-                | Role::Shortcuts,
+                | Role::Shortcuts
+                | Role::SwitchLanguage,
             ) => {}
+            Command::Toggle(Role::SwitchLanguage) | Command::Press(Role::SwitchLanguage) => {
+                self.switch_language();
+            }
+            Command::SpeakLanguage(code) => self.speak_language(&code),
             Command::Toggle(Role::Inbox) | Command::Press(Role::Inbox) => {
                 self.shared.request_ui(UiRequest::ToggleInbox);
             }
@@ -2464,6 +2508,7 @@ impl Engine {
                 if let Some((_, control)) = &self.reading {
                     control.set_gain(self.config.tts.volume);
                 }
+                self.publish_languages();
                 self.publish_indicator();
             }
             Command::ReloadKeys => self.load_keys(),
@@ -2655,6 +2700,48 @@ impl Engine {
             }
         }
         true
+    }
+
+    /// Steps to the next spoken language. A recording is sent with the language
+    /// set when it ends, so this also corrects one that is already running.
+    fn switch_language(&mut self) {
+        match self.config.stt.next_language() {
+            Some(code) => self.speak_language(&code),
+            // Nothing to switch to yet: offer to add a language, but never open
+            // a window over the app a running job will write into.
+            None if matches!(self.state, State::Idle) => {
+                self.shared.request_ui(UiRequest::ShowLanguageSettings);
+            }
+            None => {}
+        }
+    }
+
+    /// Applies the language here at once, so that a recording stopped right
+    /// after the switch already uses it; the UI thread owns the file and saves.
+    fn speak_language(&mut self, code: &str) {
+        self.config.stt.speak(code);
+        self.publish_languages();
+        // While recording the pill shows the language itself.
+        if !matches!(self.state, State::Recording { .. }) {
+            self.shared.update(|s| {
+                s.notice = Some(Notice {
+                    text: languages::spoken_name(&s.spoken.current),
+                    at: Instant::now(),
+                    kind: NoticeKind::Language,
+                });
+            });
+        }
+        self.publish_indicator();
+        self.shared.request_ui(UiRequest::SaveSpokenLanguage(
+            self.config.stt.spoken_language(),
+        ));
+    }
+
+    fn publish_languages(&self) {
+        let spoken = SpokenLanguages::of(&self.config.stt);
+        if self.shared.status().spoken != spoken {
+            self.shared.update(|s| s.spoken = spoken);
+        }
     }
 
     fn on_press(&mut self, role: Role) {
@@ -4148,6 +4235,9 @@ impl Engine {
                 launcher::ToolAction::Translate => {
                     self.handle(Command::Toggle(Role::Translate));
                 }
+                launcher::ToolAction::SwitchLanguage => {
+                    self.handle(Command::Toggle(Role::SwitchLanguage));
+                }
                 launcher::ToolAction::Polish => {
                     self.shared.request_ui(UiRequest::ShowPolish);
                 }
@@ -4443,6 +4533,12 @@ impl Engine {
                     i18n::t("engine.tooltip.idle").to_string()
                 } else {
                     i18n::tf("engine.tooltip.idle_hotkey", &[("key", &key)])
+                };
+                let spoken = SpokenLanguages::of(&self.config.stt);
+                let text = if spoken.can_switch() {
+                    format!("{text} \u{b7} {}", languages::spoken_name(&spoken.current))
+                } else {
+                    text
                 };
                 (IndicatorKind::Idle, text)
             }
@@ -4882,6 +4978,64 @@ mod tests {
         let requests = engine.shared.take_ui_requests();
         assert!(matches!(requests.as_slice(), [UiRequest::ToggleShortcuts]));
         assert!(matches!(engine.state, State::Idle));
+    }
+
+    fn bilingual_engine() -> (Engine, Receiver<Command>) {
+        let (mut engine, rx) = engine();
+        let mut config = engine.config.clone();
+        config.stt.add_language("de");
+        engine.handle(Command::Config(Box::new(config)));
+        (engine, rx)
+    }
+
+    #[test]
+    fn the_language_hotkey_switches_shows_and_saves() {
+        let (mut engine, _rx) = bilingual_engine();
+        assert!(engine.shared.status().spoken.can_switch());
+        engine.handle(Command::Press(Role::SwitchLanguage));
+        engine.handle(Command::Release(Role::SwitchLanguage));
+
+        assert_eq!(engine.config.stt.language, "de", "applied at once");
+        let status = engine.shared.status();
+        assert_eq!(status.spoken.current, "de");
+        let notice = status.notice.expect("the pill names the language");
+        assert_eq!(notice.kind, NoticeKind::Language);
+        assert_eq!(notice.text, "German");
+        let tooltip = &engine.last_indicator.as_ref().unwrap().tooltip;
+        assert!(tooltip.ends_with("German"), "{tooltip}");
+        assert!(matches!(
+            engine.shared.take_ui_requests().as_slice(),
+            [UiRequest::SaveSpokenLanguage(code)] if code == "de"
+        ));
+
+        engine.handle(Command::Press(Role::SwitchLanguage));
+        assert_eq!(engine.config.stt.language, "en", "and back");
+    }
+
+    #[test]
+    fn picking_a_language_speaks_that_one() {
+        let (mut engine, _rx) = bilingual_engine();
+        engine.handle(Command::SpeakLanguage("de".into()));
+        engine.handle(Command::SpeakLanguage("de".into()));
+        assert_eq!(engine.shared.status().spoken.current, "de");
+    }
+
+    #[test]
+    fn with_one_language_the_hotkey_offers_to_add_another_unless_busy() {
+        let (mut engine, _rx) = engine();
+        engine.handle(Command::Press(Role::SwitchLanguage));
+        assert_eq!(engine.config.stt.language, "en");
+        assert!(matches!(
+            engine.shared.take_ui_requests().as_slice(),
+            [UiRequest::ShowLanguageSettings]
+        ));
+
+        busy_image_job(&mut engine, 1);
+        engine.handle(Command::Press(Role::SwitchLanguage));
+        assert!(
+            engine.shared.take_ui_requests().is_empty(),
+            "no window opens over the app a job writes into"
+        );
     }
 
     #[test]

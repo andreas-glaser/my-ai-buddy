@@ -8,12 +8,14 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Ui};
 
 use super::theme::{self, ERROR, OK, Tint};
 use crate::engine::{NoticeKind, Phase, Reading, Role, Status, notice_is_fresh};
-use crate::i18n;
+use crate::{i18n, languages};
 
 pub const SIZE: [f32; 2] = [440.0, 44.0];
 const CHIP_HEIGHT: f32 = 28.0;
 const CHIP_RADIUS: u8 = 14;
 const PILL_INSET_X: i8 = 7;
+/// Wide enough for any two letters, so switching does not move the waveform.
+const LANGUAGE_CHIP_WIDTH: f32 = 42.0;
 
 pub enum PillAction {
     Cancel,
@@ -24,6 +26,10 @@ pub enum PillAction {
     RevealPath(PathBuf),
     OpenInbox(String),
     Retry,
+    /// Hear the running recording in the next language.
+    SwitchLanguage,
+    /// Speak this language from now on.
+    Speak(String),
 }
 
 pub struct PillResponse {
@@ -199,6 +205,7 @@ fn role_badge(role: Role) -> (&'static str, Tint) {
     match role {
         Role::Dictation => (i18n::t("overlays.pill.badge.dictate"), Tint::Blue),
         Role::Translate => (i18n::t("common.tray.translate"), Tint::Purple),
+        Role::SwitchLanguage => (i18n::t("overlays.pill.badge.language"), Tint::Blue),
         Role::Ask => (i18n::t("common.tray.ask"), Tint::Green),
         Role::VoiceCommand => (i18n::t("overlays.pill.badge.command"), Tint::Amber),
         Role::Polish => (i18n::t("overlays.pill.badge.polish"), Tint::Rose),
@@ -223,6 +230,7 @@ fn role_working_label(role: Role) -> &'static str {
         Role::InboxCapture => i18n::t("overlays.pill.working.inbox_capture"),
         Role::Inbox => i18n::t("overlays.pill.working.inbox"),
         Role::Translate => i18n::t("overlays.pill.working.translate"),
+        Role::SwitchLanguage => i18n::t("overlays.pill.working.switch_language"),
         Role::Ask => i18n::t("overlays.pill.working.ask"),
         Role::Image | Role::ImageFull => i18n::t("overlays.pill.working.image"),
         Role::ScreenshotArea | Role::ScreenshotFull => i18n::t("overlays.pill.working.screenshot"),
@@ -303,9 +311,7 @@ pub fn show(ui: &mut Ui, status: &Status, waveform: &Waveform, hold_notice: bool
                                 } else {
                                     text
                                 };
-                                if busy_row(ui, &text, dot, &status.phase, waveform, &p) {
-                                    action = Some(PillAction::Cancel);
-                                }
+                                action = busy_row(ui, &text, dot, status, waveform, &p);
                             }
                             None => match reading_shown(status, hold_notice) {
                                 Some(reading) => action = reading_row(ui, reading, &p),
@@ -392,6 +398,17 @@ fn draw_status_badge(
 /// touch hit target, following Apple's macOS touchscreen guidance: keep desktop
 /// visuals compact while expanding invisible tap zones to comfortable touch size.
 fn pill_button(ui: &mut Ui, label: &str, min_width: f32, p: &theme::Palette) -> bool {
+    pill_choice(ui, label, min_width, false, p)
+}
+
+/// A pill button that can also stand for the choice in effect (`selected`).
+fn pill_choice(
+    ui: &mut Ui,
+    label: &str,
+    min_width: f32,
+    selected: bool,
+    p: &theme::Palette,
+) -> bool {
     const PAD_X: f32 = 12.0;
     const MIN_TOUCH_WIDTH: f32 = 38.0;
     let font = egui::FontId::proportional(12.5);
@@ -416,6 +433,12 @@ fn pill_button(ui: &mut Ui, label: &str, min_width: f32, p: &theme::Palette) -> 
     } else if active {
         (
             p.pill_active,
+            egui::Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
+            p.text,
+        )
+    } else if selected {
+        (
+            p.accent.gamma_multiply(if p.is_dark { 0.22 } else { 0.14 }),
             egui::Stroke::new(1.0, p.accent.gamma_multiply(0.7)),
             p.text,
         )
@@ -455,10 +478,12 @@ fn busy_row(
     ui: &mut Ui,
     text: &str,
     dot: Color32,
-    phase: &Phase,
+    status: &Status,
     waveform: &Waveform,
     p: &theme::Palette,
-) -> bool {
+) -> Option<PillAction> {
+    let phase = &status.phase;
+    let mut action = None;
     let role = phase_role(phase).unwrap_or(Role::Dictation);
     let (badge_label, tint) = role_badge(role);
     let badge_color = theme::tint(tint, p.is_dark);
@@ -466,6 +491,17 @@ fn busy_row(
     let cancel_label = i18n::t("common.actions.cancel");
     if matches!(phase, Phase::Recording { .. }) {
         draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(dot), p);
+        // The language can still be corrected: it is sent when recording ends.
+        if status.spoken.can_switch()
+            && pill_button(
+                ui,
+                &languages::spoken_tag(&status.spoken.current),
+                LANGUAGE_CHIP_WIDTH,
+                p,
+            )
+        {
+            action = Some(PillAction::SwitchLanguage);
+        }
         let cancel_w = (ui
             .painter()
             .layout_no_wrap(
@@ -502,9 +538,12 @@ fn busy_row(
                     .on_hover_text(text);
             });
         });
-        return clicked;
+        return clicked.then_some(PillAction::Cancel);
     }
-    action_button(ui, cancel_label, p)
+    if action_button(ui, cancel_label, p) {
+        action = Some(PillAction::Cancel);
+    }
+    action
 }
 
 fn reading_row(ui: &mut Ui, reading: &Reading, p: &theme::Palette) -> Option<PillAction> {
@@ -630,6 +669,7 @@ fn draw_waveform(ui: &Ui, area: egui::Rect, waveform: &Waveform, color: Color32)
 fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAction> {
     let notice = status.notice.as_ref()?;
     let mut action = None;
+    let auto_tag = i18n::t("overlays.pill.auto_tag");
     let (badge_label, badge_color, text_color) = match &notice.kind {
         NoticeKind::Error | NoticeKind::Kept { failed: true } => {
             (i18n::t("overlays.pill.badge.error"), ERROR, p.error_text)
@@ -638,6 +678,16 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
             (i18n::t("overlays.pill.badge.cancelled"), p.muted, p.text)
         }
         NoticeKind::Info => (i18n::t("common.actions.done"), OK, p.text),
+        NoticeKind::Language => (
+            // "Détection automatique" would run into a full row of chips.
+            if status.spoken.current.is_empty() {
+                auto_tag
+            } else {
+                notice.text.as_str()
+            },
+            theme::tint(Tint::Blue, p.is_dark),
+            p.text,
+        ),
         NoticeKind::Screenshot { .. } => (
             i18n::t("overlays.pill.badge.screenshot"),
             theme::tint(Tint::Teal, p.is_dark),
@@ -651,6 +701,20 @@ fn notice_row(ui: &mut Ui, status: &Status, p: &theme::Palette) -> Option<PillAc
     };
     draw_status_badge(ui, badge_label, badge_color, BadgeLead::Dot(badge_color), p);
     match &notice.kind {
+        // The badge names the language; the chips show where it is in the switch.
+        NoticeKind::Language => {
+            let spoken = &status.spoken;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for code in spoken.list.iter().rev() {
+                    let tag = languages::spoken_tag(code);
+                    let current = *code == spoken.current;
+                    if pill_choice(ui, &tag, LANGUAGE_CHIP_WIDTH, current, p) {
+                        action = Some(PillAction::Speak(code.clone()));
+                    }
+                }
+            });
+        }
         NoticeKind::Screenshot { saved: Some(path) } => {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
@@ -721,6 +785,117 @@ mod tests {
         status.phase = phase;
         status.notice = notice;
         status
+    }
+
+    /// Every text the pill draws, with where it is, after two frames.
+    fn drawn_texts(
+        status: &Status,
+        events: Vec<egui::Event>,
+    ) -> (Vec<(String, egui::Rect)>, Option<PillAction>) {
+        fn visit(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| visit(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, crate::config::AppTheme::Dark);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE.into());
+        let waveform = Waveform::default();
+        let mut action = None;
+        let mut texts = Vec::new();
+        let frames = std::iter::once(Vec::new()).chain(events.into_iter().map(|e| vec![e]));
+        for (i, events) in frames.enumerate() {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(i as f64 * 0.05),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let response = show(ui, status, &waveform, false);
+                action = response.action.or(action.take());
+            });
+            output.textures_delta.clear();
+            texts.clear();
+            for clipped in &output.shapes {
+                visit(&clipped.shape, &mut texts);
+            }
+        }
+        (texts, action)
+    }
+
+    fn click(at: egui::Pos2) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    fn speaking(status: &mut Status, current: &str, list: &[&str]) {
+        status.spoken = crate::engine::SpokenLanguages {
+            list: list.iter().map(|c| (*c).to_string()).collect(),
+            current: current.into(),
+        };
+    }
+
+    fn rect_of(texts: &[(String, egui::Rect)], text: &str) -> Option<egui::Rect> {
+        texts.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
+    }
+
+    #[test]
+    fn a_recording_shows_its_language_and_a_click_switches_it() {
+        let phase = Phase::Recording {
+            role: Role::Dictation,
+            since: Instant::now(),
+        };
+        let mut recording = status(phase, None);
+        speaking(&mut recording, "en", &["en"]);
+        assert_eq!(
+            rect_of(&drawn_texts(&recording, Vec::new()).0, "EN"),
+            None,
+            "one language needs no reminder"
+        );
+        speaking(&mut recording, "de", &["en", "de"]);
+        let (texts, _) = drawn_texts(&recording, Vec::new());
+        let chip = rect_of(&texts, "DE").expect("the language in use");
+        let (_, action) = drawn_texts(&recording, click(chip.center()));
+        assert!(matches!(action, Some(PillAction::SwitchLanguage)));
+    }
+
+    #[test]
+    fn a_switch_names_the_language_and_offers_all_of_them() {
+        let notice = Notice {
+            text: "Vietnamese".into(),
+            at: Instant::now(),
+            kind: NoticeKind::Language,
+        };
+        let mut idle = status(Phase::Idle, Some(notice));
+        // The most the switch holds, with one of the longest names.
+        speaking(&mut idle, "vi", &["en", "de", "", "pt", "nl", "vi"]);
+        let (texts, _) = drawn_texts(&idle, Vec::new());
+        let name = rect_of(&texts, "Vietnamese").expect("the name");
+        let mut left = name.right();
+        for tag in ["EN", "DE", "Auto", "PT", "NL", "VI"] {
+            let rect = rect_of(&texts, tag).expect(tag);
+            assert!(rect.left() > left, "{tag} overlaps what is left of it");
+            left = rect.right();
+        }
+        assert!(left < SIZE[0] - 8.0, "the chips fit on the pill");
+        let german = rect_of(&texts, "DE").unwrap().center();
+        idle.notice.as_mut().unwrap().text = "Détection automatique".into();
+        speaking(&mut idle, "", &["en", "de", "", "pt", "nl", "vi"]);
+        let (auto, _) = drawn_texts(&idle, Vec::new());
+        assert!(rect_of(&auto, "Détection automatique").is_none());
+        assert!(rect_of(&auto, "Auto").unwrap().right() < rect_of(&auto, "EN").unwrap().left());
+        let (_, action) = drawn_texts(&idle, click(german));
+        assert!(matches!(action, Some(PillAction::Speak(code)) if code == "de"));
     }
 
     #[test]

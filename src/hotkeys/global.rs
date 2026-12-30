@@ -288,6 +288,9 @@ impl Hotkeys {
                     self.registered.push(hotkey);
                     map.insert(hotkey.id(), role);
                 }
+                Err(global_hotkey::Error::AlreadyRegistered(_)) => {
+                    errors.push((role, i18n::t("settings.hotkeys.in_use").to_string()));
+                }
                 Err(e) => errors.push((role, format!("could not register hotkey: {e}"))),
             }
         }

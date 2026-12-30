@@ -11,12 +11,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Margin, RichText, Ui};
 
-use super::languages;
 use super::task::Task;
 use super::theme::{self, ERROR, OK, Tint};
 use super::widgets::{self, HintPart};
 use crate::engine::{Command, ImageSession, ImageTurn, Phase, Role, Status};
 use crate::hotkeys;
+use crate::languages;
 use crate::llm::{ImageRequest, ReplyKind};
 use crate::picture::{self, Picture};
 use crate::{audio_file, i18n, output, pick};

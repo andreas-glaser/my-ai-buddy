@@ -52,9 +52,12 @@ impl Kind {
             Role::ScreenshotArea | Role::ScreenshotFull => Some(Kind::Screenshot),
             Role::Launcher => Some(Kind::Launcher),
             Role::VoiceCommand => Some(Kind::VoiceCommand),
-            Role::Inbox | Role::ReadAloud | Role::Transcribe | Role::Settings | Role::Shortcuts => {
-                None
-            }
+            Role::Inbox
+            | Role::ReadAloud
+            | Role::Transcribe
+            | Role::Settings
+            | Role::Shortcuts
+            | Role::SwitchLanguage => None,
         }
     }
 

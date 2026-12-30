@@ -6,11 +6,13 @@
 
 use std::sync::Arc;
 
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use crate::engine::{Command, Indicator, IndicatorKind, Role, Shared, UiRequest};
-use crate::{i18n, icon};
+use crate::engine::{Command, Indicator, IndicatorKind, Role, Shared, SpokenLanguages, UiRequest};
+use crate::{i18n, icon, languages};
 
 const ICON_SIZE: u32 = 64;
 
@@ -37,6 +39,9 @@ const ID_COPY_LAST: &str = "copy-last";
 const ID_SHORTCUTS: &str = "shortcuts";
 const ID_SETTINGS: &str = "settings";
 const ID_QUIT: &str = "quit";
+/// Followed by the code of the language to speak.
+const ID_SPEAK_PREFIX: &str = "speak:";
+const ID_ADD_LANGUAGE: &str = "add-language";
 
 /// Where the status badge sits (unit coordinates) and its radius; a ring in
 /// the logo's tile colour sets it apart from the logo.
@@ -73,7 +78,39 @@ fn make_icon(kind: IndicatorKind) -> Result<Icon, String> {
     })
 }
 
-fn menu() -> Result<Menu, String> {
+/// "Spoken language: German", opening the languages to switch between.
+fn language_menu(spoken: &SpokenLanguages) -> Result<Submenu, tray_icon::menu::Error> {
+    let name = languages::spoken_name(&spoken.current);
+    let submenu = Submenu::new(
+        i18n::tf("common.tray.spoken_language", &[("language", &name)]),
+        true,
+    );
+    for code in &spoken.list {
+        submenu.append(&CheckMenuItem::with_id(
+            MenuId::new(format!("{ID_SPEAK_PREFIX}{code}")),
+            languages::spoken_name(code),
+            true,
+            *code == spoken.current,
+            None,
+        ))?;
+    }
+    submenu.append(&PredefinedMenuItem::separator())?;
+    submenu.append(&MenuItem::with_id(
+        MenuId::new(ID_ADD_LANGUAGE),
+        i18n::t("common.tray.add_language"),
+        true,
+        None,
+    ))?;
+    Ok(submenu)
+}
+
+fn menu(spoken: &SpokenLanguages) -> Result<Menu, String> {
+    let build_error = |e: tray_icon::menu::Error| {
+        i18n::tf(
+            "common.errors.tray_menu_build",
+            &[("error", &e.to_string())],
+        )
+    };
     let menu = Menu::new();
     let item = |id: &str, text: &str| MenuItem::with_id(MenuId::new(id), text, true, None);
     let launcher = item(ID_LAUNCHER, i18n::t("common.tray.launcher"));
@@ -100,12 +137,14 @@ fn menu() -> Result<Menu, String> {
     let shortcuts = item(ID_SHORTCUTS, i18n::t("common.tray.shortcuts"));
     let settings = item(ID_SETTINGS, i18n::t("common.tray.settings"));
     let quit = item(ID_QUIT, i18n::t("common.tray.quit"));
+    let language = language_menu(spoken).map_err(build_error)?;
+    let sep_language = PredefinedMenuItem::separator();
     let sep_screen = PredefinedMenuItem::separator();
     let sep_read = PredefinedMenuItem::separator();
     let sep_cancel = PredefinedMenuItem::separator();
     let sep_settings = PredefinedMenuItem::separator();
     let sep_quit = PredefinedMenuItem::separator();
-    menu.append_items(&[
+    let items: [&dyn IsMenuItem; 31] = [
         &launcher,
         &voice_command,
         &sep_launcher,
@@ -116,6 +155,8 @@ fn menu() -> Result<Menu, String> {
         &voice_edit,
         &inbox_capture,
         &inbox,
+        &sep_language,
+        &language,
         &sep_screen,
         &capture,
         &capture_full,
@@ -135,13 +176,8 @@ fn menu() -> Result<Menu, String> {
         &settings,
         &sep_quit,
         &quit,
-    ])
-    .map_err(|e| {
-        i18n::tf(
-            "common.errors.tray_menu_build",
-            &[("error", &e.to_string())],
-        )
-    })?;
+    ];
+    menu.append_items(&items).map_err(build_error)?;
     Ok(menu)
 }
 
@@ -170,7 +206,12 @@ fn handle_menu(shared: &Shared, id: &str) {
         ID_SHORTCUTS => shared.request_ui(UiRequest::ToggleShortcuts),
         ID_SETTINGS => shared.request_ui(UiRequest::ShowSettings),
         ID_QUIT => shared.request_ui(UiRequest::Quit),
-        _ => {}
+        ID_ADD_LANGUAGE => shared.request_ui(UiRequest::ShowLanguageSettings),
+        _ => {
+            if let Some(code) = id.strip_prefix(ID_SPEAK_PREFIX) {
+                shared.send(Command::SpeakLanguage(code.to_string()));
+            }
+        }
     }
 }
 
@@ -205,9 +246,9 @@ fn apply(tray: &TrayIcon, indicator: &Indicator) {
     tray.set_title(Some(&indicator.tooltip));
 }
 
-fn build(indicator_kind: IndicatorKind) -> Result<TrayIcon, String> {
+fn build(indicator_kind: IndicatorKind, spoken: &SpokenLanguages) -> Result<TrayIcon, String> {
     let builder = TrayIconBuilder::new()
-        .with_menu(Box::new(menu()?))
+        .with_menu(Box::new(menu(spoken)?))
         .with_icon(make_icon(indicator_kind)?)
         .with_tooltip(display_name!());
     // AppIndicator has no tooltip; the panel shows the title on hover. (On
@@ -230,8 +271,10 @@ pub struct Tray {
     icon: TrayIcon,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     pending: Arc<std::sync::Mutex<Option<Indicator>>>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    shared: Arc<Shared>,
     #[cfg(target_os = "linux")]
-    locale_tx: std::sync::mpsc::Sender<()>,
+    refresh_tx: std::sync::mpsc::Sender<()>,
 }
 
 #[cfg(target_os = "linux")]
@@ -240,7 +283,7 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
     use std::time::Duration;
 
     let (indicator_tx, indicator_rx) = mpsc::channel::<Indicator>();
-    let (locale_tx, locale_rx) = mpsc::channel::<()>();
+    let (refresh_tx, refresh_rx) = mpsc::channel::<()>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let thread_shared = Arc::clone(shared);
     std::thread::Builder::new()
@@ -256,7 +299,7 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
                 )));
                 return;
             }
-            let tray = match build(IndicatorKind::Idle) {
+            let tray = match build(IndicatorKind::Idle, &thread_shared.status().spoken) {
                 Ok(tray) => tray,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
@@ -271,10 +314,11 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
                 if let Some(indicator) = latest {
                     apply(&tray, &indicator);
                 }
-                if locale_rx.try_iter().last().is_some()
-                    && let Ok(rebuilt) = menu()
-                {
-                    tray.set_menu(Some(Box::new(rebuilt)));
+                if refresh_rx.try_iter().last().is_some() {
+                    match menu(&thread_shared.status().spoken) {
+                        Ok(rebuilt) => tray.set_menu(Some(Box::new(rebuilt))),
+                        Err(e) => log::warn!("{e}"),
+                    }
                 }
                 gtk::glib::ControlFlow::Continue
             });
@@ -292,12 +336,12 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
     shared.subscribe(move |indicator| {
         let _ = indicator_tx.send(indicator.clone());
     });
-    Ok(Tray { locale_tx })
+    Ok(Tray { refresh_tx })
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
-    let icon = build(IndicatorKind::Idle)?;
+    let icon = build(IndicatorKind::Idle, &shared.status().spoken)?;
     install_event_handlers(shared);
     let pending = Arc::new(std::sync::Mutex::new(None));
     let sink = Arc::clone(&pending);
@@ -308,7 +352,11 @@ pub fn start(shared: &Arc<Shared>) -> Result<Tray, String> {
         }
         wake_shared.wake();
     });
-    Ok(Tray { icon, pending })
+    Ok(Tray {
+        icon,
+        pending,
+        shared: Arc::clone(shared),
+    })
 }
 
 impl Tray {
@@ -320,14 +368,14 @@ impl Tray {
         }
     }
 
-    /// Rebuilds the tray menu in the currently active UI language.
-    pub fn refresh_locale(&self) {
+    /// Rebuilds the tray menu for the active UI language and spoken languages.
+    pub fn refresh(&self) {
         #[cfg(target_os = "linux")]
         {
-            let _ = self.locale_tx.send(());
+            let _ = self.refresh_tx.send(());
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
-        match menu() {
+        match menu(&self.shared.status().spoken) {
             Ok(rebuilt) => self.icon.set_menu(Some(Box::new(rebuilt))),
             Err(e) => log::warn!("{e}"),
         }

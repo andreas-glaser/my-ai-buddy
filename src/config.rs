@@ -70,7 +70,100 @@ pub struct SttConfig {
     pub model: String,
     /// ISO 639-1 code; empty lets the server detect the language.
     pub language: String,
+    /// The languages the switch hotkey steps through (same codes, empty for
+    /// auto-detect). Fewer than two means there is nothing to switch.
+    pub languages: Vec<String>,
     pub upload_format: UploadFormat,
+}
+
+/// Languages the switch holds at most, so that all of them fit on the pill.
+pub const MAX_SPOKEN_LANGUAGES: usize = 6;
+
+/// Whether `code` can be a speech language: two letters, or empty for auto-detect.
+fn is_language_code(code: &str) -> bool {
+    code.is_empty() || (code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()))
+}
+
+impl SttConfig {
+    /// The language spoken now, as the switch lists it.
+    pub fn spoken_language(&self) -> String {
+        self.language.trim().to_ascii_lowercase()
+    }
+
+    /// The languages to switch between, always with the one spoken now. Entries
+    /// that are no language codes (a hand-edited file) and repeats are left out.
+    pub fn spoken_languages(&self) -> Vec<String> {
+        let mut list: Vec<String> = Vec::new();
+        for code in &self.languages {
+            let code = code.trim().to_ascii_lowercase();
+            if is_language_code(&code) && !list.contains(&code) {
+                list.push(code);
+            }
+        }
+        list.truncate(MAX_SPOKEN_LANGUAGES);
+        let current = self.spoken_language();
+        if is_language_code(&current) && !list.contains(&current) {
+            list.truncate(MAX_SPOKEN_LANGUAGES - 1);
+            list.insert(0, current);
+        }
+        list
+    }
+
+    /// The language after the one spoken now; `None` when there is only one.
+    pub fn next_language(&self) -> Option<String> {
+        let list = self.spoken_languages();
+        if list.len() < 2 {
+            return None;
+        }
+        let current = self.spoken_language();
+        let at = list.iter().position(|code| *code == current)?;
+        Some(list[(at + 1) % list.len()].clone())
+    }
+
+    /// Speaks `code` from now on. With a switch set up, a language that is not
+    /// in it joins it (in place of the current one when it is full).
+    pub fn speak(&mut self, code: &str) {
+        let code = code.trim().to_ascii_lowercase();
+        let mut list = self.spoken_languages();
+        if list.len() >= 2 {
+            if !list.contains(&code) {
+                if list.len() >= MAX_SPOKEN_LANGUAGES {
+                    let current = self.spoken_language();
+                    list.retain(|c| *c != current);
+                }
+                list.push(code.clone());
+            }
+            self.languages = list;
+        }
+        self.language = code;
+    }
+
+    /// Adds a language to the switch, keeping the one spoken now.
+    pub fn add_language(&mut self, code: &str) {
+        let code = code.trim().to_ascii_lowercase();
+        let mut list = self.spoken_languages();
+        if list.len() < MAX_SPOKEN_LANGUAGES && !list.contains(&code) {
+            list.push(code);
+        }
+        self.languages = list;
+    }
+
+    /// Takes a language out of the switch. Without the one spoken now, the next
+    /// in the list is spoken; the last language always stays.
+    pub fn remove_language(&mut self, code: &str) {
+        if self.spoken_language() == code {
+            let Some(next) = self.next_language() else {
+                return;
+            };
+            self.speak(&next);
+        }
+        let mut list = self.spoken_languages();
+        list.retain(|c| c != code);
+        if list.len() < 2 {
+            list.clear();
+        }
+        self.languages = list;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +270,8 @@ pub struct HotkeyConfig {
     pub dictation: String,
     pub ask: String,
     pub translate: String,
+    /// Switches to the next spoken language, also while recording.
+    pub switch_language: String,
     /// Polishes the currently selected text in a before/after review window.
     pub polish: String,
     /// Records a spoken edit instruction and applies it to the selected text.
@@ -208,7 +303,8 @@ pub struct HotkeyConfig {
     pub mode: HotkeyMode,
     /// Hotkeys switched off, by name ("dictation", "ask", "translate", "polish",
     /// "image", "image_full", "screenshot_area", "screenshot_full", "read_aloud",
-    /// "transcribe", "launcher", "voice_command", "settings", "shortcuts").
+    /// "transcribe", "launcher", "voice_command", "settings", "shortcuts",
+    /// "switch_language").
     /// Their keys stay above, so switching one back on restores it.
     /// An empty key is off too.
     pub off: Vec<String>,
@@ -220,6 +316,7 @@ impl HotkeyConfig {
             Role::Dictation => "dictation",
             Role::Ask => "ask",
             Role::Translate => "translate",
+            Role::SwitchLanguage => "switch_language",
             Role::Polish => "polish",
             Role::VoiceEdit => "voice_edit",
             Role::InboxCapture => "inbox_capture",
@@ -277,6 +374,7 @@ impl HotkeyConfig {
             Role::Dictation => &self.dictation,
             Role::Ask => &self.ask,
             Role::Translate => &self.translate,
+            Role::SwitchLanguage => &self.switch_language,
             Role::Polish => &self.polish,
             Role::VoiceEdit => &self.voice_edit,
             Role::InboxCapture => &self.inbox_capture,
@@ -299,6 +397,7 @@ impl HotkeyConfig {
             Role::Dictation => &mut self.dictation,
             Role::Ask => &mut self.ask,
             Role::Translate => &mut self.translate,
+            Role::SwitchLanguage => &mut self.switch_language,
             Role::Polish => &mut self.polish,
             Role::VoiceEdit => &mut self.voice_edit,
             Role::InboxCapture => &mut self.inbox_capture,
@@ -595,6 +694,7 @@ impl Default for SttConfig {
             base_url: "http://localhost:8000/v1".into(),
             model: "whisper-large-v3-turbo".into(),
             language: "en".into(),
+            languages: Vec::new(),
             upload_format: UploadFormat::Wav,
         }
     }
@@ -635,6 +735,7 @@ impl Default for HotkeyConfig {
             dictation: "Ctrl+/".into(),
             ask: "Ctrl+.".into(),
             translate: "Ctrl+Shift+/".into(),
+            switch_language: "Ctrl+Alt+K".into(),
             polish: "Ctrl+Alt+P".into(),
             voice_edit: "Ctrl+Alt+E".into(),
             inbox_capture: "Ctrl+Alt+N".into(),
@@ -695,6 +796,7 @@ impl Config {
             &mut self.hotkeys.dictation,
             &mut self.hotkeys.ask,
             &mut self.hotkeys.translate,
+            &mut self.hotkeys.switch_language,
             &mut self.hotkeys.polish,
             &mut self.hotkeys.voice_edit,
             &mut self.hotkeys.inbox_capture,
@@ -765,18 +867,14 @@ impl Config {
             add(Field::SttModel, "Model must not be empty".into());
         }
         let language = &self.stt.language;
-        if !language.is_empty()
-            && !(language.len() == 2 && language.chars().all(|c| c.is_ascii_alphabetic()))
-        {
+        if !is_language_code(language) {
             add(
                 Field::SttLanguage,
                 "Use a two-letter code such as en, or leave empty".into(),
             );
         }
         let language = &self.transcribe.language;
-        if !language.is_empty()
-            && !(language.len() == 2 && language.chars().all(|c| c.is_ascii_alphabetic()))
-        {
+        if !is_language_code(language) {
             add(
                 Field::TranscribeLanguage,
                 "Use a two-letter code such as de, or leave empty".into(),
@@ -886,7 +984,8 @@ impl Config {
                 }
                 // The default may be what another hotkey already uses (a file
                 // from before the hotkey existed): then that hotkey stays off.
-                field @ (Field::HotkeyPolish
+                field @ (Field::HotkeySwitchLanguage
+                | Field::HotkeyPolish
                 | Field::HotkeyVoiceEdit
                 | Field::HotkeyInboxCapture
                 | Field::HotkeyInbox
@@ -901,6 +1000,7 @@ impl Config {
                 | Field::HotkeySettings
                 | Field::HotkeyShortcuts) => {
                     let role = match field {
+                        Field::HotkeySwitchLanguage => Role::SwitchLanguage,
                         Field::HotkeyPolish => Role::Polish,
                         Field::HotkeyVoiceEdit => Role::VoiceEdit,
                         Field::HotkeyInboxCapture => Role::InboxCapture,
@@ -951,6 +1051,7 @@ impl Field {
             Field::HotkeyDictation => "Dictation hotkey",
             Field::HotkeyAsk => "Ask hotkey",
             Field::HotkeyTranslate => "Translate hotkey",
+            Field::HotkeySwitchLanguage => "Switch language hotkey",
             Field::HotkeyPolish => "Polish selected text hotkey",
             Field::HotkeyVoiceEdit => "Voice edit selection hotkey",
             Field::HotkeyInboxCapture => "Capture voice note hotkey",
@@ -979,6 +1080,7 @@ impl Field {
             Role::Dictation => Field::HotkeyDictation,
             Role::Ask => Field::HotkeyAsk,
             Role::Translate => Field::HotkeyTranslate,
+            Role::SwitchLanguage => Field::HotkeySwitchLanguage,
             Role::Polish => Field::HotkeyPolish,
             Role::VoiceEdit => Field::HotkeyVoiceEdit,
             Role::InboxCapture => Field::HotkeyInboxCapture,
@@ -1011,6 +1113,7 @@ pub enum Field {
     HotkeyDictation,
     HotkeyAsk,
     HotkeyTranslate,
+    HotkeySwitchLanguage,
     HotkeyPolish,
     HotkeyVoiceEdit,
     HotkeyInboxCapture,
@@ -1434,6 +1537,79 @@ mod tests {
         assert!(c.validate().is_empty());
     }
 
+    fn speaking(language: &str, languages: &[&str]) -> SttConfig {
+        SttConfig {
+            language: language.into(),
+            languages: languages.iter().map(|c| (*c).to_string()).collect(),
+            ..SttConfig::default()
+        }
+    }
+
+    #[test]
+    fn one_language_leaves_nothing_to_switch() {
+        // A file from before the switch existed.
+        let mut c = parse(r#"{"stt": {"language": "de"}}"#).unwrap();
+        assert_eq!(c.stt.spoken_languages(), ["de"]);
+        assert_eq!(c.stt.next_language(), None);
+        // Another choice replaces the only language instead of starting a list.
+        c.stt.speak("fr");
+        assert_eq!(c.stt.spoken_languages(), ["fr"]);
+        c.stt.remove_language("fr");
+        assert_eq!(c.stt.spoken_languages(), ["fr"], "the last one stays");
+    }
+
+    #[test]
+    fn the_switch_steps_through_the_list_and_around() {
+        let mut stt = speaking("en", &[]);
+        stt.add_language("de");
+        stt.add_language("");
+        stt.add_language("de");
+        assert_eq!(stt.language, "en", "adding does not switch");
+        let mut heard = Vec::new();
+        for _ in 0..4 {
+            let next = stt.next_language().unwrap();
+            stt.speak(&next);
+            heard.push(next);
+        }
+        assert_eq!(heard, ["de", "", "en", "de"]);
+        assert_eq!(stt.spoken_languages(), ["en", "de", ""], "order is kept");
+    }
+
+    #[test]
+    fn the_spoken_language_is_always_in_the_switch() {
+        let mut stt = speaking("en", &["en", "de"]);
+        stt.speak("fr");
+        assert_eq!(stt.spoken_languages(), ["en", "de", "fr"]);
+        stt.remove_language("fr");
+        assert_eq!(stt.language, "en", "removing the spoken one moves on");
+        assert_eq!(stt.languages, ["en", "de"]);
+        stt.remove_language("en");
+        assert_eq!((stt.language.as_str(), stt.languages.len()), ("de", 0));
+    }
+
+    #[test]
+    fn a_hand_edited_language_list_is_cleaned_and_capped() {
+        let stt = speaking("de", &["EN", "en", "german", " de ", "1x"]);
+        assert_eq!(stt.spoken_languages(), ["en", "de"]);
+
+        let mut full = speaking("en", &["en", "de", "fr", "es", "it", "nl", "pl"]);
+        assert_eq!(full.spoken_languages().len(), MAX_SPOKEN_LANGUAGES);
+        full.add_language("sv");
+        assert!(!full.spoken_languages().contains(&"sv".to_string()));
+        full.speak("sv");
+        let list = full.spoken_languages();
+        assert_eq!(list.len(), MAX_SPOKEN_LANGUAGES);
+        assert!(list.contains(&"sv".to_string()));
+    }
+
+    #[test]
+    fn the_language_hotkey_yields_to_one_already_using_its_keys() {
+        let config = parse(r#"{"hotkeys": {"ask": "Ctrl+Alt+K"}}"#).unwrap();
+        let (config, _) = config.with_invalid_fields_reset();
+        assert_eq!(config.hotkeys.ask, "Ctrl+Alt+K");
+        assert_eq!(config.hotkeys.active(Role::SwitchLanguage), "");
+    }
+
     #[test]
     fn transcribe_language_round_trips_and_is_validated() {
         let mut c = Config::default();
@@ -1607,8 +1783,8 @@ mod tests {
         assert_eq!(de, AppLanguage::Code("de".into()));
         assert_eq!(serde_json::to_string(&de).unwrap(), r#""de""#);
 
-        let future: AppLanguage = serde_json::from_str(r#""fr-CA""#).expect("future tag parses");
-        assert_eq!(future, AppLanguage::Code("fr-ca".into()));
-        assert_eq!(serde_json::to_string(&future).unwrap(), r#""fr-ca""#);
+        let future: AppLanguage = serde_json::from_str(r#""es-MX""#).expect("future tag parses");
+        assert_eq!(future, AppLanguage::Code("es-mx".into()));
+        assert_eq!(serde_json::to_string(&future).unwrap(), r#""es-mx""#);
     }
 }

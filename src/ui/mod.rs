@@ -8,7 +8,6 @@ mod focus;
 mod history_view;
 mod image;
 mod inbox;
-mod languages;
 mod launcher;
 mod pill;
 mod polish;
@@ -28,7 +27,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, ViewportBuilder, ViewportCommand, ViewportId, X11WindowType};
 
-use crate::engine::{CaptureTarget, CapturedInput, Command, Phase, Shared, UiRequest};
+use crate::engine::{
+    CaptureTarget, CapturedInput, Command, Phase, Role, Shared, SpokenLanguages, UiRequest,
+};
 use crate::hotkeys::Hotkeys;
 use crate::tray::Tray;
 
@@ -116,6 +117,8 @@ pub struct App {
     pill_hold_until: Option<Instant>,
     quitting: Option<Instant>,
     active_locale: crate::i18n::Locale,
+    /// The spoken languages the tray menu was built with.
+    tray_languages: SpokenLanguages,
     settings_title_dirty: bool,
 }
 
@@ -153,6 +156,7 @@ impl App {
             pill_hold_until: None,
             quitting: None,
             active_locale: crate::i18n::current(),
+            tray_languages: SpokenLanguages::default(),
             settings_title_dirty: false,
         };
         if show_settings {
@@ -454,12 +458,11 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.settings.poll(ctx, &self.shared, &mut self.hotkeys);
         let current_locale = crate::i18n::current();
+        let mut tray_stale = false;
         if current_locale != self.active_locale {
             self.active_locale = current_locale;
             self.settings_title_dirty = true;
-            if let Some(tray) = &self.tray {
-                tray.refresh_locale();
-            }
+            tray_stale = true;
             ctx.request_repaint();
         }
         if let Some(tray) = &self.tray {
@@ -471,6 +474,15 @@ impl eframe::App for App {
                 UiRequest::ShowHotkeysSettings => {
                     self.settings.open_hotkeys_section();
                     self.open_settings(ctx);
+                }
+                UiRequest::ShowLanguageSettings => {
+                    self.settings.open_languages_section();
+                    self.open_settings(ctx);
+                }
+                UiRequest::SaveSpokenLanguage(code) => {
+                    self.settings.save_spoken_language(&code, &self.shared);
+                    // Picking the checked language again unchecks its menu item.
+                    tray_stale = true;
                 }
                 UiRequest::ToggleShortcuts => {
                     self.shortcuts.toggle();
@@ -526,6 +538,13 @@ impl eframe::App for App {
             std::process::exit(0);
         }
         let status = self.shared.status();
+        if status.spoken != self.tray_languages {
+            self.tray_languages.clone_from(&status.spoken);
+            tray_stale = true;
+        }
+        if tray_stale && let Some(tray) = &self.tray {
+            tray.refresh();
+        }
         let engine_capturing = match self.capture.active_target() {
             Some(CaptureTarget::ScreenshotArea) => status.capturing_screenshot,
             Some(_) => matches!(status.phase, Phase::Capturing { .. }),
@@ -579,6 +598,12 @@ impl eframe::App for App {
                     hovered = resp.hovered;
                     match resp.action {
                         Some(pill::PillAction::Cancel) => shared.send(Command::Cancel),
+                        Some(pill::PillAction::SwitchLanguage) => {
+                            shared.send(Command::Toggle(Role::SwitchLanguage));
+                        }
+                        Some(pill::PillAction::Speak(code)) => {
+                            shared.send(Command::SpeakLanguage(code));
+                        }
                         Some(pill::PillAction::Retry) => {
                             dismissed = true;
                             shared.send(Command::RetryRecording);

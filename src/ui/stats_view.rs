@@ -5,7 +5,6 @@
 use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, Ui, Vec2};
 
 use super::history_view::format_duration;
-use super::languages;
 use super::task::Task;
 use super::theme::{self, Tint};
 use super::widgets;
@@ -13,6 +12,7 @@ use crate::audio_file;
 use crate::engine::Shared;
 use crate::history::unix_now;
 use crate::i18n;
+use crate::languages;
 use crate::stats::{self, Stats, Store};
 
 pub struct StatsView {

@@ -1,0 +1,134 @@
+{
+  "voice": "Voix",
+  "search_hint": "Applis, commandes, + note ou ? question à l’IA…",
+  "indexing": "Indexation des applications installées…",
+  "empty": "Aucune application ni commande trouvée",
+  "ask_ai": "Demander à l’IA",
+  "you_said": "Vous avez dit : « {text} »",
+  "footer": {
+    "close_running": "Fermer l’appli",
+    "choose": "Choisir"
+  },
+  "confirm": {
+    "title": "Confirmer l’action système",
+    "warning": "Cela affecte votre session et peut fermer les applications ouvertes.",
+    "cancel": "Annuler (Échap)",
+    "question": {
+      "sleep": "Mettre cet ordinateur en veille ?",
+      "reboot": "Redémarrer cet ordinateur ?",
+      "shutdown": "Éteindre cet ordinateur ?",
+      "logout": "Fermer votre session ?"
+    },
+    "button": {
+      "sleep": "Mettre en veille",
+      "reboot": "Redémarrer",
+      "shutdown": "Éteindre",
+      "logout": "Se déconnecter"
+    }
+  },
+  "ai": {
+    "back": "Retour (Échap)",
+    "thinking": "Réflexion…",
+    "open_in_ask": "Ouvrir dans Demander"
+  },
+  "category": {
+    "running": "En cours",
+    "app": "Appli",
+    "system": "Système",
+    "volume": "Volume",
+    "ai": "IA"
+  },
+  "tools": {
+    "dictation": "Saisie vocale",
+    "ask": "Demander (voix)",
+    "translate": "Traduire (voix)",
+    "switch_language": "Changer de langue parlée",
+    "polish": "Peaufiner la sélection",
+    "voice_edit": "Modifier la sélection à la voix",
+    "inbox_capture": "Créer une note vocale",
+    "inbox": "Notes vocales",
+    "read_screen_area": "Lire une zone de l’écran",
+    "read_screen_full": "Lire tout l’écran",
+    "screenshot_area": "Capture d’une zone",
+    "screenshot_full": "Capture plein écran",
+    "transcribe": "Transcrire un fichier audio",
+    "shortcuts": "Raccourcis clavier"
+  },
+  "action": {
+    "focus_app": "Basculer vers {name}",
+    "close_app": "Fermer {name}",
+    "set_volume": "Régler le volume à {percent} %",
+    "raise_volume": "Augmenter le volume de {percent} %",
+    "lower_volume": "Baisser le volume de {percent} %",
+    "mute": "Couper le son",
+    "unmute": "Rétablir le son",
+    "toggle_mute": "Couper ou rétablir le son",
+    "lock_screen": "Verrouiller l’écran",
+    "sleep": "Mettre en veille",
+    "reboot": "Redémarrer l’ordinateur",
+    "shutdown": "Éteindre l’ordinateur",
+    "logout": "Se déconnecter",
+    "add_note": "Enregistrer dans les Notes vocales : {note}",
+    "ask_ai": "Demander à l’IA : {question}",
+    "sub": {
+      "launch_app": "Lancer l’application",
+      "focus_app": "Mettre la fenêtre ouverte au premier plan",
+      "close_app": {
+        "one": "Fermer proprement la fenêtre ouverte",
+        "other": "Fermer proprement {count} fenêtres ouvertes"
+      },
+      "volume": "Volume de sortie du système",
+      "audio": "Son du système",
+      "lock_screen": "Verrouiller la session en cours",
+      "sleep": "Mettre l’ordinateur en veille (avec confirmation)",
+      "reboot": "Redémarrer l’ordinateur (avec confirmation)",
+      "shutdown": "Éteindre l’ordinateur (avec confirmation)",
+      "logout": "Fermer la session (avec confirmation)",
+      "tool": "Outil MyAIBuddy",
+      "add_note": "Enregistrer en note Markdown dans vos Notes vocales",
+      "ask_ai": "Réponse par votre modèle de langage configuré"
+    }
+  },
+  "running": {
+    "open_windows": {
+      "one": "Basculer vers la fenêtre ouverte",
+      "other": "{count} fenêtres ouvertes"
+    }
+  },
+  "search": {
+    "note_sub": "Enregistrer en note Markdown sans quitter votre appli",
+    "ai_inline_sub": "Réponse sur place par votre modèle de langage",
+    "ai_fallback_sub": "Interroger votre modèle de langage configuré",
+    "generic_running": "{name} · En cours",
+    "app_running": "Application · En cours",
+    "app": "Application"
+  },
+  "disabled": {
+    "apps": "Le lancement et le changement d’application",
+    "close_apps": "La fermeture des applications ouvertes",
+    "volume": "Le contrôle du volume et du son",
+    "lock_screen": "Le verrouillage de l’écran",
+    "power": "Les actions d’alimentation et de session",
+    "ai": "La demande à l’IA depuis le lanceur"
+  },
+  "clarify": {
+    "launch": "Quelle application dois-je démarrer pour « {target} » ?",
+    "close": "Quelle application ouverte dois-je fermer pour « {target} » ?",
+    "focus": "Vers quelle fenêtre dois-je basculer pour « {target} » ?",
+    "fallback_question": "Quelle action vouliez-vous ?"
+  },
+  "errors": {
+    "disabled": "{what} : fonction désactivée dans Paramètres → Lanceur et système",
+    "app_unavailable": "L’application {name} n’est plus disponible",
+    "tool_internal": "Erreur interne : les actions d’outil sont gérées par le moteur",
+    "not_running": "{name} n’est pas en cours d’exécution",
+    "llm_parse": "Impossible d’interpréter cette commande de façon sûre",
+    "llm_no_command": "Aucune commande correspondante",
+    "llm_no_match": "Aucune commande disponible ne correspond",
+    "llm_unsupported": "Cette commande n’est pas prise en charge",
+    "app_not_installed": "Cette application n’est pas installée",
+    "app_not_running": "Cette application n’est pas en cours d’exécution",
+    "volume_range": "Le volume doit être compris entre 0 % et 100 %",
+    "volume_delta_range": "La variation du volume doit être comprise entre -100 % et 100 %"
+  }
+}

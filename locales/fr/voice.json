@@ -1,0 +1,120 @@
+{
+  "sample_text": "Bonjour ! Voici ma voix. Je peux lire le texte que vous sélectionnez, les réponses et tout ce que vous collez.",
+  "option_cloned": "{name} (clonée)",
+  "speed": {
+    "normal": "Normale"
+  },
+  "pause": {
+    "none": "Aucune",
+    "short": "Courte ({seconds} s)",
+    "natural": "Naturelle ({seconds} s)",
+    "medium": "Moyenne ({seconds} s)",
+    "long": "Longue ({seconds} s)",
+    "very_long": "Très longue ({seconds} s)",
+    "custom_ms": "{ms} ms"
+  },
+  "errors": {
+    "test_stopped": "Le test s’est arrêté de façon inattendue",
+    "list_stopped": "La récupération des voix s’est arrêtée de façon inattendue",
+    "delete_stopped": "La suppression s’est arrêtée de façon inattendue"
+  },
+  "server": {
+    "group": "Serveur de synthèse vocale",
+    "same_server": "Même serveur que pour la parole",
+    "same_server_hint": "Utilise l’URL et la clé API du serveur vocal.",
+    "url": "URL du serveur",
+    "endpoint_note": "Tout serveur avec un point d’accès /audio/speech de type OpenAI.",
+    "authentication": "Authentification",
+    "connection": "Connexion"
+  },
+  "playback": {
+    "group": "Lecture",
+    "edit_hotkeys": "Modifier les raccourcis",
+    "reader_window": "Fenêtre de lecture à voix haute",
+    "reader_hint_no_hotkey": "Collez un texte à lire à voix haute, ou enregistrez-le en audio.",
+    "reader_hint_prefix": "Appuyez sur",
+    "reader_hint_suffix": "pour lire le texte sélectionné (à nouveau pour arrêter), ou ouvrez la fenêtre pour coller un texte.",
+    "normalize": "Normaliser le volume sonore",
+    "normalize_hint": "Rehausse les voix faibles pour atteindre le volume habituel de l’ordinateur.",
+    "try_it": "Essayer",
+    "try_it_hint": "Lit un court extrait avec cette voix, cette vitesse et ce volume.",
+    "resume": "Reprendre",
+    "pause": "Pause",
+    "play": "Lire",
+    "voice_model": "Modèle vocal",
+    "configure": "Configurer"
+  },
+  "behavior": {
+    "group": "Comportement de lecture",
+    "paragraph_pause": "Pause entre paragraphes",
+    "paragraph_pause_hint": "Court silence entre les paragraphes.",
+    "clean_text": "Nettoyer le Markdown et les liens",
+    "clean_text_hint": "Ignore la mise en forme et lit les URL brutes comme « lien ».",
+    "read_answers": "Lire les réponses de Demander",
+    "read_answers_hint": "Les réponses sont lues au fur et à mesure.",
+    "read_image_results": "Lire les résultats d’écran et d’image",
+    "read_image_results_hint": "Lus automatiquement à la fin d’une lecture d’écran.",
+    "read_polish_results": "Lire le texte peaufiné",
+    "read_polish_results_hint": "Lu automatiquement à la fin d’un peaufinage."
+  },
+  "controls": {
+    "voice": "Voix",
+    "voice_hint": "Saisissez une voix connue du serveur ou clonez-en une ci-dessous.",
+    "speed": "Vitesse",
+    "volume": "Volume",
+    "volume_hint": "Amplifie jusqu’à 300 % sans saturation."
+  },
+  "library": {
+    "group": "Voix clonées",
+    "url": "URL de la bibliothèque de voix",
+    "url_hint": "Facultatif. Emplacement des voix clonées sur votre serveur.",
+    "found": "Une bibliothèque a été trouvée sur votre serveur",
+    "use": "Utiliser",
+    "searching": "Recherche sur votre serveur…",
+    "url_example": "Par exemple {url}.",
+    "keep": "Conserver",
+    "confirm_delete": "Supprimer définitivement ?",
+    "in_use": "Utilisée",
+    "preview_hint": "Écouter un extrait avec cette voix",
+    "loading": "Chargement de vos voix…",
+    "empty": "Aucune voix clonée pour l’instant.",
+    "count": {
+      "one": "{count} voix clonée",
+      "other": "{count} voix clonées"
+    },
+    "hide": "Masquer",
+    "clone_button": "Cloner une voix…"
+  },
+  "clone": {
+    "group": "Cloner une voix",
+    "default_name": "Ma voix",
+    "name": "Nom",
+    "consent": "Il s’agit de ma propre voix, ou la personne a consenti à son clonage.",
+    "privacy_note": "L’enregistrement est envoyé à votre modèle de reconnaissance vocale pour remplir la transcription, puis à la bibliothèque de voix.",
+    "recording": "Enregistrement",
+    "recording_progress": "Enregistrement… {duration} (arrêt automatique à {max})",
+    "recording_hint": "De 5 à 30 secondes de parole claire, sans musique ni bruit.",
+    "recorded_label": "Enregistré, {duration}",
+    "open_file": "Ouvrir un fichier…",
+    "record": "Enregistrer",
+    "record_again": "Recommencer",
+    "listen": "Écouter",
+    "listen_hint": "Réécouter votre enregistrement de référence avant la création",
+    "transcript": "Transcription",
+    "transcript_hint_busy": "Transcription de l’enregistrement…",
+    "transcript_hint": "Les mots exacts prononcés dans l’enregistrement.",
+    "transcribing": "Transcription…",
+    "creating": "Création de la voix…",
+    "create_button": "Créer la voix",
+    "created": "« {name} » créée et sélectionnée.",
+    "error_too_short": "Enregistrez au moins {seconds} secondes de parole",
+    "error_too_large": "Le fichier dépasse 25 Mo ; utilisez un enregistrement de moins d’une minute",
+    "error_start_recording": "Impossible de démarrer l’enregistrement : {error}",
+    "error_recording_stopped": "L’enregistrement s’est arrêté de façon inattendue",
+    "error_preview_stopped": "La lecture de l’extrait s’est arrêtée de façon inattendue",
+    "error_open_stopped": "L’ouverture du fichier s’est arrêtée de façon inattendue",
+    "error_transcribe_stopped": "La transcription s’est arrêtée de façon inattendue",
+    "error_transcribe_failed": "Impossible de transcrire l’enregistrement ({error}) ; saisissez le texte ci-dessous",
+    "error_create_stopped": "La création de la voix s’est arrêtée de façon inattendue"
+  }
+}

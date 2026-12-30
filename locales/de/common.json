@@ -50,6 +50,8 @@
     "voice_edit": "Auswahl per Sprache bearbeiten",
     "inbox_capture": "Sprachnotiz erfassen",
     "inbox": "Sprach-Posteingang",
+    "spoken_language": "Gesprochene Sprache: {language}",
+    "add_language": "Sprachen hinzufügen oder entfernen…",
     "capture": "Bildschirmbereich vorlesen",
     "capture_full": "Ganzen Bildschirm vorlesen",
     "image": "Bildfenster",

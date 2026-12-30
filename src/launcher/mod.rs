@@ -33,6 +33,7 @@ pub enum ToolAction {
     Dictation,
     Ask,
     Translate,
+    SwitchLanguage,
     Polish,
     VoiceEdit,
     InboxCapture,
@@ -53,6 +54,7 @@ impl ToolAction {
             ToolAction::Dictation => i18n::t("launcher.tools.dictation"),
             ToolAction::Ask => i18n::t("launcher.tools.ask"),
             ToolAction::Translate => i18n::t("launcher.tools.translate"),
+            ToolAction::SwitchLanguage => i18n::t("launcher.tools.switch_language"),
             ToolAction::Polish => i18n::t("launcher.tools.polish"),
             ToolAction::VoiceEdit => i18n::t("launcher.tools.voice_edit"),
             ToolAction::InboxCapture => i18n::t("launcher.tools.inbox_capture"),
@@ -71,43 +73,52 @@ impl ToolAction {
     pub fn keywords(self) -> &'static str {
         match self {
             ToolAction::Dictation => {
-                "dictate voice typing speech diktat diktieren spracheingabe sprache"
+                "dictate voice typing speech diktat diktieren spracheingabe sprache dictée dicter saisie vocale"
             }
-            ToolAction::Ask => "ask question ai voice fragen frage ki sprache",
-            ToolAction::Translate => "translate language voice übersetzen uebersetzen sprache",
+            ToolAction::Ask => {
+                "ask question ai voice fragen frage ki sprache demander poser ia voix"
+            }
+            ToolAction::Translate => {
+                "translate language voice übersetzen uebersetzen sprache traduire traduction langue"
+            }
+            ToolAction::SwitchLanguage => {
+                "switch spoken language speak dictation input english german sprache wechseln umschalten gesprochene deutsch englisch changer de langue parlée français anglais allemand"
+            }
             ToolAction::Polish => {
-                "polish rewrite text edit feinschliff überarbeiten umschreiben text bearbeiten"
+                "polish rewrite text edit feinschliff überarbeiten umschreiben text bearbeiten peaufiner reformuler corriger texte"
             }
             ToolAction::VoiceEdit => {
-                "voice edit selection rewrite sprachbearbeitung auswahl bearbeiten umschreiben"
+                "voice edit selection rewrite sprachbearbeitung auswahl bearbeiten umschreiben modifier sélection à la voix"
             }
             ToolAction::InboxCapture => {
-                "inbox note voice memo capture posteingang notiz sprachnotiz erfassen"
+                "inbox note voice memo capture posteingang notiz sprachnotiz erfassen créer note vocale mémo"
             }
             ToolAction::Inbox => {
-                "inbox notes scratchpad tasks triage posteingang sprach-posteingang notizen aufgaben"
+                "inbox notes scratchpad tasks triage posteingang sprach-posteingang notizen aufgaben notes vocales tâches"
             }
             ToolAction::ReadScreenArea => {
-                "ocr read screen area vision image bildschirm bereich vorlesen lesen bild"
+                "ocr read screen area vision image bildschirm bereich vorlesen lesen bild lire zone écran image"
             }
             ToolAction::ReadScreenFull => {
-                "ocr read full screen vision image bildschirm vollbild vorlesen lesen bild"
+                "ocr read full screen vision image bildschirm vollbild vorlesen lesen bild lire tout écran image"
             }
             ToolAction::ScreenshotArea => {
-                "screenshot capture area snip bildschirmfoto bereich schnappschuss"
+                "screenshot capture area snip bildschirmfoto bereich schnappschuss capture d'écran zone"
             }
             ToolAction::ScreenshotFull => {
-                "screenshot capture full screen bildschirmfoto vollbild schnappschuss"
+                "screenshot capture full screen bildschirmfoto vollbild schnappschuss capture d'écran plein écran"
             }
             ToolAction::ReadAloud => {
-                "read aloud speak tts voice vorlesen lesen sprache sprachausgabe"
+                "read aloud speak tts voice vorlesen lesen sprache sprachausgabe lire à voix haute lecture"
             }
-            ToolAction::Transcribe => "transcribe audio file whisper transkribieren audio datei",
+            ToolAction::Transcribe => {
+                "transcribe audio file whisper transkribieren audio datei transcrire transcription fichier"
+            }
             ToolAction::Settings => {
-                "settings preferences config hotkeys models einstellungen konfiguration tastenkürzel modelle"
+                "settings preferences config hotkeys models einstellungen konfiguration tastenkürzel modelle paramètres réglages préférences raccourcis modèles"
             }
             ToolAction::Shortcuts => {
-                "shortcuts hotkeys keys cheat sheet help reference tastenkürzel tastenkurzel kürzel übersicht hilfe"
+                "shortcuts hotkeys keys cheat sheet help reference tastenkürzel tastenkurzel kürzel übersicht hilfe raccourcis clavier aide aide-mémoire"
             }
         }
     }
@@ -723,6 +734,20 @@ pub fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     }
 }
 
+/// Scores one query word against secondary metadata. Scattered letters only count
+/// within a single word: spread over a whole keyword list they match by accident.
+fn meta_score(query: &str, meta_lower: &str) -> Option<i32> {
+    let score = if meta_lower.contains(query) {
+        fuzzy_score(query, meta_lower)
+    } else {
+        meta_lower
+            .split_whitespace()
+            .filter_map(|word| fuzzy_score(query, word))
+            .max()
+    };
+    score.map(|s| s / 2)
+}
+
 /// Scores a query (possibly multi-word) against primary name and secondary metadata.
 fn score_candidate(query_lower: &str, name_lower: &str, meta_lower: &str) -> Option<i32> {
     if let Some(s) = fuzzy_score(query_lower, name_lower) {
@@ -734,7 +759,7 @@ fn score_candidate(query_lower: &str, name_lower: &str, meta_lower: &str) -> Opt
         for w in &words {
             let best = fuzzy_score(w, name_lower)
                 .map(|s| s + 300)
-                .or_else(|| fuzzy_score(w, meta_lower).map(|s| s / 2))?;
+                .or_else(|| meta_score(w, meta_lower))?;
             total += best;
         }
         return Some(total / words.len() as i32);
@@ -749,7 +774,7 @@ fn score_candidate(query_lower: &str, name_lower: &str, meta_lower: &str) -> Opt
             return None;
         }
     }
-    fuzzy_score(query_lower, meta_lower).map(|s| s / 2)
+    meta_score(query_lower, meta_lower)
 }
 
 /// Groups running windows by normalized application name so "Close Firefox"
@@ -843,43 +868,43 @@ fn builtin_system_entries() -> &'static [(Action, &'static str)] {
         vec![
             (
                 Action::Mute,
-                "mute silence audio sound volume off stumm stummschalten ton aus lautstärke aus lautstaerke aus",
+                "mute silence audio sound volume off stumm stummschalten ton aus lautstärke aus lautstaerke aus couper le son muet sourdine",
             ),
             (
                 Action::Unmute,
-                "unmute audio sound volume on ton an lautstärke an lautstaerke an stummschaltung aufheben",
+                "unmute audio sound volume on ton an lautstärke an lautstaerke an stummschaltung aufheben rétablir remettre le son",
             ),
             (
                 Action::ToggleMute,
-                "toggle mute audio sound volume stumm umschalten ton lautstärke lautstaerke",
+                "toggle mute audio sound volume stumm umschalten ton lautstärke lautstaerke couper rétablir le son",
             ),
             (
                 Action::AdjustVolume(10),
-                "volume up raise increase louder audio lautstärke lautstaerke höher hoeher lauter ton",
+                "volume up raise increase louder audio lautstärke lautstaerke höher hoeher lauter ton augmenter monter le son plus fort",
             ),
             (
                 Action::AdjustVolume(-10),
-                "volume down lower decrease quieter audio lautstärke lautstaerke leiser niedriger ton",
+                "volume down lower decrease quieter audio lautstärke lautstaerke leiser niedriger ton baisser diminuer le son moins fort",
             ),
             (
                 Action::LockScreen,
-                "lock screen session secure bildschirm sperren sperren sitzung",
+                "lock screen session secure bildschirm sperren sperren sitzung verrouiller écran",
             ),
             (
                 Action::Sleep,
-                "sleep suspend standby power ruhezustand energie sparen standby",
+                "sleep suspend standby power ruhezustand energie sparen standby mettre en veille",
             ),
             (
                 Action::Reboot,
-                "reboot restart computer system power neustart neu starten computer system",
+                "reboot restart computer system power neustart neu starten computer system redémarrer ordinateur",
             ),
             (
                 Action::Shutdown,
-                "shutdown shut down power off turn off computer herunterfahren ausschalten computer",
+                "shutdown shut down power off turn off computer herunterfahren ausschalten computer éteindre arrêter ordinateur",
             ),
             (
                 Action::LogOut,
-                "logout log out sign out session abmelden sitzung beenden",
+                "logout log out sign out session abmelden sitzung beenden se déconnecter fermer la session déconnexion",
             ),
             (
                 Action::RunTool(ToolAction::Settings),
@@ -888,6 +913,10 @@ fn builtin_system_entries() -> &'static [(Action, &'static str)] {
             (
                 Action::RunTool(ToolAction::Shortcuts),
                 ToolAction::Shortcuts.keywords(),
+            ),
+            (
+                Action::RunTool(ToolAction::SwitchLanguage),
+                ToolAction::SwitchLanguage.keywords(),
             ),
             (
                 Action::RunTool(ToolAction::ScreenshotArea),
@@ -1275,6 +1304,12 @@ pub fn parse_voice_command_local(
             "schließ ",
             "beende ",
             "zumachen ",
+            "ferme ",
+            "fermer ",
+            "quitte ",
+            "quitter ",
+            "arrête ",
+            "arrêter ",
         ],
     ) {
         let target = strip_leading_article(target);
@@ -1300,6 +1335,15 @@ pub fn parse_voice_command_local(
             "wechsle zu ",
             "wechsel zu ",
             "zeige ",
+            "passe à ",
+            "passer à ",
+            "bascule vers ",
+            "basculer vers ",
+            "va sur ",
+            "aller sur ",
+            "affiche ",
+            "afficher ",
+            "montre ",
         ],
     ) {
         let target = strip_leading_article(target);
@@ -1317,7 +1361,19 @@ pub fn parse_voice_command_local(
     if let Some(target) = strip_any_prefix(
         &cleaned,
         &[
-            "open ", "start ", "launch ", "run ", "öffne ", "oeffne ", "starte ",
+            "open ",
+            "start ",
+            "launch ",
+            "run ",
+            "öffne ",
+            "oeffne ",
+            "starte ",
+            "ouvre ",
+            "ouvrir ",
+            "lance ",
+            "lancer ",
+            "démarre ",
+            "démarrer ",
         ],
     ) {
         let target = strip_leading_article(target);
@@ -1372,6 +1428,19 @@ fn normalize_utterance(raw: &str) -> String {
         "könntest du ",
         "würdest du ",
         "ich möchte ",
+        "s il te plaît ",
+        "s il vous plaît ",
+        "est-ce que tu peux ",
+        "peux-tu ",
+        "peux tu ",
+        "tu peux ",
+        "pourrais-tu ",
+        "pouvez-vous ",
+        "pourriez-vous ",
+        "veuillez ",
+        "je voudrais ",
+        "je veux ",
+        "j aimerais ",
     ];
     for _ in 0..4 {
         let mut changed = false;
@@ -1385,10 +1454,14 @@ fn normalize_utterance(raw: &str) -> String {
             break;
         }
     }
-    if let Some(rest) = s
-        .strip_suffix(" please")
-        .or_else(|| s.strip_suffix(" bitte"))
-    {
+    let courtesies = [
+        " please",
+        " bitte",
+        " s il te plaît",
+        " s il vous plaît",
+        " merci",
+    ];
+    if let Some(rest) = courtesies.iter().find_map(|c| s.strip_suffix(c)) {
         s = rest.trim().to_string();
     }
     s
@@ -1404,16 +1477,31 @@ fn strip_any_prefix<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
 }
 
 fn strip_leading_article(s: &str) -> &str {
-    s.strip_prefix("the ")
-        .or_else(|| s.strip_prefix("my "))
-        .or_else(|| s.strip_prefix("app "))
-        .or_else(|| s.strip_prefix("application "))
-        .or_else(|| s.strip_prefix("die "))
-        .or_else(|| s.strip_prefix("der "))
-        .or_else(|| s.strip_prefix("das "))
-        .or_else(|| s.strip_prefix("den "))
-        .or_else(|| s.strip_prefix("mein "))
-        .or_else(|| s.strip_prefix("meine "))
+    // Apostrophes are spaces by now, so the French "l'" is "l ".
+    const ARTICLES: &[&str] = &[
+        "the ",
+        "my ",
+        "app ",
+        "application ",
+        "die ",
+        "der ",
+        "das ",
+        "den ",
+        "mein ",
+        "meine ",
+        "l application ",
+        "l appli ",
+        "l ",
+        "le ",
+        "la ",
+        "les ",
+        "mon ",
+        "ma ",
+        "mes ",
+    ];
+    ARTICLES
+        .iter()
+        .find_map(|article| s.strip_prefix(article))
         .unwrap_or(s)
         .trim()
 }
@@ -1424,7 +1512,8 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         "mute" | "mute audio" | "mute sound" | "mute volume" | "mute the volume"
         | "mute the sound" | "mute the audio" | "silence" | "volume off" | "stumm"
         | "stummschalten" | "stumm schalten" | "ton aus" | "audio aus" | "lautstärke aus"
-        | "lautstaerke aus" => {
+        | "lautstaerke aus" | "coupe le son" | "couper le son" | "coupe le volume"
+        | "désactive le son" | "muet" | "sourdine" | "mode muet" => {
             return Some(Action::Mute);
         }
         "unmute"
@@ -1440,7 +1529,13 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         | "lautstärke an"
         | "lautstaerke an"
         | "stummschaltung aufheben"
-        | "nicht stumm" => {
+        | "nicht stumm"
+        | "rétablis le son"
+        | "rétablir le son"
+        | "remets le son"
+        | "remettre le son"
+        | "active le son"
+        | "réactive le son" => {
             return Some(Action::Unmute);
         }
         "toggle mute"
@@ -1448,13 +1543,21 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         | "toggle audio"
         | "stumm umschalten"
         | "stummschaltung umschalten"
-        | "ton umschalten" => {
+        | "ton umschalten"
+        | "couper ou rétablir le son"
+        | "bascule le son" => {
             return Some(Action::ToggleMute);
         }
         _ => {}
     }
 
+    // Whole words, so "console songs" does not read as "le son".
+    let padded = format!(" {s} ");
     let mentions_volume = s.contains("volume")
+        || padded.contains(" le son ")
+        || padded.contains(" du son ")
+        || s == "plus fort"
+        || s == "moins fort"
         || s.starts_with("vol ")
         || s == "louder"
         || s == "quieter"
@@ -1464,6 +1567,12 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         || s == "leiser";
     if !mentions_volume {
         return None;
+    }
+
+    // A named target wins over the direction: "lower the volume to 30%" sets 30%,
+    // while "lower the volume by 30%" takes 30% off.
+    if let Some(level) = volume_target(s) {
+        return Some(Action::SetVolume(level));
     }
 
     // Relative raise / lower: "lower volume by 10%", "turn down volume 15", "volume +10", "volume -20"
@@ -1482,7 +1591,12 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         || s.contains("verringern")
         || s.contains("senken")
         || s.contains("lautstärke -")
-        || s.contains("lautstaerke -");
+        || s.contains("lautstaerke -")
+        || s.contains("baisse")
+        || s.contains("diminue")
+        || s.contains("réduis")
+        || s.contains("réduire")
+        || s.contains("moins fort");
     let is_raise = s.contains("raise")
         || s.contains("increase")
         || s.contains("boost")
@@ -1500,7 +1614,10 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         || s.contains("rauf")
         || s.contains("hoch")
         || s.contains("lautstärke +")
-        || s.contains("lautstaerke +");
+        || s.contains("lautstaerke +")
+        || s.contains("augmente")
+        || s.contains("monte")
+        || s.contains("plus fort");
 
     if is_lower && !is_raise {
         let step = extract_percentage(s).unwrap_or(default_step).clamp(1, 100) as i8;
@@ -1511,17 +1628,27 @@ fn parse_volume_command(s: &str, default_step: u8) -> Option<Action> {
         return Some(Action::AdjustVolume(step));
     }
 
-    // Absolute set: "set volume to 50%", "volume 50", "vol 75%", "volume max", "volume half"
-    if s.contains("max") || s.contains("full") || s.contains("voll") || s.contains("maximum") {
-        return Some(Action::SetVolume(100));
+    // Absolute set: "volume 50", "vol 75%", "volume max", "volume half"
+    volume_level(s).map(Action::SetVolume)
+}
+
+/// The level after "to" ("lower the volume to 30%", "auf 30", "à 30 %", "au maximum").
+fn volume_target(s: &str) -> Option<u8> {
+    let words: Vec<&str> = s.split_whitespace().collect();
+    let at = words
+        .iter()
+        .rposition(|w| matches!(*w, "to" | "auf" | "à" | "au"))?;
+    volume_level(&words[at + 1..].join(" "))
+}
+
+fn volume_level(s: &str) -> Option<u8> {
+    if s.contains("max") || s.contains("full") || s.contains("voll") || s.ends_with("fond") {
+        return Some(100);
     }
-    if s.contains("half") || s.contains("halb") || s.contains("hälfte") {
-        return Some(Action::SetVolume(50));
+    if s.contains("half") || s.contains("halb") || s.contains("hälfte") || s.contains("moitié") {
+        return Some(50);
     }
-    if let Some(pct) = extract_percentage(s) {
-        return Some(Action::SetVolume(pct.min(100)));
-    }
-    None
+    extract_percentage(s)
 }
 
 /// Extracts a 0..=100 number from digits (`50`, `50%`, `+10`, `-15`) or common
@@ -1617,7 +1744,13 @@ fn parse_system_command(s: &str) -> Option<Action> {
         | "sperre bildschirm"
         | "sperre den bildschirm"
         | "sperren"
-        | "computer sperren" => Some(Action::LockScreen),
+        | "computer sperren"
+        | "verrouille l écran"
+        | "verrouiller l écran"
+        | "verrouille l ordinateur"
+        | "verrouiller l ordinateur"
+        | "verrouille la session"
+        | "verrouiller" => Some(Action::LockScreen),
         "sleep"
         | "suspend"
         | "go to sleep"
@@ -1629,7 +1762,13 @@ fn parse_system_command(s: &str) -> Option<Action> {
         | "standby"
         | "schlafmodus"
         | "energie sparen"
-        | "computer schlafen legen" => Some(Action::Sleep),
+        | "computer schlafen legen"
+        | "veille"
+        | "mise en veille"
+        | "mets en veille"
+        | "mettre en veille"
+        | "mets l ordinateur en veille"
+        | "mettre l ordinateur en veille" => Some(Action::Sleep),
         "reboot"
         | "restart"
         | "reboot computer"
@@ -1640,7 +1779,12 @@ fn parse_system_command(s: &str) -> Option<Action> {
         | "neustart"
         | "neu starten"
         | "computer neu starten"
-        | "system neu starten" => Some(Action::Reboot),
+        | "system neu starten"
+        | "redémarre"
+        | "redémarrer"
+        | "redémarrage"
+        | "redémarre l ordinateur"
+        | "redémarrer l ordinateur" => Some(Action::Reboot),
         "shutdown"
         | "shut down"
         | "power off"
@@ -1654,9 +1798,17 @@ fn parse_system_command(s: &str) -> Option<Action> {
         | "computer herunterfahren"
         | "ausschalten"
         | "computer ausschalten"
-        | "runterfahren" => Some(Action::Shutdown),
+        | "runterfahren"
+        | "éteindre"
+        | "éteins l ordinateur"
+        | "éteindre l ordinateur"
+        | "arrête l ordinateur"
+        | "arrêter l ordinateur" => Some(Action::Shutdown),
         "logout" | "log out" | "sign out" | "log out of session" | "abmelden"
-        | "sitzung abmelden" | "ausloggen" => Some(Action::LogOut),
+        | "sitzung abmelden" | "ausloggen" | "déconnexion" | "déconnecte-moi"
+        | "se déconnecter" | "ferme la session" | "fermer la session" | "ferme ma session" => {
+            Some(Action::LogOut)
+        }
         _ => None,
     }
 }
@@ -1669,25 +1821,55 @@ fn parse_tool_command(s: &str) -> Option<ToolAction> {
         | "screenshot area"
         | "bildschirmfoto"
         | "bildschirmfoto bereich"
-        | "screenshot machen" => Some(ToolAction::ScreenshotArea),
+        | "screenshot machen"
+        | "capture d écran"
+        | "fais une capture d écran"
+        | "faire une capture d écran"
+        | "prends une capture d écran"
+        | "capture d une zone" => Some(ToolAction::ScreenshotArea),
         "full screenshot"
         | "full screen screenshot"
         | "take a full screenshot"
         | "bildschirmfoto vollbild"
-        | "ganzer bildschirm screenshot" => Some(ToolAction::ScreenshotFull),
+        | "ganzer bildschirm screenshot"
+        | "capture plein écran"
+        | "capture d écran plein écran"
+        | "capture tout l écran" => Some(ToolAction::ScreenshotFull),
         "read aloud"
         | "read selection"
         | "read clipboard"
         | "vorlesen"
         | "auswahl vorlesen"
-        | "zwischenablage vorlesen" => Some(ToolAction::ReadAloud),
+        | "zwischenablage vorlesen"
+        | "lis à voix haute"
+        | "lire à voix haute"
+        | "lis la sélection"
+        | "lire la sélection"
+        | "lis le presse-papiers" => Some(ToolAction::ReadAloud),
+        "switch language"
+        | "switch the language"
+        | "change language"
+        | "next language"
+        | "sprache wechseln"
+        | "sprache umschalten"
+        | "wechsle die sprache"
+        | "nächste sprache"
+        | "change de langue"
+        | "changer de langue"
+        | "change la langue"
+        | "changer de langue parlée"
+        | "langue suivante" => Some(ToolAction::SwitchLanguage),
         "transcribe"
         | "open transcribe"
         | "transcribe audio"
         | "transkribieren"
         | "transkribieren öffnen"
         | "öffne transkribieren"
-        | "audio transkribieren" => Some(ToolAction::Transcribe),
+        | "audio transkribieren"
+        | "transcrire"
+        | "transcris un fichier audio"
+        | "transcrire un fichier audio"
+        | "transcription" => Some(ToolAction::Transcribe),
         "open settings"
         | "settings"
         | "my ai buddy settings"
@@ -1695,7 +1877,13 @@ fn parse_tool_command(s: &str) -> Option<ToolAction> {
         | "einstellungen öffnen"
         | "öffne einstellungen"
         | "öffne die einstellungen"
-        | "myaibuddy einstellungen" => Some(ToolAction::Settings),
+        | "myaibuddy einstellungen"
+        | "paramètres"
+        | "réglages"
+        | "ouvre les paramètres"
+        | "ouvrir les paramètres"
+        | "ouvre les réglages"
+        | "paramètres de myaibuddy" => Some(ToolAction::Settings),
         "shortcuts"
         | "open shortcuts"
         | "show shortcuts"
@@ -1708,7 +1896,12 @@ fn parse_tool_command(s: &str) -> Option<ToolAction> {
         | "tastenkürzel öffnen"
         | "tastenkürzel anzeigen"
         | "öffne tastenkürzel"
-        | "kürzel" => Some(ToolAction::Shortcuts),
+        | "kürzel"
+        | "raccourcis"
+        | "raccourcis clavier"
+        | "affiche les raccourcis"
+        | "afficher les raccourcis"
+        | "ouvre les raccourcis" => Some(ToolAction::Shortcuts),
         _ => None,
     }
 }
@@ -2302,6 +2495,126 @@ mod tests {
     }
 
     #[test]
+    fn french_voice_commands_and_search_keywords_work() {
+        let apps = sample_apps();
+        let running = sample_running();
+        let cfg = LauncherConfig::default();
+        let parse = |phrase| parse_voice_command_local(phrase, &apps, &running, &cfg);
+        let run = |action| Some(VoiceResolution::Execute(action));
+        let tool = |tool| run(Action::RunTool(tool));
+
+        for phrase in [
+            "Ouvre Firefox.",
+            "Lance l’application Firefox",
+            "Peux-tu ouvrir Firefox, s’il te plaît ?",
+            "Je voudrais démarrer Firefox",
+        ] {
+            let launch = Action::LaunchApp {
+                app_id: "firefox".into(),
+                name: "Firefox".into(),
+            };
+            assert_eq!(parse(phrase), run(launch), "{phrase}");
+        }
+        let focus = Action::FocusApp {
+            handle: 101,
+            name: "Firefox".into(),
+        };
+        assert_eq!(parse("Passe à Firefox"), run(focus));
+        for phrase in ["Ferme Firefox", "Quitter Firefox"] {
+            let close = Action::CloseApp {
+                name: "Firefox".into(),
+                handles: vec![101, 102],
+            };
+            assert_eq!(parse(phrase), run(close), "{phrase}");
+        }
+
+        for (phrase, action) in [
+            ("Coupe le son", Action::Mute),
+            ("Rétablir le son", Action::Unmute),
+            ("Volume à 50 %", Action::SetVolume(50)),
+            ("Mets le son à 40", Action::SetVolume(40)),
+            ("Mets le volume à fond", Action::SetVolume(100)),
+            ("Volume à la moitié", Action::SetVolume(50)),
+            ("Baisse le volume de 15 %", Action::AdjustVolume(-15)),
+            ("Baisse le volume à 15 %", Action::SetVolume(15)),
+            ("Monte le son", Action::AdjustVolume(10)),
+            ("Moins fort", Action::AdjustVolume(-10)),
+            ("Verrouille l’écran", Action::LockScreen),
+        ] {
+            assert_eq!(parse(phrase), run(action), "{phrase}");
+        }
+        for phrase in [
+            "Mets l’ordinateur en veille",
+            "Redémarrer",
+            "Éteins l’ordinateur",
+            "Ferme la session",
+        ] {
+            assert!(
+                matches!(parse(phrase), Some(VoiceResolution::Confirm(_))),
+                "{phrase} must require confirmation"
+            );
+        }
+
+        for (phrase, expected) in [
+            ("Ouvre les paramètres", ToolAction::Settings),
+            ("Raccourcis clavier", ToolAction::Shortcuts),
+            ("Fais une capture d’écran", ToolAction::ScreenshotArea),
+            ("Capture plein écran", ToolAction::ScreenshotFull),
+            ("Lis à voix haute", ToolAction::ReadAloud),
+            ("Transcrire", ToolAction::Transcribe),
+            ("Change de langue", ToolAction::SwitchLanguage),
+        ] {
+            assert_eq!(parse(phrase), tool(expected), "{phrase}");
+        }
+
+        for (query, expected) in [
+            ("paramètres", Action::RunTool(ToolAction::Settings)),
+            ("dictée", Action::RunTool(ToolAction::Dictation)),
+            ("traduire", Action::RunTool(ToolAction::Translate)),
+            ("peaufiner", Action::RunTool(ToolAction::Polish)),
+            ("verrouiller", Action::LockScreen),
+            ("redémarrer", Action::Reboot),
+            ("éteindre", Action::Shutdown),
+        ] {
+            let items = search(query, &[], &[], &cfg);
+            assert!(
+                items.iter().any(|item| item.action == expected),
+                "{query} must find {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn keywords_match_within_a_word_not_across_them() {
+        assert!(meta_score("reboot", "read clipboard area photo").is_none());
+        assert!(meta_score("scrn", "lock screen").is_some());
+        assert!(meta_score("lock scr", "lock screen").is_some());
+    }
+
+    #[test]
+    fn a_volume_target_is_not_a_step() {
+        let cfg = LauncherConfig::default();
+        for (phrase, action) in [
+            ("lower the volume to 30%", Action::SetVolume(30)),
+            ("lower the volume by 30%", Action::AdjustVolume(-30)),
+            ("turn the volume up to 60", Action::SetVolume(60)),
+            ("raise the volume to max", Action::SetVolume(100)),
+            ("Lautstärke auf 30 senken", Action::SetVolume(30)),
+            ("Lautstärke um 30 senken", Action::AdjustVolume(-30)),
+        ] {
+            assert_eq!(
+                parse_voice_command_local(phrase, &[], &[], &cfg),
+                Some(VoiceResolution::Execute(action)),
+                "{phrase}"
+            );
+        }
+        assert_eq!(
+            parse_voice_command_local("find console songs 5", &[], &[], &cfg),
+            None
+        );
+    }
+
+    #[test]
     fn german_voice_commands_and_search_keywords_work() {
         let apps = sample_apps();
         let running = sample_running();
@@ -2417,6 +2730,16 @@ mod tests {
             )))
         );
 
+        for phrase in ["Sprache wechseln", "Switch language"] {
+            assert_eq!(
+                parse_voice_command_local(phrase, &[], &[], &cfg),
+                Some(VoiceResolution::Execute(Action::RunTool(
+                    ToolAction::SwitchLanguage
+                ))),
+                "{phrase}"
+            );
+        }
+
         // Search inline prefix `notiz ` and German keywords.
         let note = search("notiz Milch kaufen", &apps, &running, &cfg);
         assert_eq!(note.len(), 1);
@@ -2431,6 +2754,10 @@ mod tests {
             ),
             ("vorlesen", Action::RunTool(ToolAction::ReadAloud)),
             ("transkribieren", Action::RunTool(ToolAction::Transcribe)),
+            (
+                "sprache wechseln",
+                Action::RunTool(ToolAction::SwitchLanguage),
+            ),
             ("feinschliff", Action::RunTool(ToolAction::Polish)),
             ("diktat", Action::RunTool(ToolAction::Dictation)),
             ("übersetzen", Action::RunTool(ToolAction::Translate)),

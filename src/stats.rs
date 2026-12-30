@@ -249,7 +249,8 @@ impl Stats {
             | Role::Launcher
             | Role::VoiceCommand
             | Role::Settings
-            | Role::Shortcuts => {}
+            | Role::Shortcuts
+            | Role::SwitchLanguage => {}
         }
         let t = job.timings;
         if let Some(llm_ms) = t.llm_ms {
@@ -317,7 +318,8 @@ impl Stats {
             | Role::Launcher
             | Role::VoiceCommand
             | Role::Settings
-            | Role::Shortcuts => {}
+            | Role::Shortcuts
+            | Role::SwitchLanguage => {}
             Role::Dictation => {
                 self.words_written += written;
                 self.dictation_words += written;

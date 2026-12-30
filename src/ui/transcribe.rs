@@ -14,7 +14,6 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Margin, RichText, Ui};
 
-use super::languages::{self, LANGUAGES};
 use super::task::Task;
 use super::theme::{self, ERROR, OK};
 use super::widgets;
@@ -22,6 +21,7 @@ use crate::audio_file::{self, AudioFile};
 use crate::config::LlmApi;
 use crate::engine::{Command, Shared};
 use crate::http::Timeouts;
+use crate::languages;
 use crate::secrets::{self, Account};
 use crate::{history, i18n, llm, output, pick, stats, stt};
 
@@ -486,14 +486,9 @@ fn record_follow_up(
 /// The Translate dropdown's choices: every language name, plus the current
 /// target when it is not one of them (a hand-edited config).
 fn target_options(current: &str) -> Vec<(String, String)> {
-    let mut options: Vec<(String, String)> = LANGUAGES
-        .iter()
-        .map(|(_, name)| {
-            (
-                (*name).to_string(),
-                languages::display_name_for_english_name(name),
-            )
-        })
+    let mut options: Vec<(String, String)> = languages::listed()
+        .into_iter()
+        .map(|(_, name, label)| (name.to_string(), label))
         .collect();
     if !current.is_empty() && !options.iter().any(|(value, _)| value == current) {
         options.push((current.to_string(), current.to_string()));
@@ -515,9 +510,9 @@ fn language_options(current: &str) -> Vec<(String, String)> {
         i18n::t("overlays.transcribe.detect_auto").to_string(),
     )];
     options.extend(
-        LANGUAGES
-            .iter()
-            .map(|(code, _)| ((*code).to_string(), languages::display_name(code))),
+        languages::listed()
+            .into_iter()
+            .map(|(code, _, label)| (code.to_string(), label)),
     );
     if !current.is_empty() && !options.iter().any(|(code, _)| code == current) {
         options.push((current.to_string(), current.to_string()));
@@ -1051,6 +1046,7 @@ fn drop_zone(ui: &mut Ui, ctx: &egui::Context, dark: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::languages::LANGUAGES;
 
     #[test]
     fn options_start_with_detect_and_list_every_language() {

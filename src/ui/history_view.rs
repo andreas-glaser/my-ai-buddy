@@ -9,7 +9,6 @@ use eframe::egui::{
     self, Align, Color32, FontId, Layout, Margin, RichText, Sense, Stroke, Ui, text::LayoutJob,
 };
 
-use super::languages;
 use super::task::Task;
 use super::theme::{self, Tint};
 use super::widgets::{self, HintPart};
@@ -19,6 +18,7 @@ use crate::engine::Shared;
 use crate::folder;
 use crate::history::{Entry, Kind, Store, Timings, unix_now};
 use crate::i18n;
+use crate::languages;
 use crate::output;
 use crate::picture::{self, Picture};
 

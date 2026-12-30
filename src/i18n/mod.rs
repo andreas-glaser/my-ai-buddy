@@ -3,17 +3,17 @@
 //! Architecture:
 //! - Domain-split JSON catalogs embedded at compile time from `locales/<lang>/<domain>.json`
 //!   (no runtime file I/O, single-binary friendly, directly importable by Weblate/Crowdin/etc.).
-//! - Standard BCP 47 locale tags (`en`, `de`, …) with region stripping (`de-AT` → `de`).
+//! - Standard BCP 47 locale tags (`en`, `de`, `fr`, …) with region stripping (`de-AT` → `de`).
 //! - OS locale auto-detection (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`, plus macOS
 //!   `NSLocale`/AppleLanguages and Windows `LocaleName`) when the user selects `system`.
 //! - CLDR-aligned plural categories (`zero`, `one`, `two`, `few`, `many`, `other`).
 //! - Fallback chain: requested locale → `en` → key literal.
 //! - Lock-free active-locale reads via `AtomicU8`; instant live switching across UI and tray.
 //!
-//! Adding a new language (for example French, `fr`):
-//! 1. Copy `locales/en/*.json` to `locales/fr/*.json` and translate the values.
-//! 2. Add `Fr` to [`Locale`], add it to [`Locale::ALL`], and fill in its arms for
-//!    `code`, `native_name`, `plural_category`, `catalog_sources`, and `from_primary`.
+//! Adding a new language (for example Spanish, `es`):
+//! 1. Copy `locales/en/*.json` to `locales/es/*.json` and translate the values.
+//! 2. Add `Es` to [`Locale`] and to [`Locale::ALL`]; the compiler then names every
+//!    `match` that needs an arm (names, plurals, catalogs, number formats).
 //! 3. Run `cargo test i18n` — parity, placeholder, plural, and source-key checks run
 //!    automatically for every locale in [`Locale::ALL`].
 
@@ -31,10 +31,11 @@ use crate::config::AppLanguage;
 pub enum Locale {
     En = 0,
     De = 1,
+    Fr = 2,
 }
 
 impl Locale {
-    pub const ALL: &'static [Locale] = &[Locale::En, Locale::De];
+    pub const ALL: &'static [Locale] = &[Locale::En, Locale::De, Locale::Fr];
     pub const DEFAULT: Locale = Locale::En;
 
     /// BCP 47 primary language tag.
@@ -42,6 +43,7 @@ impl Locale {
         match self {
             Locale::En => "en",
             Locale::De => "de",
+            Locale::Fr => "fr",
         }
     }
 
@@ -50,6 +52,7 @@ impl Locale {
         match self {
             Locale::En => "English",
             Locale::De => "Deutsch",
+            Locale::Fr => "Français",
         }
     }
 
@@ -57,7 +60,7 @@ impl Locale {
     #[allow(dead_code)]
     pub const fn is_rtl(self) -> bool {
         match self {
-            Locale::En | Locale::De => false,
+            Locale::En | Locale::De | Locale::Fr => false,
         }
     }
 
@@ -67,6 +70,14 @@ impl Locale {
             // English & German share cardinal one/other rules.
             Locale::En | Locale::De => {
                 if n == 1 {
+                    PluralCategory::One
+                } else {
+                    PluralCategory::Other
+                }
+            }
+            // French counts zero as singular ("0 note").
+            Locale::Fr => {
+                if n <= 1 {
                     PluralCategory::One
                 } else {
                     PluralCategory::Other
@@ -97,6 +108,16 @@ impl Locale {
                 ("inbox", include_str!("../../locales/de/inbox.json")),
                 ("history", include_str!("../../locales/de/history.json")),
                 ("engine", include_str!("../../locales/de/engine.json")),
+            ],
+            Locale::Fr => &[
+                ("common", include_str!("../../locales/fr/common.json")),
+                ("settings", include_str!("../../locales/fr/settings.json")),
+                ("voice", include_str!("../../locales/fr/voice.json")),
+                ("launcher", include_str!("../../locales/fr/launcher.json")),
+                ("overlays", include_str!("../../locales/fr/overlays.json")),
+                ("inbox", include_str!("../../locales/fr/inbox.json")),
+                ("history", include_str!("../../locales/fr/history.json")),
+                ("engine", include_str!("../../locales/fr/engine.json")),
             ],
         }
     }
@@ -132,7 +153,7 @@ impl Locale {
     #[cfg(test)]
     const fn required_plural_forms(self) -> &'static [&'static str] {
         match self {
-            Locale::En | Locale::De => &["one", "other"],
+            Locale::En | Locale::De | Locale::Fr => &["one", "other"],
         }
     }
 }
@@ -250,6 +271,10 @@ fn catalog(locale: Locale) -> &'static Catalog {
             static DE: OnceLock<Catalog> = OnceLock::new();
             DE.get_or_init(|| Catalog::load(Locale::De))
         }
+        Locale::Fr => {
+            static FR: OnceLock<Catalog> = OnceLock::new();
+            FR.get_or_init(|| Catalog::load(Locale::Fr))
+        }
     }
 }
 
@@ -354,7 +379,7 @@ pub fn tp_lang(locale: Locale, key: &'static str, count: u64, args: &[(&str, &st
     interpolate(template, &all)
 }
 
-/// Formats an integer with locale-appropriate thousands separators (`1,234` / `1.234`).
+/// Formats an integer with locale-appropriate thousands separators (`1,234` / `1.234` / `1 234`).
 pub fn format_number(n: u64) -> String {
     format_number_lang(current(), n)
 }
@@ -363,6 +388,8 @@ pub fn format_number_lang(locale: Locale, n: u64) -> String {
     let sep = match locale {
         Locale::En => ',',
         Locale::De => '.',
+        // The no-break space; many fonts lack the narrow one (U+202F).
+        Locale::Fr => '\u{a0}',
     };
     let digits = n.to_string();
     let len = digits.len();
@@ -388,8 +415,26 @@ pub fn format_decimal_lang(locale: Locale, value: f64, decimals: usize) -> Strin
     let formatted = format!("{value:.decimals$}");
     match locale {
         Locale::En => formatted,
-        Locale::De => formatted.replace('.', ","),
+        Locale::De | Locale::Fr => formatted.replace('.', ","),
     }
+}
+
+// Reuse(i18n, text): lowercase text without accents, for sorting and type-to-select
+/// Lowercases `text` and drops the accents our locales use, so "Hébreu" sorts and
+/// matches as "hebreu".
+pub fn fold(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'ç' => 'c',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            c => c,
+        })
+        .collect()
 }
 
 fn interpolate(template: &str, args: &[(&str, &str)]) -> String {
@@ -595,7 +640,9 @@ mod tests {
         assert_eq!(Locale::from_tag("de_CH.UTF-8@euro"), Some(Locale::De));
         assert_eq!(Locale::from_tag("C"), None);
         assert_eq!(Locale::from_tag("POSIX"), None);
-        assert_eq!(Locale::from_tag("fr-FR"), None);
+        assert_eq!(Locale::from_tag("fr"), Some(Locale::Fr));
+        assert_eq!(Locale::from_tag("fr_CA.UTF-8"), Some(Locale::Fr));
+        assert_eq!(Locale::from_tag("es-ES"), None);
         assert_eq!(Locale::from_tag(""), None);
     }
 
@@ -603,12 +650,12 @@ mod tests {
     fn env_and_platform_locale_parsers_handle_priority_lists() {
         let chosen = locale_from_env(|k| match k {
             "LC_ALL" => Some("C".into()),
-            "LANGUAGE" => Some("fr:de_AT:en".into()),
+            "LANGUAGE" => Some("es:de_AT:en".into()),
             _ => None,
         });
         assert_eq!(chosen, Some(Locale::De));
 
-        let mac = "(\n    \"fr-FR\",\n    \"de-DE\",\n    \"en-US\"\n)\n";
+        let mac = "(\n    \"es-ES\",\n    \"de-DE\",\n    \"en-US\"\n)\n";
         assert_eq!(parse_apple_languages(mac), Some(Locale::De));
 
         let win = "HKEY_CURRENT_USER\\Control Panel\\International\r\n    LocaleName    REG_SZ    de-DE\r\n";
@@ -620,6 +667,14 @@ mod tests {
         assert_eq!(format_number_lang(Locale::En, 1234567), "1,234,567");
         assert_eq!(format_number_lang(Locale::De, 1234567), "1.234.567");
         assert_eq!(format_number_lang(Locale::De, 42), "42");
+        assert_eq!(
+            format_number_lang(Locale::Fr, 1234567),
+            "1\u{a0}234\u{a0}567"
+        );
+        assert_eq!(format_decimal_lang(Locale::Fr, 0.3, 1), "0,3");
+        assert_eq!(Locale::Fr.plural_category(0), PluralCategory::One);
+        assert_eq!(Locale::Fr.plural_category(1), PluralCategory::One);
+        assert_eq!(Locale::Fr.plural_category(2), PluralCategory::Other);
         assert_eq!(format_decimal_lang(Locale::En, 0.3, 1), "0.3");
         assert_eq!(format_decimal_lang(Locale::De, 0.3, 1), "0,3");
         assert_eq!(
@@ -717,6 +772,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_character_a_translation_adds_has_a_glyph() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let font = egui::FontId::proportional(14.0);
+        let characters = |locale| {
+            let mut chars = BTreeSet::new();
+            for entry in catalog(locale).entries.values() {
+                match entry {
+                    Entry::Text(text) => chars.extend(text.chars()),
+                    Entry::Plural(forms) => chars.extend(forms.values().flat_map(|t| t.chars())),
+                }
+            }
+            chars
+        };
+        // English has symbols such as keycaps, which come from the system's fonts.
+        let english = characters(Locale::En);
+        for &locale in Locale::ALL {
+            let missing: String = characters(locale)
+                .difference(&english)
+                .filter(|&&c| !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, c)))
+                .collect();
+            assert!(missing.is_empty(), "`{}`: {missing:?}", locale.code());
+        }
+    }
+
+    #[test]
+    fn folding_drops_case_and_accents() {
+        assert_eq!(fold("Hébreu"), "hebreu");
+        assert_eq!(fold("Dänisch"), "danisch");
     }
 
     fn collect_rs_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

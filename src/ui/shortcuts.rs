@@ -15,10 +15,18 @@ use crate::i18n;
 pub const SIZE: [f32; 2] = [780.0, 560.0];
 pub const MIN_SIZE: [f32; 2] = [640.0, 440.0];
 
-/// Left column groups (8 shortcuts).
+/// Left column groups (9 shortcuts).
 pub const LEFT_GROUPS: &[(&str, &[Role])] = &[
     ("Launcher", &[Role::Launcher, Role::VoiceCommand]),
-    ("Voice", &[Role::Dictation, Role::Translate, Role::Ask]),
+    (
+        "Voice",
+        &[
+            Role::Dictation,
+            Role::Translate,
+            Role::Ask,
+            Role::SwitchLanguage,
+        ],
+    ),
     (
         "Selected text",
         &[Role::Polish, Role::VoiceEdit, Role::ReadAloud],
@@ -204,6 +212,7 @@ fn role_label(role: Role) -> &'static str {
         Role::Dictation => i18n::t("overlays.shortcuts.roles.dictation"),
         Role::Ask => i18n::t("common.tray.ask"),
         Role::Translate => i18n::t("common.tray.translate"),
+        Role::SwitchLanguage => i18n::t("engine.roles.switch_language"),
         Role::Polish => i18n::t("common.tray.polish"),
         Role::VoiceEdit => i18n::t("common.tray.voice_edit"),
         Role::InboxCapture => i18n::t("common.tray.inbox_capture"),
@@ -307,6 +316,7 @@ fn role_hint(role: Role) -> &'static str {
         Role::VoiceCommand => i18n::t("overlays.shortcuts.hints.voice_command"),
         Role::Dictation => i18n::t("overlays.shortcuts.hints.dictation"),
         Role::Translate => i18n::t("overlays.shortcuts.hints.translate"),
+        Role::SwitchLanguage => i18n::t("overlays.shortcuts.hints.switch_language"),
         Role::Ask => i18n::t("overlays.shortcuts.hints.ask"),
         Role::InboxCapture => i18n::t("overlays.shortcuts.hints.inbox_capture"),
         Role::Inbox => i18n::t("overlays.shortcuts.hints.inbox"),

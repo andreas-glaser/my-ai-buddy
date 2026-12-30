@@ -42,6 +42,7 @@
     "dictation": "Voice typing",
     "ask": "Ask (voice)",
     "translate": "Translate (voice)",
+    "switch_language": "Switch spoken language",
     "polish": "Polish selected text",
     "voice_edit": "Voice edit selected text",
     "inbox_capture": "Capture voice note",

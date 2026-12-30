@@ -463,16 +463,149 @@ pub fn choice_width<T: PartialEq + Clone>(
         .iter()
         .find(|(value, _)| value == current)
         .map_or("", |(_, label)| label.as_str());
-    let before = current.clone();
+    let at = options.iter().position(|(value, _)| value == current);
+    let picked = dropdown(ui, id, selected, at, options, width).filter(|&i| Some(i) != at);
+    if let Some(picked) = picked {
+        *current = options[picked].0.clone();
+    }
+    picked.is_some()
+}
+
+// Reuse(ui, dropdown, action): a dropdown that adds or runs what is picked, keeping no choice
+/// A dropdown without a current value: it always shows `prompt`, and returns
+/// what was picked.
+pub fn pick_from<T: Clone>(
+    ui: &mut Ui,
+    id: &str,
+    prompt: &str,
+    options: &[(T, String)],
+) -> Option<T> {
+    dropdown(ui, id, prompt, None, options, CONTROL_WIDTH).map(|i| options[i].0.clone())
+}
+
+/// The dropdown behind `choice` and `pick_from`; returns the entry picked.
+fn dropdown<T>(
+    ui: &mut Ui,
+    id: &str,
+    shown: &str,
+    at: Option<usize>,
+    options: &[(T, String)],
+    width: f32,
+) -> Option<usize> {
+    let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_str()).collect();
     ComboBox::from_id_salt(id)
         .width(width)
-        .selected_text(selected)
-        .show_ui(ui, |ui| {
-            for (value, label) in options {
-                ui.selectable_value(current, value.clone(), label.as_str());
+        .selected_text(shown)
+        .show_ui(ui, |ui| pick_list(ui, at, &labels))
+        .inner
+        .flatten()
+}
+
+/// Letters typed within this many seconds of each other form one search.
+const TYPE_AHEAD_SECS: f64 = 1.0;
+
+/// What was typed into an open dropdown, and which entry the keyboard is on.
+#[derive(Clone, Default)]
+struct ListKeys {
+    typed: String,
+    typed_at: f64,
+    at: usize,
+    opened_at: f64,
+    /// The last pass that showed the list, to notice when it opens again.
+    pass: u64,
+}
+
+/// The entry `typed` leads to, starting from `at`. One letter (or the same one
+/// repeated) steps through the entries starting with it; more letters narrow down.
+fn type_ahead(labels: &[&str], at: usize, typed: &str) -> Option<usize> {
+    let typed = i18n::fold(typed);
+    let first = typed.chars().next()?;
+    let same = typed.chars().all(|c| c == first);
+    let (prefix, skip) = if same {
+        (first.to_string(), 1)
+    } else {
+        (typed, 0)
+    };
+    (0..labels.len())
+        .map(|step| (at + skip + step) % labels.len())
+        .find(|&i| i18n::fold(labels[i]).starts_with(&prefix))
+}
+
+// Reuse(ui, dropdown, keyboard): the entries of an open dropdown, with type-to-select
+/// The entries of an open dropdown. Typing jumps to a match, the arrow keys
+/// step, Enter picks, and Escape closes. Returns the entry picked.
+fn pick_list(ui: &mut Ui, selected: Option<usize>, labels: &[&str]) -> Option<usize> {
+    let id = ui.scope_id().with("list-keys");
+    let ctx = ui.ctx().clone();
+    let pass = ctx.cumulative_pass_nr();
+    let now = ui.input(|i| i.time);
+    let open: Option<ListKeys> = ctx
+        .data(|d| d.get_temp(id))
+        .filter(|keys: &ListKeys| pass <= keys.pass + 1);
+    let mut moved = open.is_none();
+    let mut keys = open.unwrap_or_else(|| ListKeys {
+        at: selected.unwrap_or(0),
+        opened_at: now,
+        ..ListKeys::default()
+    });
+    keys.pass = pass;
+    let mut picked = None;
+    // The key press that opened the list is not meant for it.
+    let (text, up, down, enter) = ui.input_mut(|i| {
+        if i.time <= keys.opened_at {
+            return Default::default();
+        }
+        let mut text = String::new();
+        i.events.retain(|event| match event {
+            egui::Event::Text(t) => {
+                text.push_str(t.trim());
+                false
             }
+            _ => true,
         });
-    *current != before
+        let up = i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+        let down = i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+        let enter = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+        (text, up, down, enter)
+    });
+    if !text.is_empty() {
+        if now - keys.typed_at > TYPE_AHEAD_SECS {
+            keys.typed.clear();
+        }
+        keys.typed.push_str(&text);
+        keys.typed_at = now;
+        if let Some(found) = type_ahead(labels, keys.at, &keys.typed) {
+            keys.at = found;
+            moved = true;
+        }
+    }
+    if up + down > 0 {
+        let last = labels.len().saturating_sub(1);
+        keys.at = (keys.at + down).min(last).saturating_sub(up);
+        moved = true;
+    }
+    if enter && keys.at < labels.len() {
+        picked = Some(keys.at);
+    }
+    for (i, label) in labels.iter().enumerate() {
+        let response = ui.selectable_label(selected == Some(i), *label);
+        if i == keys.at {
+            // Every pass: egui's own arrow handling may have moved the focus on.
+            response.request_focus();
+            if moved {
+                response.scroll_to_me(None);
+            }
+        }
+        if response.clicked() {
+            picked = Some(i);
+        }
+    }
+    if picked.is_some() {
+        // A pick by keyboard is no click, which is what closes the list.
+        ui.close();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, keys));
+    picked
 }
 
 /// Builds options from static labels.
@@ -515,14 +648,11 @@ pub fn editable_combo(
                 egui::ScrollArea::vertical()
                     .max_height(240.0)
                     .show(ui, |ui| {
-                        for suggestion in suggestions {
-                            let picked = ui
-                                .selectable_label(*value == *suggestion, suggestion.as_str())
-                                .clicked();
-                            if picked {
-                                value.clone_from(suggestion);
-                                commit = true;
-                            }
+                        let at = suggestions.iter().position(|s| s == value);
+                        let labels: Vec<&str> = suggestions.iter().map(String::as_str).collect();
+                        if let Some(picked) = pick_list(ui, at, &labels) {
+                            value.clone_from(&suggestions[picked]);
+                            commit = true;
                         }
                     });
             });
@@ -925,8 +1055,12 @@ enum ButtonStyle {
     Standard,
     Primary,
     Danger,
+    /// Danger as a square with only the icon.
+    DangerIcon,
     Chip,
-    Overlay { small: bool },
+    Overlay {
+        small: bool,
+    },
 }
 
 fn styled_icon_button(
@@ -960,9 +1094,15 @@ fn styled_icon_button(
     let icon_w = if small_text { 12.0 } else { 13.0 };
     let gap = if small_text { 5.0 } else { 6.0 };
     let pad_x = if small_text { 8.0 } else { 10.0 };
-    let content_w = icon_w + gap + galley.size().x;
-    let width = (content_w + pad_x * 2.0).max(min_width);
+    let icon_only = matches!(style, ButtonStyle::DangerIcon);
+    let (content_w, width) = if icon_only {
+        (icon_w, height)
+    } else {
+        let content_w = icon_w + gap + galley.size().x;
+        (content_w, (content_w + pad_x * 2.0).max(min_width))
+    };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     let visuals = ui.style().interact(&response);
     let radius = match style {
         ButtonStyle::Overlay { .. } => egui::CornerRadius::same(12),
@@ -986,7 +1126,7 @@ fn styled_icon_button(
             };
             (bg, Stroke::NONE, fg)
         }
-        ButtonStyle::Danger => {
+        ButtonStyle::Danger | ButtonStyle::DangerIcon => {
             if !enabled {
                 (
                     visuals.weak_bg_fill,
@@ -1059,8 +1199,10 @@ fn styled_icon_button(
     let content_left = rect.center().x - content_w / 2.0;
     let icon_center = egui::pos2(content_left + icon_w / 2.0, rect.center().y);
     paint_icon(painter, icon_center, icon, fg);
-    let text_pos = egui::pos2(content_left + icon_w + gap, rect.center().y);
-    painter.text(text_pos, egui::Align2::LEFT_CENTER, label, font, fg);
+    if !icon_only {
+        let text_pos = egui::pos2(content_left + icon_w + gap, rect.center().y);
+        painter.text(text_pos, egui::Align2::LEFT_CENTER, label, font, fg);
+    }
     if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -1093,6 +1235,21 @@ pub fn icon_primary_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Respon
 /// Red-accented destructive button with a leading vector icon.
 pub fn icon_danger_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
     styled_icon_button(ui, icon, label, ButtonStyle::Danger, 0.0, CONTROL_HEIGHT)
+}
+
+// Reuse(ui, button, icon, delete): square icon-only destructive button for list rows
+/// Square destructive button with only an icon; `label` is its tooltip and its name
+/// for screen readers.
+pub fn icon_only_danger_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
+    styled_icon_button(
+        ui,
+        icon,
+        label,
+        ButtonStyle::DangerIcon,
+        0.0,
+        CONTROL_HEIGHT,
+    )
+    .on_hover_text(label)
 }
 
 /// Compact rounded action chip with a leading vector icon.
@@ -2723,6 +2880,93 @@ mod tests {
         assert!(
             rtl_hint_rect.left() > 350.0,
             "RTL hint_line should allocate only its measured width, got {rtl_hint_rect:?}"
+        );
+    }
+
+    #[test]
+    fn icon_only_buttons_are_square_whatever_they_are_called() {
+        let ctx = egui::Context::default();
+        let mut sizes = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            sizes = ["Remove German", "Remove Auto-detect"]
+                .map(|label| icon_only_danger_button(ui, Icon::Trash, label).rect.size())
+                .to_vec();
+        });
+        output.textures_delta.clear();
+        assert_eq!(sizes, [Vec2::splat(CONTROL_HEIGHT); 2]);
+    }
+
+    #[test]
+    fn typing_in_a_list_finds_entries_by_their_first_letters() {
+        let labels = [
+            "Choose…",
+            "Finnish",
+            "French",
+            "German",
+            "Greek",
+            "Österreich",
+        ];
+        assert_eq!(type_ahead(&labels, 0, "g"), Some(3));
+        assert_eq!(type_ahead(&labels, 3, "gg"), Some(4), "again: the next one");
+        assert_eq!(type_ahead(&labels, 4, "g"), Some(3), "and around");
+        assert_eq!(type_ahead(&labels, 3, "gr"), Some(4), "more letters narrow");
+        assert_eq!(type_ahead(&labels, 3, "ge"), Some(3), "a match stays");
+        assert_eq!(type_ahead(&labels, 0, "ö"), Some(5));
+        assert_eq!(
+            type_ahead(&labels, 0, "os"),
+            Some(5),
+            "accents are optional"
+        );
+        assert_eq!(type_ahead(&labels, 2, "x"), None);
+        assert_eq!(type_ahead(&[], 0, "a"), None);
+    }
+
+    /// Runs an open dropdown list, one event batch per frame, and returns the
+    /// entry picked.
+    fn press_in_list(frames: Vec<Vec<egui::Event>>) -> Option<usize> {
+        let ctx = egui::Context::default();
+        let mut picked = None;
+        for (i, events) in std::iter::once(Vec::new()).chain(frames).enumerate() {
+            let input = egui::RawInput {
+                time: Some(i as f64 * 0.1),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let labels = ["Choose…", "French", "German", "Greek"];
+                picked = pick_list(ui, Some(0), &labels).or(picked);
+            });
+            output.textures_delta.clear();
+        }
+        picked
+    }
+
+    #[test]
+    fn a_list_is_picked_from_with_the_keyboard() {
+        let text = |t: &str| vec![egui::Event::Text(t.into())];
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        let enter = || key(egui::Key::Enter);
+        let down = || key(egui::Key::ArrowDown);
+        assert_eq!(press_in_list(vec![text("g"), Vec::new()]), None);
+        assert_eq!(press_in_list(vec![text("g"), enter()]), Some(2));
+        assert_eq!(press_in_list(vec![text("g"), text("r"), enter()]), Some(3));
+        assert_eq!(press_in_list(vec![down(), down(), enter()]), Some(2));
+        assert_eq!(
+            press_in_list(vec![text("g"), key(egui::Key::ArrowUp), enter()]),
+            Some(1)
+        );
+        assert_eq!(
+            press_in_list(vec![down(), down(), down(), down(), down(), enter()]),
+            Some(3),
+            "the arrows stop at the end"
         );
     }
 }

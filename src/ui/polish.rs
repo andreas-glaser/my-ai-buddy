@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Margin, RichText, Stroke, TextFormat, Ui, text::LayoutJob};
 
-use super::languages;
 use super::theme::{self, ERROR, OK, Tint};
 use super::widgets::{self, HintPart};
 use crate::engine::{Command, Phase, PolishSession, Role, Status};
+use crate::languages;
 use crate::{i18n, output};
 
 pub const SIZE: [f32; 2] = [780.0, 560.0];

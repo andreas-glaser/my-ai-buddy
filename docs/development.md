@@ -173,11 +173,7 @@ architecture is proven before a tag. Only tag a commit whose release run on
 - Upgrade in small, tested steps: read the changelog and migration notes, adapt
   the callers, and run the affected checks.
 - A version held back is recorded here with its blocker and reviewed at every
-  dependency upgrade.
-  - `zbus` stays on 5 (6 is released): `zbus-secret-service-keyring-store` 1.0.1
-    requires `zbus ^5` and `secret-service ^5`, so moving the app alone would
-    put two zbus majors in the tree. Revisit when the store supports `zbus 6`
-    (`secret-service` 6.0.0 is already out).
+  dependency upgrade. None is held back now.
 
 ## Git Workflow
 
@@ -231,7 +227,7 @@ UI copy is localized via embedded, domain-split JSON catalogs under
 
 - `app.language` in `config.json` defaults to `"system"` (follows OS locale
   via `LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`, macOS `AppleLanguages`, or
-  Windows `LocaleName`), or an explicit BCP 47 tag (`"en"`, `"de"`, …).
+  Windows `LocaleName`), or an explicit BCP 47 tag (`"en"`, `"de"`, `"fr"`, …).
   Unknown future codes are preserved in `config.json` and safely fall back to
   the OS locale / English.
 - Switching languages in **Settings → General → Language** applies live across
@@ -241,14 +237,16 @@ UI copy is localized via embedded, domain-split JSON catalogs under
   `translate.target_language`) stay in English; only displayed labels are
   localized.
 
-To add a new language (for example French, `fr`):
+To add a new language (for example Spanish, `es`):
 
-1. Copy `locales/en/*.json` to `locales/fr/*.json` and translate the values
+1. Copy `locales/en/*.json` to `locales/es/*.json` and translate the values
    (keeping `{placeholders}` identical and providing required CLDR plural forms
    such as `one`/`other`, or `few`/`many` where the language needs them).
 2. Add the variant to `Locale` in `src/i18n/mod.rs` (`ALL`, `code`,
    `native_name`, `is_rtl`, `plural_category`, `catalog_sources`,
-   `required_plural_forms`) and add its `OnceLock<Catalog>` arm in `catalog()`.
+   `required_plural_forms`), add its `OnceLock<Catalog>` arm in `catalog()`,
+   and set its separators in `format_number_lang` and `format_decimal_lang`.
+   Add its phrases and keywords to the Launcher (`src/launcher/mod.rs`).
 3. Run `cargo test i18n` — automated parity checks validate JSON, exact key
    parity, placeholder parity, plural forms, and every literal `i18n::t*`
    reference across `src/`.

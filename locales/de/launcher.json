@@ -42,6 +42,7 @@
     "dictation": "Spracheingabe",
     "ask": "Fragen (Sprache)",
     "translate": "Übersetzen (Sprache)",
+    "switch_language": "Gesprochene Sprache wechseln",
     "polish": "Markierten Text überarbeiten",
     "voice_edit": "Markierten Text per Sprache bearbeiten",
     "inbox_capture": "Sprachnotiz erfassen",

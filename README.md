@@ -27,6 +27,7 @@
 - **Voice typing**: press <kbd>Ctrl</kbd>+<kbd>/</kbd>, speak, and press again (or hold the key while you talk). Polished text is pasted where your cursor is.
 - **Ask**: <kbd>Ctrl</kbd>+<kbd>.</kbd>, speak a question, and the answer shows in a small window.
 - **Translate**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>/</kbd> dictates and translates in one go.
+- **Switch language**: speak more than one language? Add them in **Settings → Dictation & writing**, then <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd> steps through them. It works even while recording, so a sentence started in the wrong language is not lost. The status pill shows the language in use, and the tray can switch it too.
 - **Polish & voice edit selected text**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>P</kbd> polishes selected text with before/after word-level diffs, quick tone chips, and spoken or typed follow-ups; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>E</kbd> lets you speak an editing instruction directly for the selection (reviewing in Polish first or replacing in place).
 - **Voice Inbox**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> captures a quick voice note anywhere without stealing focus (automatically titled, tidied, tagged, and turned into `- [ ]` tasks when an LLM is configured) as plain Obsidian-compatible Markdown files in `~/Documents/MyAIBuddy` (or any folder you choose); <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> opens the floating triage window with live folder sync, a **Tasks** tab with interactive checkboxes, in-card voice edit & AI prompt, per-note revision history with 1-click restore, pinning, archiving with Undo, handoff to Polish/Read aloud, and AI inbox digest.
 - **Read the screen**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>4</kbd> (area) or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>3</kbd> (full screen) reads text or tables, or describes a picture. Pasted, dropped, or opened images work too. Needs a model that reads images.
@@ -34,7 +35,7 @@
 - **Read aloud**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> reads the selection or the clipboard, with preset or cloned voices, and can save the speech as a WAV file. Needs an OpenAI-compatible text-to-speech model.
 - **Transcribe**: <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> transcribes an audio file you open, paste, or drop (MP3, M4A, WAV, OGG, Opus, FLAC, WebM, up to 100 MB; a file copied in your file manager starts at once). Long files are split for your server automatically. Then read the text aloud, polish, translate, or summarize it, or ask questions about it.
 - **History and stats**: optional local history (off by default), plus counts such as words written, time saved, and tokens.
-- **Languages**: localized into **English** (`en`) and **German** (`de`), automatically following the OS language or switchable live in **Settings → General → Language** (including German Launcher search and voice commands).
+- **Languages**: localized into **English** (`en`), **German** (`de`), and **French** (`fr`), automatically following the OS language or switchable live in **Settings → General → Language** (including German and French Launcher search and voice commands).
 
 Every hotkey can be changed or switched off in Settings (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd>). Press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>/</kbd> anytime for a floating shortcuts cheat sheet.
 

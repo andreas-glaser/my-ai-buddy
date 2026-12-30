@@ -27,6 +27,7 @@ mod i18n;
 mod icon;
 mod inbox;
 mod instance;
+mod languages;
 mod launcher;
 mod llm;
 mod output;

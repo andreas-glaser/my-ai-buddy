@@ -10,19 +10,19 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Margin, RichText, Ui};
 
 use super::history_view::{self, HistoryView};
-use super::languages::{self, LANGUAGES};
 use super::stats_view::StatsView;
 use super::task::Task;
 use super::theme::{self, ERROR};
 use super::widgets::{self, HintPart, Rows, Tone};
 use crate::config::{
     self, AfterScreenshot, AppLanguage, AppTheme, Config, DEFAULT_INBOX_PROMPT,
-    DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi, OutputMethod, PasteShortcut, Problem,
-    UploadFormat, problem_for,
+    DEFAULT_POLISH_PROMPT, Field, HotkeyMode, LlmApi, MAX_SPOKEN_LANGUAGES, OutputMethod,
+    PasteShortcut, Problem, UploadFormat, problem_for,
 };
 use crate::engine::{Command, Phase, Role, Shared, UiRequest, notice_is_fresh};
 use crate::hotkeys::{Capture, CaptureOutcome, Hotkeys};
 use crate::i18n;
+use crate::languages;
 use crate::secrets::{self, Account};
 use crate::{autostart, folder, history, llm, pick, stt};
 
@@ -619,6 +619,9 @@ fn copy_field(dst: &mut Config, src: &Config, field: Field) {
         Field::HotkeyDictation => dst.hotkeys.copy_role(&src.hotkeys, Role::Dictation),
         Field::HotkeyAsk => dst.hotkeys.copy_role(&src.hotkeys, Role::Ask),
         Field::HotkeyTranslate => dst.hotkeys.copy_role(&src.hotkeys, Role::Translate),
+        Field::HotkeySwitchLanguage => {
+            dst.hotkeys.copy_role(&src.hotkeys, Role::SwitchLanguage);
+        }
         Field::HotkeyPolish => dst.hotkeys.copy_role(&src.hotkeys, Role::Polish),
         Field::HotkeyVoiceEdit => dst.hotkeys.copy_role(&src.hotkeys, Role::VoiceEdit),
         Field::HotkeyInboxCapture => dst.hotkeys.copy_role(&src.hotkeys, Role::InboxCapture),
@@ -746,6 +749,10 @@ impl Settings {
 
     pub fn open_hotkeys_section(&mut self) {
         self.section = Section::Hotkeys;
+    }
+
+    pub fn open_languages_section(&mut self) {
+        self.section = Section::Writing;
     }
 
     pub fn on_open(&mut self, ctx: &egui::Context) {
@@ -951,6 +958,31 @@ impl Settings {
         self.config = candidate.clone();
         self.draft.transcribe.language = code.to_string();
         shared.send(Command::Config(Box::new(candidate)));
+    }
+
+    /// Saves the spoken language the engine switched to; settings edits in
+    /// progress stay.
+    pub fn save_spoken_language(&mut self, code: &str, shared: &Shared) {
+        let mut candidate = self.config.clone();
+        candidate.stt.speak(code);
+        if candidate != self.config {
+            if let Err(e) = config::save(&candidate) {
+                self.feedback.failed(e.clone());
+                shared.send(Command::Notice(e));
+                return;
+            }
+            self.config = candidate;
+        }
+        self.draft
+            .stt
+            .language
+            .clone_from(&self.config.stt.language);
+        self.draft
+            .stt
+            .languages
+            .clone_from(&self.config.stt.languages);
+        self.sync_other_flags();
+        shared.send(Command::Config(Box::new(self.config.clone())));
     }
 
     /// What the Polish window shows from the applied settings.
@@ -1786,6 +1818,115 @@ impl Settings {
         }
     }
 
+    /// The languages the switch hotkey steps through: one row each, and a
+    /// dropdown to add another.
+    fn language_switch(&mut self, ui: &mut Ui) {
+        let key = self.config.hotkeys.active(Role::SwitchLanguage).to_string();
+        let list = self.draft.stt.spoken_languages();
+        let current = self.draft.stt.spoken_language();
+        let can_switch = list.len() > 1;
+        let mut speak = None;
+        let mut remove = None;
+        let mut add = None;
+        widgets::group(
+            ui,
+            Some(i18n::t("settings.writing.group_languages")),
+            |rows| {
+                for code in list.iter().filter(|_| can_switch) {
+                    let name = languages::spoken_name(code);
+                    let active = *code == current;
+                    rows.row_with(
+                        false,
+                        |ui| {
+                            let tone = if active { Tone::Good } else { Tone::Idle };
+                            widgets::status_dot(ui, tone.color(ui));
+                            ui.label(&name);
+                            if active {
+                                ui.label(
+                                    RichText::new(i18n::t("settings.writing.language_in_use"))
+                                        .small()
+                                        .color(theme::muted(ui)),
+                                );
+                            }
+                        },
+                        |ui| {
+                            let label = i18n::tf(
+                                "settings.writing.remove_language",
+                                &[("language", &name)],
+                            );
+                            if widgets::icon_only_danger_button(ui, widgets::Icon::Trash, &label)
+                                .clicked()
+                            {
+                                remove = Some(code.clone());
+                            }
+                            if !active
+                                && ui
+                                    .button(i18n::t("settings.writing.use_language"))
+                                    .clicked()
+                            {
+                                speak = Some(code.clone());
+                            }
+                        },
+                    );
+                }
+                let full = list.len() >= MAX_SPOKEN_LANGUAGES;
+                rows.row_sub(
+                    i18n::t("settings.writing.add_language"),
+                    |ui| {
+                        if full {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[HintPart::Text(i18n::t("settings.writing.languages_full"))],
+                            );
+                        } else if key.is_empty() {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[HintPart::Text(i18n::t("settings.writing.languages_desc"))],
+                            );
+                        } else {
+                            widgets::hint_wrapped(
+                                ui,
+                                &[
+                                    HintPart::Text(i18n::t(
+                                        "settings.writing.languages_hint_before",
+                                    )),
+                                    HintPart::Hotkey(&key),
+                                    HintPart::Text(i18n::t(
+                                        "settings.writing.languages_hint_after",
+                                    )),
+                                ],
+                            );
+                        }
+                    },
+                    |ui| {
+                        if full {
+                            return;
+                        }
+                        let options: Vec<(&str, String)> =
+                            std::iter::once(("", languages::spoken_name("")))
+                                .chain(languages::listed().into_iter().map(|l| (l.0, l.2)))
+                                .filter(|(code, _)| !list.iter().any(|c| c == code))
+                                .collect();
+                        let prompt = i18n::t("settings.writing.choose_language");
+                        add = widgets::pick_from(ui, "add-language", prompt, &options);
+                    },
+                );
+            },
+        );
+        let stt = &mut self.draft.stt;
+        if let Some(code) = speak {
+            stt.speak(&code);
+        } else if let Some(code) = remove {
+            stt.remove_language(&code);
+        } else if let Some(code) = add {
+            stt.add_language(code);
+        } else {
+            return;
+        }
+        self.sync_other_flags();
+        self.commit = true;
+    }
+
     fn writing(&mut self, ui: &mut Ui, shared: &Arc<Shared>) {
         let mut jump_hotkeys = false;
         widgets::group_with_header(
@@ -1804,9 +1945,11 @@ impl Settings {
                             LangPick::Auto,
                             i18n::t("settings.writing.lang_auto").to_string(),
                         )];
-                        options.extend(LANGUAGES.iter().map(|(code, _)| {
-                            (LangPick::Known(code), languages::display_name(code))
-                        }));
+                        options.extend(
+                            languages::listed()
+                                .into_iter()
+                                .map(|(code, _, label)| (LangPick::Known(code), label)),
+                        );
                         options.push((
                             LangPick::Other,
                             i18n::t("settings.writing.lang_other").into(),
@@ -1815,8 +1958,8 @@ impl Settings {
                         if widgets::choice(ui, "stt-language", &mut pick, &options) {
                             self.stt_language_other = pick == LangPick::Other;
                             match pick {
-                                LangPick::Auto => self.draft.stt.language.clear(),
-                                LangPick::Known(code) => self.draft.stt.language = code.to_string(),
+                                LangPick::Auto => self.draft.stt.speak(""),
+                                LangPick::Known(code) => self.draft.stt.speak(code),
                                 LangPick::Other => {}
                             }
                             self.commit |= pick != LangPick::Other;
@@ -1862,6 +2005,8 @@ impl Settings {
                 );
             },
         );
+
+        self.language_switch(ui);
 
         let polish_key = self.config.hotkeys.active(Role::Polish).to_string();
         let voice_edit_key = self.config.hotkeys.active(Role::VoiceEdit).to_string();
@@ -1987,14 +2132,9 @@ impl Settings {
                         }
                     },
                     |ui| {
-                        let mut options: Vec<(LangPick, String)> = LANGUAGES
-                            .iter()
-                            .map(|(_, name)| {
-                                (
-                                    LangPick::Known(name),
-                                    languages::display_name_for_english_name(name),
-                                )
-                            })
+                        let mut options: Vec<(LangPick, String)> = languages::listed()
+                            .into_iter()
+                            .map(|(_, name, label)| (LangPick::Known(name), label))
                             .collect();
                         options.push((
                             LangPick::Other,
@@ -2905,7 +3045,12 @@ const HOTKEY_GROUPS: &[(HotkeyGroup, &[Role])] = &[
     (HotkeyGroup::Launcher, &[Role::Launcher, Role::VoiceCommand]),
     (
         HotkeyGroup::Voice,
-        &[Role::Dictation, Role::Translate, Role::Ask],
+        &[
+            Role::Dictation,
+            Role::Translate,
+            Role::Ask,
+            Role::SwitchLanguage,
+        ],
     ),
     (
         HotkeyGroup::SelectedText,

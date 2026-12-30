@@ -1,0 +1,242 @@
+{
+  "common": {
+    "word_count": {
+      "one": "{count} mot",
+      "other": "{count} mots"
+    },
+    "file_dialog_stopped": "La boîte de dialogue de fichiers s’est arrêtée",
+    "open_ellipsis": "Ouvrir…",
+    "paste": "Coller",
+    "translate_to": "Traduire ({language})"
+  },
+  "pill": {
+    "preparing": "Préparation…",
+    "uploading": "Envoi…",
+    "transcribing": "Transcription…",
+    "paused": "En pause",
+    "play": "Lire",
+    "pause": "Pause",
+    "folder": "Dossier",
+    "auto_tag": "Auto",
+    "badge": {
+      "dictate": "Dictée",
+      "command": "Commande",
+      "language": "Langue",
+      "polish": "Peaufiner",
+      "inbox": "Notes",
+      "screen": "Écran",
+      "screenshot": "Capture",
+      "transcribe": "Transcrire",
+      "error": "Erreur",
+      "cancelled": "Annulé"
+    },
+    "working": {
+      "polishing": "Peaufinage…",
+      "voice_edit": "Modification…",
+      "inbox_capture": "Enregistrement…",
+      "inbox": "Ouverture des notes…",
+      "translate": "Traduction…",
+      "switch_language": "Changement de langue…",
+      "ask": "Réflexion…",
+      "image": "Lecture de l’image…",
+      "screenshot": "Enregistrement…",
+      "read_aloud": "Lecture…",
+      "transcribe": "Transcription…",
+      "launcher": "Lancement…",
+      "voice_command": "Analyse…",
+      "settings": "Ouverture des paramètres…",
+      "shortcuts": "Ouverture des raccourcis…"
+    },
+    "slow": "Lent. Annuler garde l’audio"
+  },
+  "ask": {
+    "you_asked": "Votre question"
+  },
+  "polish": {
+    "title": "Peaufinage",
+    "changes": "Modifications",
+    "changes_tip": "Surligner les mots supprimés et ajoutés",
+    "compare": "Comparer",
+    "compare_tip": "Afficher l’avant et l’après côte à côte",
+    "initial_polish": "Premier peaufinage",
+    "replace": "Remplacer",
+    "insert": "Insérer",
+    "replace_tip": "Remplacer le texte sélectionné ({keys})",
+    "insert_tip": "Coller dans l’application précédente ({keys})",
+    "polish_tip": "Peaufiner ce texte ({keys})",
+    "chips": {
+      "shorter": "Plus court",
+      "friendlier": "Plus amical",
+      "more_formal": "Plus formel",
+      "simpler": "Plus simple",
+      "translate": "Traduire ({target})"
+    },
+    "instruction_hint": "Demandez des changements… ou cliquez sur le micro",
+    "mic_stop_tip": "Arrêter l’enregistrement et appliquer la modification dictée",
+    "mic_start_tip": "Dicter une consigne de modification pour ce brouillon",
+    "update": "Mettre à jour",
+    "empty_no_hotkey": "Collez ou saisissez du texte ci-dessous pour le peaufiner.",
+    "empty_hint_before": "Sélectionnez du texte dans une application et appuyez sur",
+    "empty_hint_after": ", ou collez du texte ci-dessous.",
+    "manual_input_hint": "Collez ou saisissez du texte ici…",
+    "before": "Avant",
+    "after": "Après",
+    "edited": "· modifié",
+    "added": "ajouté",
+    "removed": "supprimé"
+  },
+  "image": {
+    "title_size": "Image · {width} × {height}",
+    "title_empty": "Lire une image",
+    "read_error": "Impossible de lire l’image",
+    "clipboard_no_image": "Le presse-papiers ne contient pas d’image",
+    "clipboard_has_text": "Le presse-papiers contient du texte, pas une image",
+    "full_screen": "Plein écran",
+    "full_screen_tip": "Capturer tout l’écran",
+    "full_screen_tip_key": "Capturer tout l’écran ({keys})",
+    "capture_area": "Capturer une zone",
+    "capture_area_tip": "Sélectionner une zone de l’écran",
+    "capture_area_tip_key": "Sélectionner une zone de l’écran ({keys})",
+    "loading": "Chargement…",
+    "drop_title": "Déposez une image ici",
+    "drop_before": "ou collez-en une avec",
+    "drop_after": ", ouvrez un fichier ou capturez une zone de l’écran.",
+    "hint_capture_area": "capture une zone",
+    "hint_capture_full": "lit tout l’écran",
+    "hint_capture_anywhere": "capture de n’importe où",
+    "chips": {
+      "read": "Lire",
+      "read_tip": "Texte, tableau ou description : le modèle décide",
+      "text": "Texte seul",
+      "text_tip": "Tout le texte, exactement tel qu’il est écrit",
+      "describe": "Décrire",
+      "describe_tip": "Ce que montre l’image",
+      "translate_tip": "Traduire le texte qu’elle contient"
+    },
+    "question_hint": "Posez une question sur cette image…",
+    "mic_stop_tip": "Arrêter l’enregistrement et poser la question dictée",
+    "mic_start_tip": "Poser à l’oral une question sur cette image",
+    "hint_asks": "pose la question",
+    "hint_asks_voice": "pose la question à l’oral",
+    "hint_follow_ups": "les questions suivantes gardent le fil",
+    "empty_prompt": "Choisissez ci-dessous que faire de l’image.",
+    "shrink_tip": "Cliquer pour réduire",
+    "expand_tip": "Cliquer pour afficher en entier",
+    "you_said": "Vous avez dit : {text}",
+    "insert_tip": "Fermer cette fenêtre et coller dans l’application utilisée",
+    "on_clipboard": "Dans le presse-papiers",
+    "voice_question": "Question vocale",
+    "kind": {
+      "result": "Résultat",
+      "text": "Texte",
+      "table": "Tableau",
+      "description": "Description",
+      "answer": "Réponse"
+    },
+    "stage": {
+      "uploading": "Envoi…",
+      "transcribing": "Transcription…",
+      "reading": "Lecture…"
+    }
+  },
+  "transcribe": {
+    "title": "Transcrire",
+    "read_error": "Impossible de lire le fichier",
+    "transcription_stopped": "La transcription s’est arrêtée de façon inattendue",
+    "request_stopped": "La requête s’est arrêtée de façon inattendue",
+    "clipboard_no_file": "Le presse-papiers ne contient aucun fichier copié",
+    "detect_auto": "Détection automatique",
+    "reading_file": "Lecture du fichier…",
+    "read_tip": "Lire la transcription à voix haute",
+    "polish_tip": "Mettre au propre dans votre style de dictée",
+    "translate_tip": "Peaufiner et traduire",
+    "summarize": "Résumer",
+    "summarize_tip": "Points clés brefs, dans la langue d’origine",
+    "question_hint": "Posez une question sur cette transcription…",
+    "no_speech": "Aucune parole détectée dans ce fichier.",
+    "action_progress": "{action}…",
+    "drop_hint": "Ouvrez, collez ou déposez un fichier audio (MP3, M4A, WAV, OGG, Opus, FLAC, WebM…)",
+    "action": {
+      "polished": "Peaufiné",
+      "translated": "Traduit ({language})",
+      "summary": "Résumé"
+    },
+    "stage": {
+      "splitting": "Fichier trop long pour le serveur ; découpage…",
+      "part_of": "Transcription de la partie {n} sur {of}…",
+      "part": "Transcription de la partie {n}…"
+    }
+  },
+  "read_aloud": {
+    "paused_part": "En pause · partie {part} sur {parts}",
+    "preparing_speech": "Préparation de la voix…",
+    "preparing_part": "Préparation de la partie {part} sur {parts}…",
+    "reading_part": "Lecture de la partie {part} sur {parts}",
+    "reading": "Lecture",
+    "save_error": "Impossible d’enregistrer {path} : {error}",
+    "save_stopped": "L’enregistrement s’est arrêté de façon inattendue",
+    "saved": "Enregistré : {path}",
+    "resume": "Reprendre",
+    "pause_tip": "Suspendre ou reprendre la lecture ({keys})",
+    "prev_part_tip": "Partie précédente ({keys})",
+    "next_part_tip": "Partie suivante ({keys})",
+    "read_tip": "Lire ce texte à voix haute ({keys})",
+    "cancel_saving": "Annuler l’enregistrement",
+    "rendering": "Génération de l’audio…",
+    "text_label": "Texte",
+    "clipboard_no_text": "Le presse-papiers ne contient pas de texte",
+    "text_hint": "Collez ou saisissez le texte à lire à voix haute."
+  },
+  "capture": {
+    "window_title": "Sélectionner une zone",
+    "unsupported_platform": "La capture d’écran intégrée n’est utilisée que sous Linux et Windows",
+    "grab_stopped": "La capture de l’écran s’est arrêtée de façon inattendue",
+    "prepare_stopped": "La préparation de la capture d’écran s’est arrêtée de façon inattendue",
+    "crop_error": "Impossible de recadrer la zone sélectionnée",
+    "select_hint": "Faites glisser pour sélectionner une zone · Échap ou clic droit pour annuler"
+  },
+  "shortcuts": {
+    "title": "Raccourcis clavier",
+    "edit_hotkeys": "Modifier les raccourcis",
+    "toggle": "Bascule",
+    "off": "Désactivé",
+    "groups": {
+      "voice": "Voix",
+      "selected_text": "Texte sélectionné",
+      "read_screen": "Lecture d’écran (IA)",
+      "screenshots": "Captures d’écran",
+      "audio_files": "Fichiers audio",
+      "app": "Application"
+    },
+    "roles": {
+      "dictation": "Dictée",
+      "image": "Lire une zone de l’écran",
+      "image_full": "Lire tout l’écran"
+    },
+    "hints": {
+      "launcher": "Applis, commandes système, + note ou ? IA",
+      "voice_command": "Dire directement une commande (appli ou système)",
+      "dictation": "Parler et coller le texte peaufiné",
+      "translate": "Parler et coller une traduction",
+      "switch_language": "Langue suivante, même pendant l’enregistrement",
+      "ask": "Poser une question pour une réponse rapide",
+      "inbox_capture": "Dicter une note rapide dans les notes vocales",
+      "inbox": "Ouvrir ou fermer la fenêtre Notes vocales",
+      "polish": "Vérifier et améliorer le texte sélectionné",
+      "voice_edit": "Dicter une consigne pour le texte sélectionné",
+      "read_aloud": "Lire le texte sélectionné ou copié",
+      "image_full": "Lire ou décrire tout l’écran",
+      "image": "Lire ou décrire une zone de l’écran",
+      "screenshot_full": "Enregistrer ou copier tout l’écran",
+      "screenshot_area": "Enregistrer ou copier une zone de l’écran",
+      "transcribe": "Transcrire un fichier audio",
+      "settings": "Ouvrir les paramètres de MyAIBuddy",
+      "shortcuts": "Afficher ou masquer cet aide-mémoire"
+    },
+    "modes": {
+      "auto": "Touches vocales : Auto (appui bref pour basculer, ou maintenir en parlant)",
+      "toggle": "Touches vocales : Bascule (un appui pour démarrer, un autre pour arrêter)",
+      "hold": "Touches vocales : Maintien (maintenir en parlant, relâcher pour envoyer)"
+    }
+  }
+}

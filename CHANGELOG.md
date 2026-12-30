@@ -6,6 +6,20 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Switch the language you speak with one hotkey:
+  - Add your languages in **Settings → Dictation & writing → Switch languages**, then press `Ctrl+Alt+K` to step through them. It applies to everything you say: dictation, Ask, Translate, voice edits, voice notes, and voice commands.
+  - It works while you are recording too: the whole recording is transcribed in the language set when it ends.
+  - The status pill shows the language while you record (click it to switch), and names the new one after a switch.
+  - The tray has a **Spoken language** menu, and the Launcher and voice commands know "switch language".
+  - If another of your hotkeys already uses `Ctrl+Alt+K`, the new one starts switched off.
+- MyAIBuddy speaks French: every window, the tray, Launcher search, and voice commands ("ouvre Firefox", "baisse le volume de 10 %"). It follows a French system, or pick **Français** in **Settings → General → Language**.
+- "Lower the volume to 30%" now sets it to 30% instead of lowering it by 30%.
+- Launcher search no longer lists commands whose keywords only share scattered letters with what you typed.
+- Language lists are sorted by the names you see, also in German and French.
+- Every dropdown works with the keyboard: type the first letters to jump to an entry (`G` for German, again for Greek), move with the arrow keys, and pick with Enter.
+- macOS and Windows: a hotkey another app already uses now says so in plain words.
+- Linux: updated the libraries for the tray, the keyring, and desktop messages (`tray-icon` 0.29, `zbus` 6).
+
 ## [0.7.3] - 2026-12-24
 
 - Recordings are no longer lost:

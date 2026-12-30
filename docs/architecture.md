@@ -272,6 +272,18 @@ app opens the running instance's Settings window instead of starting again.
 In `auto` mode the hold is measured from the moment the engine receives the
 press, so the time the microphone takes to open counts toward it.
 
+**Spoken language switch.** `hotkeys.switch_language` (default `Ctrl+Alt+K`)
+steps to the next of `stt.languages`. The language goes to the server with the
+recording, so switching while recording applies to all of that recording. The
+engine applies a switch to its own config at once (`Engine::speak_language`),
+so stopping right after it uses the new language, and asks the UI thread, which
+owns the file, to save it (`UiRequest::SaveSpokenLanguage`). A running job keeps
+the language it started with. With more than one language the pill shows the
+current one while recording ("DE"; a click switches), and after a switch while
+idle it names the language beside a chip for each. With only one, the hotkey
+opens Settings → Dictation & writing to add another, unless a recording or job is running.
+The tray, the Launcher, and the voice command "switch language" do the same.
+
 History is off by default (`history.enabled`). When on, each successful
 Dictation, Translate, Ask, Voice Inbox capture, Image, and Screenshot job, each applied Polish
 or Voice edit result, Launcher action, Voice command, and each transcribed file and Transcribe follow-up
@@ -321,7 +333,7 @@ the [version policy](development.md#version-policy)).
 |---|---|---|
 | Window and UI | `eframe`/`egui` 0.38, glow (OpenGL) backend, no wgpu (features `glow`, `default_fonts`, `clipboard`, `x11`) | Pure Rust, one code path on Linux and macOS, immediate mode keeps UI state trivially consistent with config; small compared with GTK4, iced, or Slint |
 | Logo | `resvg` 0.51, default features off | Rasterizes the logo SVGs at any size; no text, fonts, or embedded images needed |
-| Tray | `tray-icon` 0.28 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
+| Tray | `tray-icon` 0.29 (+ its `muda` menus) | One API for both platforms. On Linux it needs GTK 3 and libayatana-appindicator, which run on their own thread with the GTK main loop |
 | Global hotkeys | Linux: in-house on `x11rb` 0.14 (XKB feature) + `xkeysym` 0.2. macOS & Windows: `global-hotkey` 0.11 | `global-hotkey` resolves keys from a fixed table, so hardware keys such as a laptop's Copilot key (keycode 201, keysym `XF86TouchpadOff`) are unknown to it. The X11 backend grabs a keycode plus modifier mask from the live keyboard mapping instead |
 | Recording | `cpal` 0.18 | Default input device; a 100 Hz high-pass (4th-order Butterworth) strips offset and hum below speech, then mono 16 kHz WAV or FLAC (`stt.upload_format`) is written in-house (no codec crate). See [Audio streams](#audio-streams) |
 | Playback | `cpal` 0.18 (output) | The default output device; speech arrives as WAV and is decoded in-house (no codec crate) |
@@ -410,8 +422,8 @@ Appearance defaults to following the system (`app.theme = "system"`), with
 manual **Light**, **Dark** (charcoal glass), and **Dead dark** (true black)
 modes in Settings -> General -> Appearance. Language likewise defaults to
 following the OS locale (`app.language = "system"`), with live switching
-between **English** (`en`) and **Deutsch** (`de`) in Settings -> General ->
-Language (backed by `src/i18n/` and embedded `locales/<lang>/<domain>.json`
+between **English** (`en`), **Deutsch** (`de`), and **Français** (`fr`) in
+Settings -> General -> Language (backed by `src/i18n/` and embedded `locales/<lang>/<domain>.json`
 catalogs). On macOS, system theme changes come
 through winit; on Linux through the freedesktop settings portal's `color-scheme`
 and its change signal (`ui/system_theme.rs`), falling back to the `GTK_THEME`
@@ -539,7 +551,7 @@ Alt-Tab MRU ordering intact.
   last good value stays in effect while other fields still apply. Applying
   writes `config.json`, re-registers changed hotkeys, updates autostart, and
   sends the config to the engine; "Saved" appears briefly in the header. Known
-  sets are dropdowns: spoken language (code, with "Auto-detect" and "Other..."),
+  sets are dropdowns (typing jumps to an entry, arrows step, Enter picks): spoken language (code, with "Auto-detect" and "Other..."),
   translate target (English name, with "Other..."), API style, hotkey mode,
   output method, paste shortcut, and longest recording. API keys are password
   fields with Show and Remove; they are written to the keychain on Enter or
@@ -700,7 +712,8 @@ Alt-Tab MRU ordering intact.
 
 The tray menu is grouped by separators: Launcher, Voice command, Dictation
 (start or stop), Ask, Translate, Polish selected text, Voice edit selection,
-Capture voice note, Voice Inbox; Read a screen area, Read full screen, Image
+Capture voice note, Voice Inbox; Spoken language (a submenu with a check mark on
+the one in use, and Add or remove languages); Read a screen area, Read full screen, Image
 window, Screenshot area, Full screen screenshot; Transcribe audio file; Read
 aloud (start or stop), Read aloud window; Cancel (which also stops
 reading), Retry last failed recording, Copy last text;
@@ -708,7 +721,8 @@ Keyboard shortcuts, Settings; Quit. Left click opens Settings where the platform
 Linux AppIndicator protocol does not). The icon is the dark logo; while
 recording, busy, or after an error (for about 3 seconds) a red, blue, or amber
 badge with a ring in the tile colour sits on its lower right corner, drawn in
-code over the logo. The tooltip names the state ("Recording (Ctrl+/ to stop)").
+code over the logo. The tooltip names the state ("Recording (Ctrl+/ to stop)"),
+and while idle also the spoken language when there is more than one.
 
 ## Config
 
@@ -720,7 +734,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
 ```json
 {
   "version": 1,
-  "stt": { "provider": "whisper", "base_url": "http://localhost:8000/v1", "model": "whisper-large-v3-turbo", "language": "en", "upload_format": "wav" },
+  "stt": { "provider": "whisper", "base_url": "http://localhost:8000/v1", "model": "whisper-large-v3-turbo", "language": "en", "languages": [], "upload_format": "wav" },
   "llm": { "api": "openai", "base_url": "http://localhost:11434/v1", "model": "", "same_server": false },
   "polish": { "enabled": true, "prompt": "<default polish prompt>", "voice_edit_instant": false },
   "inbox": { "dir": "", "organize": true, "prompt": "<default inbox prompt>" },
@@ -730,7 +744,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
   "screenshot": { "copy_to_clipboard": true, "save_to_file": true, "save_dir": "", "after_save": "nothing", "open_folder_only_if_closed": true, "bring_folder_to_front": true },
   "tts": { "same_server": true, "base_url": "http://localhost:8000/v1", "model": "", "voice": "", "speed": 1.0, "volume": 1.0, "normalize": true, "pause_ms": 300, "clean_text": true, "voices_url": "", "read_answers": false, "read_image_results": false, "read_polish_results": false },
   "launcher": { "allow_ai": true, "ai_routing": true, "volume_step": 10, "allow_apps": true, "allow_close_apps": true, "allow_volume": true, "allow_lock_screen": true, "allow_power_actions": true },
-  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "polish": "Ctrl+Alt+P", "voice_edit": "Ctrl+Alt+E", "inbox_capture": "Ctrl+Alt+N", "inbox": "Ctrl+Alt+I", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "launcher": "Ctrl+Space", "voice_command": "Ctrl+Shift+Space", "settings": "Ctrl+Alt+,", "shortcuts": "Ctrl+Alt+/", "mode": "auto", "off": [] },
+  "hotkeys": { "dictation": "Ctrl+/", "ask": "Ctrl+.", "translate": "Ctrl+Shift+/", "switch_language": "Ctrl+Alt+K", "polish": "Ctrl+Alt+P", "voice_edit": "Ctrl+Alt+E", "inbox_capture": "Ctrl+Alt+N", "inbox": "Ctrl+Alt+I", "image": "Ctrl+Alt+4", "image_full": "Ctrl+Alt+3", "screenshot_area": "Alt+Shift+4", "screenshot_full": "Alt+Shift+3", "read_aloud": "Ctrl+Alt+R", "transcribe": "Ctrl+Alt+F", "launcher": "Ctrl+Space", "voice_command": "Ctrl+Shift+Space", "settings": "Ctrl+Alt+,", "shortcuts": "Ctrl+Alt+/", "mode": "auto", "off": [] },
   "output": { "method": "paste", "paste_shortcut": "auto", "restore_clipboard": true },
   "recording": { "max_seconds": 300 },
   "history": { "enabled": false, "max_entries": 1000 },
@@ -740,7 +754,13 @@ Settings window and replaced only when the user saves. It holds no secrets.
 
 - `stt.provider`: `whisper` (any OpenAI-compatible
   `POST {base_url}/audio/transcriptions`). `apple-speech` joins it on macOS.
-- `stt.language`: an ISO 639-1 code; empty means the server detects it.
+- `stt.language`: an ISO 639-1 code; empty means the server detects it. It is
+  the language spoken now, for every voice feature except the Transcribe window.
+- `stt.languages`: the languages the switch steps through, up to six
+  (`MAX_SPOKEN_LANGUAGES`), in order; an empty code is auto-detect. Empty by
+  default and for files from before it existed, which leaves nothing to switch.
+  The language in `stt.language` always counts as part of it, and entries that
+  are no language codes are ignored (`SttConfig::spoken_languages`).
 - `llm.api`: `openai` (`POST {base_url}/chat/completions`, works for local
   servers, OpenAI, and most providers) or `anthropic`
   (`POST {base_url}/messages`, for Claude). There are no vendor presets.
@@ -759,7 +779,7 @@ Settings window and replaced only when the user saves. It holds no secrets.
 - `stt.upload_format`: how recordings are sent, `wav` (the default, read by every
   server) or `flac` (lossless, about a third smaller).
 - `hotkeys.mode`: `auto` (tap to toggle, hold to talk; the default), `toggle`, or `hold`.
-- `hotkeys.polish`, `hotkeys.voice_edit`, `hotkeys.inbox_capture`,
+- `hotkeys.switch_language`, `hotkeys.polish`, `hotkeys.voice_edit`, `hotkeys.inbox_capture`,
   `hotkeys.inbox`, `hotkeys.image` (read a screen area), `hotkeys.image_full`
   (read the full screen), `hotkeys.screenshot_area`, `hotkeys.screenshot_full`,
   `hotkeys.read_aloud`, `hotkeys.transcribe`, `hotkeys.launcher`,
@@ -770,7 +790,8 @@ Settings window and replaced only when the user saves. It holds no secrets.
 - `hotkeys.off`: the hotkeys switched off, by name (`dictation`, `ask`,
   `translate`, `polish`, `voice_edit`, `inbox_capture`, `inbox`, `image`,
   `image_full`, `screenshot_area`, `screenshot_full`, `read_aloud`,
-  `transcribe`, `launcher`, `voice_command`, `settings`, `shortcuts`); their keys stay set so switching on restores them.
+  `transcribe`, `launcher`, `voice_command`, `settings`, `shortcuts`,
+  `switch_language`); their keys stay set so switching on restores them.
   An empty hotkey is off too, and switching it on gives it its default. An
   off hotkey is neither registered nor checked for conflicts. Older builds
   ignore this field and keep every hotkey on.
@@ -778,8 +799,8 @@ Settings window and replaced only when the user saves. It holds no secrets.
   as they arrive. On by default.
 - `transcribe.language`: the language of audio files in the Transcribe window, an
   ISO 639-1 code (two letters); empty (the default, and for files from before it
-  existed) detects it. Separate from `stt.language`, which only dictation, Ask,
-  and Translate use. Set from the Transcribe window's Language dropdown.
+  existed) detects it. Separate from `stt.language`, which everything you speak
+  uses. Set from the Transcribe window's Language dropdown.
 - `tts`: Read aloud. `same_server` (on by default, also for files from
   before it existed) uses the speech-to-text URL and key, keeping `base_url`
   unused and unvalidated; `model` and `voice` are empty until chosen (Settings
@@ -1008,12 +1029,13 @@ src/autostart.rs     Linux .desktop, macOS LaunchAgent, and Windows Run registry
 src/history.rs       the opt-in history (JSON Lines)
 src/inbox.rs         local-first Markdown Voice Inbox store (YAML frontmatter, checkboxes, revisions)
 src/launcher/        in-memory app index, fuzzy search, window switcher, voice command parser & router
+src/languages.rs     the languages offered in dropdowns and the spoken-language switch, with their names
 src/stats.rs         counts-only usage stats
 src/private_file.rs  user-only files written atomically
 locales/             embedded domain-split JSON translation catalogs (`en/`, `de/`, …)
 src/ui/              mod.rs (root and viewports), focus.rs (X11 user-time window activation),
                      theme.rs, system_theme.rs, widgets.rs (overlays and unified vector icon buttons),
-                     task.rs, languages.rs, settings.rs (settings/voice.rs: the Read aloud section),
+                     task.rs, settings.rs (settings/voice.rs: the Read aloud section),
                      pill.rs, launcher.rs, shortcuts.rs, ask.rs, polish.rs, inbox.rs,
                      capture.rs (built-in screen selector overlay), image.rs, transcribe.rs, read_aloud.rs,
                      history_view.rs, stats_view.rs

@@ -1,0 +1,158 @@
+{
+  "header": {
+    "title": "Notes vocales",
+    "folder": "Dossier",
+    "open_folder_tooltip": "Ouvrir le dossier des notes",
+    "open_folder_tooltip_path": "Ouvrir le dossier des notes ({path})",
+    "note": "Note",
+    "speak": "Dicter",
+    "speak_start_tooltip": "Dicter une nouvelle note vocale",
+    "speak_stop_tooltip": "Arrêter et enregistrer dans les notes vocales"
+  },
+  "tabs": {
+    "inbox": "À traiter ({count})",
+    "tasks": "Tâches ({count})",
+    "pinned": "Épinglées ({count})",
+    "archived": "Archivées ({count})"
+  },
+  "search": {
+    "placeholder": "Rechercher des notes ou des #tags… (/)"
+  },
+  "footer": {
+    "open_count": {
+      "one": "{count} ouverte",
+      "other": "{count} ouvertes"
+    },
+    "capture": "Dicter",
+    "prompt": "Consigne",
+    "pin": "Épingler",
+    "new": "Nouvelle"
+  },
+  "feed": {
+    "loading": "Chargement des notes…"
+  },
+  "actions": {
+    "dismiss": "Ignorer"
+  },
+  "hints": {
+    "to_save": "pour enregistrer",
+    "to_cancel": "pour annuler"
+  },
+  "undo": {
+    "updated": "« {title} » mise à jour",
+    "archived": "« {title} » archivée",
+    "restored": "« {title} » restaurée"
+  },
+  "composer": {
+    "placeholder": "Notez une idée, une tâche (`- [ ] …`) ou un #tag…",
+    "save": "Enregistrer la note"
+  },
+  "digest": {
+    "working": "Synthèse…",
+    "button": "Synthétiser",
+    "tooltip": "Regrouper les notes ouvertes et en tirer une liste d’actions unique",
+    "tooltip_no_llm": "Configurez un modèle de langage dans les Paramètres pour synthétiser les notes ouvertes",
+    "badge": "Synthèse",
+    "title": "Résumé des notes et actions à mener",
+    "save_as_note": "Enregistrer comme note",
+    "note_title": "Synthèse des notes"
+  },
+  "card": {
+    "pinned": "Épinglée",
+    "source_voice": "Voix",
+    "source_typed": "Note",
+    "pin": "Épingler",
+    "unpin": "Désépingler",
+    "voice": "Voix",
+    "voice_edit": "Modification vocale",
+    "voice_edit_stop_tooltip": "Arrêter l’enregistrement et mettre à jour cette note",
+    "voice_edit_tooltip": "Dicter des changements à cette note (p. ex. « ajoute du lait et des œufs »)",
+    "prompt": "Consigne",
+    "prompt_tooltip": "Saisir ou dicter une consigne pour mettre à jour cette note (a)",
+    "polish": "Peaufiner",
+    "polish_tooltip": "Ouvrir cette note dans Peaufinage pour en faire un message ou un e-mail",
+    "read": "Lire",
+    "confirm_delete": "Supprimer ?",
+    "confirm_no": "Non"
+  },
+  "history": {
+    "raw_transcript": "Transcription brute",
+    "history_and_transcript": {
+      "one": "Historique et transcription ({count})",
+      "other": "Historique et transcription ({count})"
+    },
+    "edit_history": {
+      "one": "Historique des modifications ({count})",
+      "other": "Historique des modifications ({count})"
+    },
+    "quoted_instruction": "« {instruction} »",
+    "before": "Avant : {preview}",
+    "original_transcript": "Transcription vocale d’origine"
+  },
+  "revision": {
+    "voice_edit": "Modification vocale",
+    "prompt": "Consigne IA",
+    "manual": "Modification manuelle",
+    "restore": "Restaurée"
+  },
+  "prompt": {
+    "updating": "Mise à jour de la note par l’IA…",
+    "placeholder": "Demandez à l’IA de modifier la note… (p. ex. ajoute du lait et des œufs)",
+    "mic_start_tooltip": "Dire comment mettre à jour cette note",
+    "mic_stop_tooltip": "Arrêter l’enregistrement et appliquer la mise à jour dictée",
+    "update": "Mettre à jour",
+    "update_tooltip": "Appliquer cette consigne à la note ({key})",
+    "update_tooltip_no_llm": "Configurez un modèle de langage dans les Paramètres pour modifier les notes par consigne"
+  },
+  "editor": {
+    "title_placeholder": "Titre",
+    "body_placeholder": "Contenu de la note (Markdown, tâches `- [ ]`)",
+    "tags_placeholder": "Tags (séparés par des virgules ou des espaces, p. ex. travail, idée)"
+  },
+  "empty": {
+    "inbox_zero_title": "Tout est traité",
+    "inbox_empty_title": "Vous n’avez aucune note vocale",
+    "inbox_zero_no_hotkey": "Vous êtes à jour. Cliquez sur Dicter ci-dessus ou saisissez + <note> dans le Lanceur pour noter vos idées sans perdre le fil.",
+    "inbox_empty_no_hotkey": "Cliquez sur Dicter ci-dessus ou saisissez + <note> dans le Lanceur pour noter vos idées sans perdre le fil.",
+    "inbox_zero_hotkey_prefix": "Vous êtes à jour. Appuyez sur",
+    "inbox_empty_hotkey_prefix": "Appuyez sur",
+    "inbox_hotkey_suffix": "n’importe où pour dicter une note vocale sans quitter votre application, ou saisissez + <note> dans le Lanceur.",
+    "no_matches_title": "Aucune note trouvée",
+    "no_matches_body": "Essayez un autre terme ou retirez le filtre #tag actif.",
+    "tasks_title": "Aucune tâche ouverte",
+    "tasks_body": "Les notes vocales avec des actions à mener ou des listes `- [ ]` manuelles apparaissent ici automatiquement.",
+    "pinned_title": "Aucune note épinglée",
+    "pinned_body": "Épinglez les idées importantes ou les listes en cours pour les garder en haut.",
+    "archived_title": "Aucune note archivée",
+    "archived_body": "Marquez vos notes comme terminées une fois que vous les avez traitées.",
+    "speak_note": "Dicter une note",
+    "type_note": "Saisir une note"
+  },
+  "groups": {
+    "pinned": "Épinglées",
+    "today": "Aujourd’hui",
+    "yesterday": "Hier",
+    "this_week": "Cette semaine",
+    "older": "Plus anciennes"
+  },
+  "time": {
+    "just_now": "À l’instant",
+    "minutes_ago": {
+      "one": "il y a {count} min",
+      "other": "il y a {count} min"
+    },
+    "hours_ago": {
+      "one": "il y a {count} h",
+      "other": "il y a {count} h"
+    },
+    "days_ago": {
+      "one": "il y a {count} j",
+      "other": "il y a {count} j"
+    }
+  },
+  "errors": {
+    "load_stopped": "Le chargement des notes vocales s’est arrêté de façon inattendue",
+    "digest_stopped": "La synthèse des notes s’est arrêtée de façon inattendue",
+    "update_stopped": "La mise à jour de la note s’est arrêtée de façon inattendue"
+  }
+}
