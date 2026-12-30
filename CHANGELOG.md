@@ -20,6 +20,7 @@ follows [Semantic Versioning](https://semver.org/).
 - Language lists are sorted by the names you see, also in German and French.
 - Every dropdown works with the keyboard: type the first letters to jump to an entry (`G` for German, again for Greek), move with the arrow keys, and pick with Enter.
 - macOS and Windows: a hotkey another app already uses now says so in plain words.
+- Updated the library behind every server connection (`ureq` 3.6.1), with fixes for connection errors, timeouts, and size limits.
 - Linux: updated the libraries for the tray, the keyring, and desktop messages (`tray-icon` 0.29, `zbus` 6).
 
 ## [0.7.3] - 2026-12-24
